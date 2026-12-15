@@ -230,3 +230,78 @@ fn lexical_abs(p: &Path) -> PathBuf {
 fn lexical_norm(p: &Path) -> PathBuf {
     lexical_abs(p)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::check_source;
+    use std::fs;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rg-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn imported_function_error_keeps_its_file() {
+        let dir = scratch("import-file");
+        fs::create_dir_all(dir.join("lib")).unwrap();
+        let bad = dir.join("lib").join("bad.rg");
+        let main = dir.join("main.rg");
+        fs::write(&bad, "fn boom(): Int {\n    return \"no\";\n}\n").unwrap();
+        fs::write(&main, "import lib;\n\nfn main(): Int {\n    return 0;\n}\n").unwrap();
+        let diags = check_source(&fs::read_to_string(&main).unwrap(), &main.display().to_string());
+        let returns: Vec<_> = diags
+            .iter()
+            .filter(|d| d.message.contains("cannot return"))
+            .collect();
+        assert!(!returns.is_empty(), "{diags:?}");
+        for d in &returns {
+            let file = d.file.replace('\\', "/");
+            assert!(file.ends_with("lib/bad.rg"), "{}", d.file);
+            assert!(!file.ends_with("main.rg"), "{}", d.file);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bad_project_toml_names_itself() {
+        let dir = scratch("bad-toml");
+        let toml = dir.join("project.toml");
+        let main = dir.join("main.rg");
+        fs::write(&toml, "[project]\nname = \"demo\"\n").unwrap();
+        fs::write(&main, "import local;\n\nfn main(): Int {\n    return 0;\n}\n").unwrap();
+        let diags = check_source(&fs::read_to_string(&main).unwrap(), &main.display().to_string());
+        let hits: Vec<_> = diags
+            .iter()
+            .filter(|d| d.message.contains("project.entry"))
+            .collect();
+        assert!(!hits.is_empty(), "{diags:?}");
+        for d in &hits {
+            let file = d.file.replace('\\', "/");
+            assert!(file.ends_with("project.toml"), "{}", d.file);
+            assert!(!file.ends_with("main.rg"), "{}", d.file);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn untitled_path_under_workspace_sees_project_toml() {
+        let dir = scratch("untitled-root");
+        fs::write(
+            dir.join("project.toml"),
+            "[project]\nname = \"demo\"\nentry = \"main.rg\"\n",
+        )
+        .unwrap();
+        let untitled = dir.join(".rosegold").join("Untitled-1.rg");
+        let found = Project::find(&untitled).unwrap().unwrap();
+        assert!(
+            found.file.ends_with("project.toml"),
+            "{}",
+            found.file.display()
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

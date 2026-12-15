@@ -1,5 +1,7 @@
-use rosegold_check::type_head;
+use rosegold_check::{files_for_crate, lookup, type_head};
 use rosegold_syntax::*;
+
+use crate::buffers;
 
 pub fn parse_quiet(source: &str, path: &str) -> Program {
     parse_source(source, path).0
@@ -179,6 +181,56 @@ pub fn guess_stmts(stmts: &[Stmt], recv: &str, line: u32) -> String {
         }
     }
     found
+}
+
+/// A class or struct that lives in another module, preferring an unsaved buffer.
+pub fn external_type_source(
+    program: &Program,
+    type_name: &str,
+    from_file: &str,
+) -> Option<(String, String)> {
+    let head = type_head(type_name);
+    if head.is_empty() {
+        return None;
+    }
+    if let Some(ex) = lookup(&head, from_file) {
+        if let Some(hit) = crate_defines(&ex.crate_name, &head, from_file) {
+            return Some(hit);
+        }
+    }
+    for im in &program.imports {
+        if im.is_from || im.path.is_empty() {
+            continue;
+        }
+        let name = im.path.join(".");
+        if let Some(hit) = crate_defines(&name, &head, from_file) {
+            return Some(hit);
+        }
+    }
+    for (path, src) in buffers::open_entries() {
+        if path_defines(&src, &path, &head) {
+            return Some((path, src));
+        }
+    }
+    None
+}
+
+fn crate_defines(crate_name: &str, head: &str, from_file: &str) -> Option<(String, String)> {
+    for file in files_for_crate(crate_name, from_file) {
+        let path = file.display().to_string();
+        let Some(src) = buffers::read_text(&path) else {
+            continue;
+        };
+        if path_defines(&src, &path, head) {
+            return Some((path, src));
+        }
+    }
+    None
+}
+
+fn path_defines(src: &str, path: &str, head: &str) -> bool {
+    let program = parse_quiet(src, path);
+    has_class_or_struct(&program, head)
 }
 
 pub fn has_class_or_struct(program: &Program, name: &str) -> bool {

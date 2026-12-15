@@ -2,7 +2,7 @@ const vscode = require("vscode");
 const cp = require("child_process");
 const fs = require("fs");
 const path = require("path");
-const terralite = require("./terralite");
+const ideHost = require("./ide-host");
 
 /** @type {vscode.ExtensionContext | undefined} */
 let context;
@@ -20,6 +20,10 @@ let buffer = "";
 let seq = 1;
 let lastError = null;
 let failedAt = 0;
+/** @type {{ bin: string, stamp: number } | null} */
+let launched = null;
+/** @type {Map<string, string[]>} */
+const published = new Map();
 /** @type {Map<number, {resolve: Function, reject: Function}>} */
 const pending = new Map();
 const timers = new Map();
@@ -51,7 +55,10 @@ function activate(ctx) {
     vscode.workspace.onDidOpenTextDocument(refresh),
     vscode.workspace.onDidChangeTextDocument((e) => schedule(e.document)),
     vscode.workspace.onDidSaveTextDocument(refresh),
-    vscode.workspace.onDidCloseTextDocument((doc) => diagnostics.delete(doc.uri)),
+    vscode.workspace.onDidCloseTextDocument((doc) => {
+      diagnostics.delete(doc.uri);
+      clearPublished(doc.uri.toString());
+    }),
     vscode.commands.registerCommand("rosegold.restart", restart),
     vscode.commands.registerCommand("rosegold.runFile", () => runCli("run")),
     vscode.commands.registerCommand("rosegold.testFile", () => runCli("test"))
@@ -75,19 +82,22 @@ function rgBin() {
   if (custom) {
     return custom;
   }
-  const folders = vscode.workspace.workspaceFolders || [];
-  const names = process.platform === "win32" ? ["rg.exe"] : ["rg"];
-  for (const folder of folders) {
-    for (const rel of ["target/debug", "target/release"]) {
-      for (const name of names) {
-        const candidate = path.join(folder.uri.fsPath, rel, name);
-        if (fs.existsSync(candidate)) {
-          return candidate;
-        }
-      }
-    }
+  const roots = [];
+  for (const folder of vscode.workspace.workspaceFolders || []) {
+    roots.push(folder.uri.fsPath);
   }
-  return "rg";
+  if (context) {
+    roots.push(path.resolve(context.extensionPath, ".."));
+  }
+  return ideHost.findCompiler(roots) || "rg";
+}
+
+function workspaceRoot() {
+  const folders = vscode.workspace.workspaceFolders || [];
+  if (folders.length) {
+    return folders[0].uri.fsPath;
+  }
+  return "";
 }
 
 function log(line) {
@@ -104,11 +114,14 @@ function setStatus(text, tip) {
 }
 
 async function ensureServer() {
+  if (proc && proc.exitCode == null && !proc.killed && ideHost.isStale(launched, rgBin())) {
+    setStatus("RoseGold (restarting)", "rg.exe changed on disk");
+    lastError = null;
+    failedAt = 0;
+    await stopWait();
+  }
   if (proc && proc.exitCode == null && !proc.killed) {
     return;
-  }
-  if (lastError && Date.now() - failedAt < 5000) {
-    throw lastError;
   }
   if (starting) {
     return starting;
@@ -122,17 +135,29 @@ async function ensureServer() {
 function launch() {
   const bin = rgBin();
   const args = ["ide"];
-  log([bin, ...args].join(" "));
+  let run = bin;
+  let stamp = 0;
+  try {
+    if (path.isAbsolute(bin) && fs.existsSync(bin)) {
+      stamp = ideHost.stampOf(bin);
+      run = ideHost.runtimePath(bin, process.pid);
+    }
+  } catch (err) {
+    setStatus("RoseGold (failed)", String(err.message || err));
+    return Promise.reject(err);
+  }
+  log([run, ...args].join(" ") + (run === bin ? "" : "  <= " + bin));
   return new Promise((resolve, reject) => {
     let child;
     try {
-      child = cp.spawn(bin, args, { cwd: context.extensionPath, windowsHide: true });
+      child = cp.spawn(run, args, { cwd: workspaceRoot() || context.extensionPath, windowsHide: true });
     } catch (err) {
       setStatus("RoseGold (failed)", String(err));
       reject(err);
       return;
     }
     proc = child;
+    launched = { bin, stamp };
     buffer = "";
     let settled = false;
     const fail = (err) => {
@@ -213,6 +238,7 @@ function launch() {
 function stop() {
   const child = proc;
   proc = null;
+  launched = null;
   if (child && child.exitCode == null) {
     child.kill();
   }
@@ -220,12 +246,28 @@ function stop() {
     waiter.reject(new Error("RoseGold language service stopped"));
   }
   pending.clear();
+  return child;
+}
+
+function stopWait() {
+  const child = stop();
+  if (!child || child.exitCode != null) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, 3000);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
 }
 
 async function restart() {
   lastError = null;
   failedAt = 0;
-  stop();
+  setStatus("RoseGold (restarting)", "Restarting the language service");
+  await stopWait();
   try {
     await ensureServer();
     for (const doc of vscode.workspace.textDocuments) {
@@ -285,11 +327,16 @@ function filePath(doc) {
   if (doc.uri.scheme === "file") {
     return doc.uri.fsPath;
   }
+  const root = workspaceRoot();
+  const untitled = ideHost.untitledPath(root, doc.fileName);
+  if (untitled) {
+    return untitled;
+  }
   return doc.uri.toString();
 }
 
 function payload(doc, position) {
-  const body = { path: filePath(doc), source: doc.getText() };
+  const body = { path: filePath(doc), source: doc.getText(), files: openSources() };
   if (position) {
     body.offset = doc.offsetAt(position);
   }
@@ -323,39 +370,69 @@ async function refresh(doc) {
     if (doc.isClosed) {
       return;
     }
-    const items = (msg.diagnostics || []).map((d) => toDiagnostic(doc, d));
-    diagnostics.set(doc.uri, items);
+    const mine = [];
+    const extras = new Map();
+    for (const d of msg.diagnostics || []) {
+      if (sameDiagFile(doc, d.file)) {
+        mine.push(toDiagnostic(doc, d));
+        continue;
+      }
+      const uri = uriForFile(d.file);
+      const open = vscode.workspace.textDocuments.find((item) => item.uri.toString() === uri.toString());
+      if (open) {
+        continue;
+      }
+      const key = uri.toString();
+      if (!extras.has(key)) {
+        extras.set(key, { uri, items: [] });
+      }
+      extras.get(key).items.push(toDiagnostic(null, d));
+    }
+    diagnostics.set(doc.uri, mine);
+    const owner = doc.uri.toString();
+    const prev = published.get(owner) || [];
+    const next = [];
+    for (const [key, group] of extras) {
+      diagnostics.set(group.uri, group.items);
+      next.push(key);
+    }
+    for (const old of prev) {
+      if (next.includes(old)) {
+        continue;
+      }
+      const stillOpen = vscode.workspace.textDocuments.some((item) => item.uri.toString() === old);
+      if (stillOpen) {
+        continue;
+      }
+      diagnostics.delete(vscode.Uri.parse(old));
+    }
+    published.set(owner, next);
     setStatus("RoseGold", "Language service is running");
   } catch (err) {
     log(String(err.message || err));
-    const item = new vscode.Diagnostic(
-      new vscode.Range(0, 0, 0, 1),
-      String(err.message || err),
-      vscode.DiagnosticSeverity.Warning
-    );
-    item.source = "rosegold";
-    diagnostics.set(doc.uri, [item]);
+    setStatus("RoseGold (stopped)", String(err.message || err));
   }
 }
 
 function toDiagnostic(doc, d) {
   const line = Math.max(0, (d.line || 1) - 1);
   const col = Math.max(0, (d.col || 1) - 1);
-  const text = line < doc.lineCount ? doc.lineAt(line).text : "";
+  const text = doc && line < doc.lineCount ? doc.lineAt(line).text : "";
   let endLine = line;
   let endCol = col + 1;
   if (d.endLine && d.endCol) {
     endLine = Math.max(0, d.endLine - 1);
     endCol = Math.max(0, d.endCol - 1);
-  } else if (col < text.length) {
+  } else if (doc && col < text.length) {
     const rest = text.slice(col);
     const word = rest.match(/^[A-Za-z0-9_]+|^./);
     endCol = col + (word ? word[0].length : 1);
   }
-  if (endLine === line) {
+  if (doc && endLine === line) {
     endCol = Math.min(text.length, Math.max(col, endCol));
   }
-  const range = new vscode.Range(line, Math.min(col, text.length), endLine, endCol);
+  const startCol = doc ? Math.min(col, text.length) : col;
+  const range = new vscode.Range(line, startCol, endLine, endCol);
   const sev = String(d.severity || "error").toLowerCase();
   let severity = vscode.DiagnosticSeverity.Error;
   if (sev === "warning" || sev === "warn") {
@@ -381,18 +458,14 @@ function toDiagnostic(doc, d) {
 }
 
 async function provideHover(doc, position) {
-  const local = terraliteHover(doc, position);
   let msg;
   try {
     msg = await request({ method: "hover", ...payload(doc, position) });
   } catch (err) {
     log(String(err.message || err));
-    return local;
+    return null;
   }
   const info = msg.hover;
-  if (local) {
-    return local;
-  }
   if (!info) {
     return null;
   }
@@ -421,7 +494,7 @@ async function provideHover(doc, position) {
 
 const COMPLETION_KIND = {
   keyword: vscode.CompletionItemKind.Keyword,
-  type: vscode.CompletionItemKind.TypeParameter,
+  type: vscode.CompletionItemKind.Type || vscode.CompletionItemKind.Class,
   function: vscode.CompletionItemKind.Function,
   method: vscode.CompletionItemKind.Method,
   field: vscode.CompletionItemKind.Field,
@@ -440,58 +513,11 @@ async function provideCompletionItems(doc, position) {
   } catch (err) {
     log(String(err.message || err));
   }
-  const items = remote.map((item) => {
+  return remote.map((item) => {
     const done = new vscode.CompletionItem(item.label, COMPLETION_KIND[item.kind] || vscode.CompletionItemKind.Text);
     done.detail = item.detail || item.kind;
     return done;
   });
-  const seen = new Map(items.map((item) => [item.label, item]));
-  const before = doc.getText(new vscode.Range(new vscode.Position(0, 0), position));
-  for (const extra of terralite.complete(before)) {
-    const kind = COMPLETION_KIND[extra.kind] || vscode.CompletionItemKind.Function;
-    const md = new vscode.MarkdownString();
-    if (extra.doc) {
-      md.appendMarkdown(extra.doc);
-    }
-    const existing = seen.get(extra.label);
-    if (existing) {
-      existing.kind = kind;
-      existing.detail = extra.detail;
-      if (extra.doc) {
-        existing.documentation = md;
-      }
-      continue;
-    }
-    const done = new vscode.CompletionItem(extra.label, kind);
-    done.detail = extra.detail;
-    if (extra.doc) {
-      done.documentation = md;
-    }
-    seen.set(extra.label, done);
-    items.push(done);
-  }
-  return items;
-}
-
-function terraliteHover(doc, position) {
-  const line = doc.lineAt(position.line).text;
-  const hit = terralite.at(line, position.character);
-  if (!hit) {
-    return null;
-  }
-  const info = terralite.hover(hit.qualifier, hit.name);
-  if (!info) {
-    return null;
-  }
-  const md = new vscode.MarkdownString();
-  md.appendCodeblock(info.signature || info.name, "rosegold");
-  if (info.kind) {
-    md.appendMarkdown("\n\n" + info.kind);
-  }
-  if (info.doc) {
-    md.appendMarkdown("\n\n" + info.doc);
-  }
-  return new vscode.Hover(md, new vscode.Range(position.line, hit.start, position.line, hit.end));
 }
 
 async function provideDefinition(doc, position) {
@@ -560,12 +586,20 @@ async function provideSignatureHelp(doc, position) {
 }
 
 async function provideDocumentFormattingEdits(doc) {
-  const msg = await request({
-    method: "format",
-    compact: cfg().get("format.compact") === true,
-    comments: cfg().get("format.comments") !== false,
-    ...payload(doc),
-  });
+  let msg;
+  try {
+    msg = await request({
+      method: "format",
+      compact: cfg().get("format.compact") === true,
+      comments: cfg().get("format.comments") !== false,
+      ...payload(doc),
+    });
+  } catch (err) {
+    const message = String(err.message || err);
+    log(message);
+    vscode.window.showErrorMessage(message);
+    return [];
+  }
   const full = new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length));
   return [vscode.TextEdit.replace(full, msg.text ?? "")];
 }
@@ -585,6 +619,52 @@ function locToLocation(doc, loc) {
   const col = Math.max(0, (loc.col || 1) - 1);
   const width = Math.max(1, (loc.end || 0) - (loc.start || 0));
   return new vscode.Location(uri, new vscode.Range(line, col, line, col + width));
+}
+
+function sameDiagFile(doc, file) {
+  if (!file) {
+    return true;
+  }
+  if (file === doc.uri.toString() || pathEquals(file, filePath(doc))) {
+    return true;
+  }
+  return doc.uri.scheme === "file" && pathEquals(file, doc.uri.fsPath);
+}
+
+function openSources() {
+  const files = {};
+  for (const doc of vscode.workspace.textDocuments) {
+    if (!isRose(doc) || doc.isClosed) {
+      continue;
+    }
+    files[filePath(doc)] = doc.getText();
+  }
+  return files;
+}
+
+function uriForFile(file) {
+  const open = vscode.workspace.textDocuments.find((doc) => {
+    return (
+      doc.uri.toString() === file ||
+      pathEquals(filePath(doc), file) ||
+      (doc.uri.scheme === "file" && pathEquals(doc.uri.fsPath, file))
+    );
+  });
+  if (open) {
+    return open.uri;
+  }
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(file) && !/^[a-zA-Z]:[\\/]/.test(file)) {
+    return vscode.Uri.parse(file);
+  }
+  return vscode.Uri.file(file);
+}
+
+function clearPublished(owner) {
+  const prev = published.get(owner) || [];
+  for (const old of prev) {
+    diagnostics.delete(vscode.Uri.parse(old));
+  }
+  published.delete(owner);
 }
 
 function pathEquals(a, b) {
@@ -613,23 +693,37 @@ async function runCli(command) {
   const folder = vscode.workspace.getWorkspaceFolder(doc.uri);
   const cwd = folder ? folder.uri.fsPath : path.dirname(doc.uri.fsPath);
   const channel = output;
-  channel.show(true);
-  channel.appendLine("");
-  channel.appendLine("> " + command + " " + doc.uri.fsPath);
+  try {
+    channel.show(true);
+    channel.appendLine("");
+    channel.appendLine("> " + command + " " + doc.uri.fsPath);
+  } catch (err) {
+    return;
+  }
   await new Promise((resolve) => {
     const child = cp.spawn(bin, [command, doc.uri.fsPath], {
       cwd,
       windowsHide: true,
     });
-    const write = (chunk) => channel.append(String(chunk));
+    const write = (chunk) => {
+      try {
+        channel.append(String(chunk));
+      } catch (err) {
+        // The output channel is already closed when the extension host shuts down.
+      }
+    };
     child.stdout.on("data", write);
     child.stderr.on("data", write);
     child.on("error", (err) => {
-      channel.appendLine(String(err));
+      try {
+        channel.appendLine(String(err));
+      } catch (closed) {}
       resolve();
     });
     child.on("exit", (code) => {
-      channel.appendLine("exit " + code);
+      try {
+        channel.appendLine("exit " + code);
+      } catch (closed) {}
       resolve();
     });
   });

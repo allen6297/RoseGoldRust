@@ -398,7 +398,7 @@ impl Checker {
 
     pub fn find_ufcs(&self, name: &str, recv_ty: &str) -> Option<FnRc> {
         let mut candidates: Vec<FnRc> = Vec::new();
-        let mut add_cand = |fn_: &FnRc, candidates: &mut Vec<FnRc>| {
+        let add_cand = |fn_: &FnRc, candidates: &mut Vec<FnRc>| {
             if !fn_.is_ufcs {
                 return;
             }
@@ -1571,7 +1571,7 @@ impl Checker {
         }
         let mut out = Vec::new();
         let mut seen = HashSet::new();
-        let mut add = |p: &Path, out: &mut Vec<String>, seen: &mut HashSet<String>| {
+        let add = |p: &Path, out: &mut Vec<String>, seen: &mut HashSet<String>| {
             if !p.is_file() {
                 return;
             }
@@ -1581,7 +1581,7 @@ impl Checker {
             }
             out.push(generic(p));
         };
-        let mut add_dir = |dir: &Path, out: &mut Vec<String>, seen: &mut HashSet<String>| {
+        let add_dir = |dir: &Path, out: &mut Vec<String>, seen: &mut HashSet<String>| {
             for path in stdlib::list_rg_files(dir) {
                 add(&path, out, seen);
             }
@@ -1624,7 +1624,7 @@ impl Checker {
         }
         let dotted = stem.replace('.', std::path::MAIN_SEPARATOR_STR);
         let mut bases = Vec::new();
-        let mut push_base = |base: PathBuf, bases: &mut Vec<PathBuf>| {
+        let push_base = |base: PathBuf, bases: &mut Vec<PathBuf>| {
             let id = generic(&stdlib::weakly_canonical(&base));
             if bases
                 .iter()

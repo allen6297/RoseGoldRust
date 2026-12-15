@@ -838,68 +838,12 @@ function membersOf(name) {
   });
 }
 
-function hover(qualifier, name) {
-  if (!name) {
-    return null;
-  }
-  if (!qualifier) {
-    const mod = MODULES[name];
-    if (!mod) {
-      return null;
-    }
-    return {
-      name,
-      kind: "module",
-      signature: "module " + name,
-      doc: mod.doc,
-    };
-  }
-  const mod = MODULES[qualifier];
-  if (!mod) {
-    return null;
-  }
-  const item = mod.members[name];
-  if (!item) {
-    return null;
-  }
-  return {
-    name: qualifier + "." + name,
-    kind: item.kind,
-    signature: item.signature,
-    doc: item.doc,
-  };
+function hover(_qualifier, _name) {
+  return null;
 }
 
-function complete(prefix) {
-  if (closedContext(prefix)) {
-    return [];
-  }
-  const recv = receiver(prefix);
-  if (recv) {
-    return membersOf(recv);
-  }
-  if (afterImport(prefix)) {
-    return [
-      { label: "helpers", kind: "module", detail: "import helpers", doc: MODULES.helpers.doc },
-      { label: "TLModAPI", kind: "module", detail: "import TLModAPI", doc: MODULES.TLModAPI.doc },
-      { label: "GUIAPI", kind: "module", detail: "import GUIAPI", doc: MODULES.GUIAPI.doc },
-      { label: "SettingsAPI", kind: "module", detail: "import SettingsAPI", doc: MODULES.SettingsAPI.doc },
-      { label: "ModAPI", kind: "module", detail: "import ModAPI", doc: MODULES.ModAPI.doc },
-      { label: "Blocks", kind: "module", detail: "import Blocks", doc: MODULES.Blocks.doc },
-      { label: "Items", kind: "module", detail: "import Items", doc: MODULES.Items.doc },
-      { label: "Entities", kind: "module", detail: "import Entities", doc: MODULES.Entities.doc },
-      { label: "BlockEntities", kind: "module", detail: "import BlockEntities", doc: MODULES.BlockEntities.doc },
-    ];
-  }
-  if (endsWithDot(prefix)) {
-    return [];
-  }
-  return moduleNames().map((name) => ({
-    label: name,
-    kind: "module",
-    detail: "module " + name,
-    doc: MODULES[name].doc,
-  }));
+function complete(_prefix) {
+  return [];
 }
 
 function at(line, column) {

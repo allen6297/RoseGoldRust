@@ -10,8 +10,8 @@ use rosegold_syntax::*;
 use crate::idents;
 use crate::pos::{self, char_len};
 use crate::walk::{
-    self, enclosing_class, enclosing_fn, find_enum, guess_type, has_named_type, has_signal,
-    parse_quiet, Visit,
+    self, enclosing_class, enclosing_fn, external_type_source, find_enum, guess_type,
+    has_class_or_struct, has_named_type, has_signal, parse_quiet, Visit,
 };
 
 #[derive(Clone, Debug)]
@@ -173,19 +173,7 @@ fn add_member(
     };
     match key.as_str() {
         "std" => {
-            for (name, detail) in [
-                ("math", "std.math"),
-                ("str", "std.str"),
-                ("io", "std.io"),
-                ("vec", "std.vec"),
-                ("time", "std.time"),
-                ("path", "std.path"),
-                ("json", "std.json"),
-                ("regex", "std.regex"),
-                ("ui", "std.ui"),
-            ] {
-                add(out, name, "module", detail);
-            }
+            add_stdlib_children(out);
             add(out, "v4", "function", "std.v4()");
             add(out, "nil", "function", "std.nil()");
             add(out, "parse", "function", "std.parse(s) throws");
@@ -348,7 +336,7 @@ fn add_member(
             "method",
             &[("argv", "process.argv(i)"), ("argc", "process.argc()")],
         ),
-        _ => add_unknown_recv(out, recv, program, source, offset),
+        _ => add_unknown_recv(out, recv, program, source, path, offset),
     }
     if key != "self" && key != "super" {
         add_crate_members(out, &key, path);
@@ -357,10 +345,11 @@ fn add_member(
 
 fn add_crate_members(out: &mut Vec<Item>, crate_name: &str, path: &str) {
     for file in files_for_crate(crate_name, path) {
-        let Ok(src) = std::fs::read_to_string(&file) else {
+        let path = file.display().to_string();
+        let Some(src) = crate::buffers::read_text(&path) else {
             continue;
         };
-        add_file_symbols(out, &parse_quiet(&src, &file.display().to_string()));
+        add_file_symbols(out, &parse_quiet(&src, &path));
     }
 }
 
@@ -369,11 +358,12 @@ fn add_unknown_recv(
     recv: &str,
     program: &Program,
     source: &str,
+    path: &str,
     offset: usize,
 ) {
     if let Some(en) = find_enum(program, recv) {
         add_enum_variants(out, en);
-        add_type_members(out, program, &en.name, true);
+        add_type_members(out, program, &en.name, true, path);
         return;
     }
     if recv == "Color" {
@@ -410,7 +400,7 @@ fn add_unknown_recv(
             type_name = guess_type(program, recv, line);
         }
     }
-    add_type_members(out, program, &type_name, recv == "super");
+    add_type_members(out, program, &type_name, recv == "super", path);
 }
 
 fn add_types(out: &mut Vec<Item>, path: &str) {
@@ -570,16 +560,42 @@ fn collect_locals(stmts: &[Stmt], line: u32, out: &mut Vec<Item>) {
     }
 }
 
-fn add_type_members(out: &mut Vec<Item>, program: &Program, type_name: &str, skip_fields: bool) {
-    if type_name.is_empty() {
+fn add_type_members(
+    out: &mut Vec<Item>,
+    program: &Program,
+    type_name: &str,
+    skip_fields: bool,
+    from_file: &str,
+) {
+    add_type_members_depth(out, program, type_name, skip_fields, from_file, 0);
+}
+
+fn add_type_members_depth(
+    out: &mut Vec<Item>,
+    program: &Program,
+    type_name: &str,
+    skip_fields: bool,
+    from_file: &str,
+    depth: u32,
+) {
+    if type_name.is_empty() || depth > 8 {
         return;
     }
     let head = type_head(type_name);
+    if !has_class_or_struct(program, &head) {
+        if let Some((path, src)) = external_type_source(program, &head, from_file) {
+            let ext = parse_quiet(&src, &path);
+            add_type_members_depth(out, &ext, &head, skip_fields, from_file, depth + 1);
+        }
+        return;
+    }
     struct V<'a> {
         out: &'a mut Vec<Item>,
         program: &'a Program,
         head: String,
         skip_fields: bool,
+        from_file: &'a str,
+        depth: u32,
     }
     impl Visit for V<'_> {
         fn on_class(&mut self, c: &ClassDecl) {
@@ -598,7 +614,14 @@ fn add_type_members(out: &mut Vec<Item>, program: &Program, type_name: &str, ski
                 add(self.out, &signal.name, "function", "signal");
             }
             let parent = c.parent.clone();
-            add_type_members(self.out, self.program, &parent, true);
+            add_type_members_depth(
+                self.out,
+                self.program,
+                &parent,
+                true,
+                self.from_file,
+                self.depth + 1,
+            );
         }
         fn on_struct(&mut self, s: &StructDecl) {
             if s.name != self.head {
@@ -622,6 +645,8 @@ fn add_type_members(out: &mut Vec<Item>, program: &Program, type_name: &str, ski
             program,
             head: head.clone(),
             skip_fields,
+            from_file,
+            depth,
         },
     );
     for im in &program.impls {

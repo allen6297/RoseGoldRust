@@ -2255,7 +2255,7 @@ impl Parser {
     }
 
     fn parse_decl(&mut self, in_mod: bool) -> Result<(Decl, Vec<String>), ParseError> {
-        let mut leading = self.take_leading_comments();
+        let leading = self.take_leading_comments();
         if !in_mod && self.check(Tok::Identifier) && self.peek().text == "singleton" {
             self.advance();
             let name = self.expect(Tok::Identifier, "expected singleton name")?;

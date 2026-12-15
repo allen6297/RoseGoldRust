@@ -35,6 +35,7 @@ pub fn run(env: &Checker) {
         generic_params: HashSet::new(),
         generic_bounds: HashMap::new(),
         loop_depth: 0,
+        current_file: String::new(),
     };
     tc.run_all();
 }
@@ -52,12 +53,17 @@ struct TypeChecker<'a> {
     generic_params: HashSet<String>,
     generic_bounds: HashMap<String, Vec<String>>,
     loop_depth: i32,
+    current_file: String,
 }
 
 impl<'a> TypeChecker<'a> {
     fn fail(&self, line: u32, col: u32, msg: &str) {
-        self.env
-            .record_diag("type error", &self.env.file, line, col, msg);
+        let file = if self.current_file.is_empty() {
+            self.env.file.as_str()
+        } else {
+            self.current_file.as_str()
+        };
+        self.env.record_diag("type error", file, line, col, msg);
     }
 
     fn is_local(&self, name: &str) -> bool {
@@ -3613,10 +3619,12 @@ impl<'a> TypeChecker<'a> {
     }
 
     fn check_fn(&mut self, func: &FnDecl, self_type: &str) {
+        let prev_file = std::mem::replace(&mut self.current_file, func.file.clone());
         if func.is_vararg && !engine_vararg(func) {
             self.fail(func.span.line, 1, "vararg applies to an engine method");
         }
         if func.is_abstract {
+            self.current_file = prev_file;
             return;
         }
         let prev_ret = self.current_return.clone();
@@ -3726,6 +3734,7 @@ impl<'a> TypeChecker<'a> {
         self.current_throws = prev_throws;
         self.current_async = prev_async;
         self.loop_depth = prev_loop;
+        self.current_file = prev_file;
     }
 
     fn push_params(&mut self, params: &[TypeParam], line: u32) {

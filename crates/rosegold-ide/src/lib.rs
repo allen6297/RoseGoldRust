@@ -1,3 +1,4 @@
+mod buffers;
 mod completions;
 mod diagnostics;
 mod format;

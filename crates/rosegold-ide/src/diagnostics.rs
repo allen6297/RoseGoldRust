@@ -1,4 +1,4 @@
-use rosegold_check::export_index;
+use rosegold_check::{export_index, same_rg_file};
 use rosegold_syntax::{tokenize, Diagnostic, Tok};
 
 pub struct SpanHint {
@@ -8,10 +8,26 @@ pub struct SpanHint {
 }
 
 /// The token under a diagnostic, plus a close-name hint when the message is
-/// a missing function or export.
+/// a missing function or export. Spans for another file are measured in that
+/// file, not in the buffer that requested the check.
 pub fn span_hint(source: &str, path: &str, diag: &Diagnostic) -> SpanHint {
-    let (end_line, end_col) = token_end(source, diag.line, diag.col);
-    let hint = suggest(source, path, &diag.message).unwrap_or_default();
+    let other = !diag.file.is_empty() && !same_rg_file(&diag.file, path);
+    let owned = if other {
+        std::fs::read_to_string(&diag.file).ok()
+    } else {
+        None
+    };
+    if other && owned.is_none() {
+        return SpanHint {
+            end_line: diag.line,
+            end_col: diag.col.saturating_add(1),
+            hint: String::new(),
+        };
+    }
+    let text = owned.as_deref().unwrap_or(source);
+    let hint_path = if owned.is_some() { diag.file.as_str() } else { path };
+    let (end_line, end_col) = token_end(text, diag.line, diag.col);
+    let hint = suggest(text, hint_path, &diag.message).unwrap_or_default();
     SpanHint {
         end_line,
         end_col,
@@ -208,4 +224,38 @@ fn edit_distance(left: &str, right: &str) -> usize {
         std::mem::swap(&mut prev, &mut next);
     }
     prev[right.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::span_hint;
+    use rosegold_check::check_source;
+    use std::fs;
+
+    #[test]
+    fn span_hint_reads_the_imported_file() {
+        let dir = std::env::temp_dir().join(format!("rg-span-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("lib")).unwrap();
+        let bad = dir.join("lib").join("bad.rg");
+        let main = dir.join("main.rg");
+        fs::write(&bad, "fn boom(): Int {\n    return \"no\";\n}\n").unwrap();
+        fs::write(&main, "import lib;\n\nfn main(): Int {\n    return 0;\n}\n").unwrap();
+        let main_src = fs::read_to_string(&main).unwrap();
+        let diags = check_source(&main_src, &main.display().to_string());
+        let diag = diags
+            .iter()
+            .find(|d| d.message.contains("cannot return"))
+            .expect("imported return error");
+        assert!(diag.file.replace('\\', "/").ends_with("lib/bad.rg"));
+        let hint = span_hint("x\n", &main.display().to_string(), diag);
+        assert_eq!(hint.end_line, 2);
+        assert!(
+            hint.end_col > diag.col + 1,
+            "span {}..{} came from the importer buffer",
+            diag.col,
+            hint.end_col
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

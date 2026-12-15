@@ -12,8 +12,8 @@ use rosegold_syntax::*;
 use crate::idents::{self, Ident};
 use crate::pos;
 use crate::walk::{
-    self, enclosing_class, enclosing_fn, find_class, guess_type, has_class_or_struct, parse_quiet,
-    Visit,
+    self, enclosing_class, enclosing_fn, external_type_source, find_class, guess_type,
+    has_class_or_struct, parse_quiet, Visit,
 };
 
 const HOST: &[&str] = &["checks", "process"];
@@ -137,10 +137,10 @@ fn name_in_crate(crate_name: &str, name: &str, from_file: &str) -> Option<Loc> {
         end: 0,
     };
     for file in files_for_crate(crate_name, from_file) {
-        let Ok(src) = std::fs::read_to_string(&file) else {
+        let path = file.display().to_string();
+        let Some(src) = crate::buffers::read_text(&path) else {
             continue;
         };
-        let path = file.display().to_string();
         if let Some(hit) = from_program(&parse_quiet(&src, &path), &ident, &src, &path, 0) {
             return Some(hit);
         }
@@ -149,7 +149,7 @@ fn name_in_crate(crate_name: &str, name: &str, from_file: &str) -> Option<Loc> {
 }
 
 fn file_loc(file: &Path, name: &str) -> Option<Loc> {
-    let src = std::fs::read_to_string(file).ok()?;
+    let src = crate::buffers::read_text(&file.display().to_string())?;
     let path = java_abs(file).display().to_string();
     if let Some(t) = idents::name_token(&src, 1, name) {
         return Some(loc_at(&path, name, &src, 1, t.col()));
@@ -292,6 +292,25 @@ fn type_member(
         return named_method(program, ident, source, path);
     }
     let head = type_head(&type_name);
+    if let Some(hit) = member_on(program, ident, source, path, &head) {
+        return Some(hit);
+    }
+    if let Some((ext_path, ext_src)) = external_type_source(program, &head, path) {
+        let ext = parse_quiet(&ext_src, &ext_path);
+        if let Some(hit) = member_on(&ext, ident, &ext_src, &ext_path, &head) {
+            return Some(hit);
+        }
+    }
+    named_method(program, ident, source, path)
+}
+
+fn member_on(
+    program: &Program,
+    ident: &Ident,
+    source: &str,
+    path: &str,
+    head: &str,
+) -> Option<Loc> {
     struct Find<'a> {
         head: String,
         ident: &'a Ident,
@@ -343,18 +362,14 @@ fn type_member(
         }
     }
     let mut find = Find {
-        head,
+        head: head.to_string(),
         ident,
         source,
         path,
         hit: None,
     };
     walk::walk_program(program, &mut find);
-    if find.hit.is_some() {
-        find.hit
-    } else {
-        named_method(program, ident, source, path)
-    }
+    find.hit
 }
 
 fn named_method(program: &Program, ident: &Ident, source: &str, path: &str) -> Option<Loc> {

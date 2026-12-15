@@ -56,7 +56,7 @@
         "rosegold.rg": {
           "type": "string",
           "default": "",
-          "description": "Path to the RoseGold rg executable. Empty uses target/debug/rg or target/release/rg in the workspace, then rg on PATH. The language service is started as `rg ide`."
+          "description": "Path to the RoseGold rg executable. Empty uses target/debug/rg or target/release/rg in the workspace, then the same folders next to the extension, then rg on PATH. The language service is started as `rg ide`."
         },
         "rosegold.format.compact": {
           "type": "boolean",

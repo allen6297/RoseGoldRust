@@ -399,8 +399,11 @@ fn main(): Int {
 }
 ",
     );
-    for name in ["math", "str", "io", "v4", "UUID"] {
+    for name in ["math", "str", "collections", "helpers", "ui", "v4", "UUID"] {
         assert!(has(&labels, name), "{labels:?}");
+    }
+    for name in ["io", "vec", "time", "path", "json", "regex"] {
+        assert!(!has(&labels, name), "{labels:?}");
     }
     assert!(!has(&labels, "fn"), "{labels:?}");
 }
@@ -631,8 +634,11 @@ fn main(): Int {
 }
 ",
     );
-    for name in ["ui", "math", "json"] {
+    for name in ["ui", "math", "collections", "helpers"] {
         assert!(has(&labels, name), "{labels:?}");
+    }
+    for name in ["io", "vec", "time", "path", "json", "regex"] {
+        assert!(!has(&labels, name), "{labels:?}");
     }
     assert!(!has(&labels, "v4"));
     assert!(!has(&labels, "fn"));
@@ -1791,6 +1797,83 @@ fn cpp_style_offset() {
     let info = signature_at("add(1, 2)", "t.rg", 7).unwrap();
     assert_eq!(info.name, "add");
     assert_eq!(info.active_param, 1);
+}
+
+fn json_str(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[test]
+fn method_on_imported_class_uses_unsaved_buffer() {
+    let dir = std::env::temp_dir().join(format!(
+        "rg-member-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("shapes")).unwrap();
+    fs::write(
+        dir.join("project.toml"),
+        "[project]\nname = \"member\"\nentry = \"main.rg\"\n\n[modules]\nshapes = \"shapes\"\n",
+    )
+    .unwrap();
+    let lib = dir.join("shapes").join("lib.rg");
+    fs::write(
+        &lib,
+        "class Circle {\n    fn area(): Int {\n        return 1;\n    }\n}\n",
+    )
+    .unwrap();
+    let main = dir.join("main.rg");
+    let source = "import shapes;\n\nfn paint(c: Circle): Int {\n    c.\n    return 0;\n}\n";
+    let offset = source.find("c.").unwrap() + 2;
+    let labels = suggest(&source, &main.display().to_string(), offset);
+    assert!(
+        labels.iter().any(|item| item.label == "area"),
+        "{labels:?}"
+    );
+    let unsaved = "class Circle {\n    fn edge(): Int {\n        return 2;\n    }\n}\n";
+    let req = format!(
+        "{{\"id\":1,\"method\":\"complete\",\"path\":{},\"source\":{},\"offset\":{offset},\"files\":{{{}:{}}}}}",
+        json_str(&main.display().to_string()),
+        json_str(source),
+        json_str(&lib.display().to_string()),
+        json_str(unsaved)
+    );
+    let res = handle(&req);
+    assert!(res.contains("\"ok\":true"), "{res}");
+    assert!(res.contains("\"label\":\"edge\""), "{res}");
+    assert!(!res.contains("\"label\":\"area\""), "{res}");
+    let goto_src = "import shapes;\n\nfn paint(c: Circle): Int {\n    c.edge();\n    return 0;\n}\n";
+    let at = goto_src.find("edge").unwrap();
+    let goto_req = format!(
+        "{{\"id\":2,\"method\":\"goto\",\"path\":{},\"source\":{},\"offset\":{at},\"files\":{{{}:{}}}}}",
+        json_str(&main.display().to_string()),
+        json_str(goto_src),
+        json_str(&lib.display().to_string()),
+        json_str(unsaved)
+    );
+    let loc = handle(&goto_req);
+    assert!(loc.contains("\"ok\":true"), "{loc}");
+    assert!(loc.contains("lib.rg"), "{loc}");
+    assert!(loc.contains("\"line\":2"), "{loc}");
+    let bad = handle("{\"id\":3,\"method\":\"format\",\"path\":\"t.rg\",\"source\":\"fn\"}");
+    assert!(bad.contains("\"ok\":false"), "{bad}");
+    assert!(bad.contains("error"), "{bad}");
+    let _ = fs::remove_dir_all(&dir);
 }
 
 fn sig(src: &str) -> Option<SignatureInfo> {

@@ -54,21 +54,6 @@
     "body": "import helpers;",
     "description": "import TerraLite helpers"
   },
-  "import TLModAPI": {
-    "prefix": "TLModAPI",
-    "body": [
-      "import TLModAPI;",
-      "",
-      "fn on_init() {",
-      "    var Mod: TLMod = TLModAPI.createMod(\"${1:name}\", \"${2:1.0.0}\");",
-      "    var Register: TLRegister = TLModAPI.createRegister(Mod);",
-      "    Mod.log(\"${3:loaded}\");",
-      "    Register.BLOCK.register(\"${4:namespace}\", \"${5:path}\");",
-      "    $0",
-      "}"
-    ],
-    "description": "TLModAPI on_init"
-  },
   "hooks.before_break": {
     "prefix": "before_break",
     "body": [

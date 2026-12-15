@@ -18,6 +18,7 @@ enum Val {
     Bool(bool),
     Num(i64),
     Str(String),
+    Obj(HashMap<String, Val>),
 }
 
 pub fn serve<R: BufRead, W: Write>(mut input: R, output: &mut W) {
@@ -55,7 +56,8 @@ pub fn handle(line: &str) -> String {
     };
     let id = long_field(&req, "id");
     let method = str_field(&req, "method");
-    match method.as_str() {
+    install_open_files(&req);
+    let response = match method.as_str() {
         "ping" => ok(id, ""),
         "check" => check(id, &req),
         "hover" => hover_req(id, &req),
@@ -66,7 +68,23 @@ pub fn handle(line: &str) -> String {
         "rename" => rename_req(id, &req),
         "format" => format_req(id, &req),
         _ => fail(id, "unknown method"),
+    };
+    crate::buffers::clear();
+    response
+}
+
+fn install_open_files(req: &HashMap<String, Val>) {
+    let Some(Val::Obj(map)) = req.get("files") else {
+        crate::buffers::clear();
+        return;
+    };
+    let mut files = Vec::new();
+    for (path, val) in map {
+        if let Val::Str(src) = val {
+            files.push((path.clone(), src.clone()));
+        }
     }
+    crate::buffers::set_open(files);
 }
 
 fn check(id: i64, req: &HashMap<String, Val>) -> String {
@@ -368,7 +386,7 @@ fn str_field(req: &HashMap<String, Val>, key: &str) -> String {
         Some(Val::Str(s)) => s.clone(),
         Some(Val::Num(n)) => n.to_string(),
         Some(Val::Bool(b)) => b.to_string(),
-        Some(Val::Null) | None => String::new(),
+        _ => String::new(),
     }
 }
 
@@ -396,36 +414,7 @@ fn bool_field(req: &HashMap<String, Val>, key: &str) -> bool {
 
 fn parse_object(src: &str) -> Result<HashMap<String, Val>, String> {
     let mut js = Js { s: src, i: 0 };
-    js.skip();
-    if js.peek() != '{' {
-        return Err("expected object".to_string());
-    }
-    js.i += 1;
-    let mut map = HashMap::new();
-    js.skip();
-    if js.peek() == '}' {
-        return Ok(map);
-    }
-    loop {
-        let key = js.string()?;
-        js.skip();
-        if js.peek() != ':' {
-            return Err("expected ':'".to_string());
-        }
-        js.i += 1;
-        let value = js.value()?;
-        map.insert(key, value);
-        js.skip();
-        let c = js.peek();
-        if c == ',' {
-            js.i += 1;
-            continue;
-        }
-        if c == '}' {
-            return Ok(map);
-        }
-        return Err("expected ',' or '}'".to_string());
-    }
+    js.object()
 }
 
 struct Js<'a> {
@@ -449,8 +438,42 @@ impl<'a> Js<'a> {
         self.s[self.i..].chars().next().unwrap_or('\0')
     }
 
+    fn object(&mut self) -> Result<HashMap<String, Val>, String> {
+        if self.peek() != '{' {
+            return Err("expected object".to_string());
+        }
+        self.i += 1;
+        let mut map = HashMap::new();
+        if self.peek() == '}' {
+            self.i += 1;
+            return Ok(map);
+        }
+        loop {
+            let key = self.string()?;
+            if self.peek() != ':' {
+                return Err("expected ':'".to_string());
+            }
+            self.i += 1;
+            let value = self.value()?;
+            map.insert(key, value);
+            let c = self.peek();
+            if c == ',' {
+                self.i += 1;
+                continue;
+            }
+            if c == '}' {
+                self.i += 1;
+                return Ok(map);
+            }
+            return Err("expected ',' or '}'".to_string());
+        }
+    }
+
     fn value(&mut self) -> Result<Val, String> {
         let c = self.peek();
+        if c == '{' {
+            return Ok(Val::Obj(self.object()?));
+        }
         if c == '"' {
             return Ok(Val::Str(self.string()?));
         }
