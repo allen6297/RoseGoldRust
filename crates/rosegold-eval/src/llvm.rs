@@ -1,5 +1,5 @@
 //! LLVM IR and clang link, matching `Llvm.java` / `LlvmLink.java` for programs
-//! that lower. Godot library linking is not part of this path.
+//! that lower, including `llvm --godot` shared libraries.
 
 use indexmap::IndexMap;
 use std::collections::{HashMap, HashSet};
@@ -9,7 +9,7 @@ use std::process::Command;
 use std::rc::Rc;
 
 use rosegold_check::{type_head, Checker, FnRc};
-use rosegold_syntax::FnDecl;
+use rosegold_syntax::{ClassDecl, Expr, ExprKind, FnDecl, ModDecl, Program};
 
 use crate::bytecode::{Const, Fn as BcFn, Op};
 
@@ -92,6 +92,14 @@ struct Lam {
 }
 
 pub fn emit(checker: &Checker, test: bool) -> String {
+    emit_mode(checker, test, false)
+}
+
+pub fn emit_godot(checker: &Checker) -> String {
+    emit_mode(checker, false, true)
+}
+
+fn emit_mode(checker: &Checker, test: bool, godot: bool) -> String {
     let compiled = compile::attach(checker);
     let sel = select(checker, &compiled);
     let lams = collect_lambdas(checker, &compiled, &sel);
@@ -133,6 +141,12 @@ pub fn emit(checker: &Checker, test: bool) -> String {
     }
     intern_type_signals(checker, &mut strings);
     intern_enums(checker, &mut strings);
+    let model = if godot { godot_model(checker) } else { None };
+    let mut godot_types = Vec::new();
+    if let Some(model) = &model {
+        intern(&mut strings, "");
+        intern_godot_defaults(checker, &model.class_name, &mut strings, &mut godot_types);
+    }
     if test {
         for name in test_fns(checker, &compiled, &sel) {
             intern(&mut strings, &name);
@@ -202,6 +216,11 @@ pub fn emit(checker: &Checker, test: bool) -> String {
     }
     for lam in &lams {
         note_structs(&lam.code, &mut used, &mut used_set);
+    }
+    for ty in &godot_types {
+        if used_set.insert(ty.clone()) {
+            used.push(ty.clone());
+        }
     }
     for ty in &used {
         emit_field_table(
@@ -332,7 +351,8 @@ pub fn emit(checker: &Checker, test: bool) -> String {
     let need_init = !sel.methods.is_empty()
         || !ordered_enums(checker).is_empty()
         || !ordered_parents(checker).is_empty()
-        || has_type_signals(checker);
+        || has_type_signals(checker)
+        || model.is_some();
     if need_init {
         ir.push_str("define void @rg_init_methods() {\nentry:\n");
         for key in &sel.methods {
@@ -358,9 +378,14 @@ pub fn emit(checker: &Checker, test: bool) -> String {
         for en in ordered_enums(checker) {
             emit_enum_regs(&mut ir, &en, &mut strings);
         }
+        if let Some(model) = &model {
+            emit_local_fields(&mut ir, checker, &model.class_name, &mut strings);
+        }
         ir.push_str("  ret void\n}\n\n");
     }
-    if test {
+    if let Some(model) = &model {
+        emit_godot_new(&mut ir, checker, model, &layouts, &mut strings);
+    } else if test {
         emit_test_main(&mut ir, checker, &compiled, &sel, &mut strings, need_init);
     } else if sel.fns.iter().any(|n| n == "main") {
         ir.push_str("define i32 @main(i32 %argc, ptr %argv) {\nentry:\n");
@@ -2182,6 +2207,671 @@ fn normalize_path(path: &Path) -> PathBuf {
     out
 }
 
+struct GodotParam {
+    name: String,
+    ty: String,
+}
+
+struct GodotMember {
+    name: String,
+    ty: String,
+    returns: String,
+    literal: String,
+    struct_name: String,
+    exported: bool,
+    data: bool,
+    hint: String,
+    hint_type: i32,
+    params: Vec<GodotParam>,
+}
+
+struct GodotModel {
+    class_name: String,
+    base: String,
+    source: String,
+    methods: Vec<GodotMember>,
+    vars: Vec<GodotMember>,
+    signals: Vec<GodotMember>,
+    structs: Vec<GodotMember>,
+}
+
+fn godot_model(checker: &Checker) -> Option<GodotModel> {
+    let mut classes = Vec::new();
+    collect_classes(&checker.program, &mut classes);
+    let hits: Vec<ClassDecl> = classes
+        .into_iter()
+        .filter(|c| engine_base(checker, &c.name).is_some())
+        .collect();
+    let leaves: Vec<&ClassDecl> = hits
+        .iter()
+        .filter(|c| {
+            !hits
+                .iter()
+                .any(|other| other.name != c.name && extends_type(checker, &other.name, &c.name))
+        })
+        .collect();
+    if leaves.len() != 1 {
+        return None;
+    }
+    let script = leaves[0];
+    let base = engine_base(checker, &script.name)?;
+    let mut model = GodotModel {
+        class_name: script.name.clone(),
+        base,
+        source: checker.file.clone(),
+        methods: Vec::new(),
+        vars: Vec::new(),
+        signals: Vec::new(),
+        structs: Vec::new(),
+    };
+    for func in &script.methods {
+        if func.is_abstract || func.is_static {
+            continue;
+        }
+        let mut member = blank_member();
+        member.name = func.name.clone();
+        member.returns = func.return_type.clone();
+        for (i, name) in func.params.iter().enumerate() {
+            if name == "self" {
+                continue;
+            }
+            let ty = func.param_types.get(i).cloned().unwrap_or_default();
+            member.params.push(GodotParam {
+                name: name.clone(),
+                ty,
+            });
+        }
+        model.methods.push(member);
+    }
+    let mut have = HashSet::new();
+    for field in &script.fields {
+        model.vars.push(copy_var(field));
+        have.insert(field.name.clone());
+    }
+    let mut ancestor = script.name.clone();
+    for _ in 0..32 {
+        let parent = checker
+            .class_parents
+            .borrow()
+            .get(&ancestor)
+            .cloned()
+            .unwrap_or_default();
+        if parent.is_empty() {
+            break;
+        }
+        let parent = type_head(&parent);
+        if checker.is_engine_class(&parent) {
+            break;
+        }
+        let Some(decl) = find_class(&checker.program, &parent).cloned() else {
+            break;
+        };
+        for field in &decl.fields {
+            if !have.insert(field.name.clone()) {
+                continue;
+            }
+            model.vars.push(copy_var(field));
+        }
+        ancestor = parent;
+    }
+    for st in &checker.program.structs {
+        if st.fields.is_empty() {
+            let mut row = blank_member();
+            row.struct_name = st.name.clone();
+            row.data = st.is_data;
+            model.structs.push(row);
+            continue;
+        }
+        for (i, name) in st.fields.iter().enumerate() {
+            let mut row = blank_member();
+            row.struct_name = st.name.clone();
+            row.data = st.is_data;
+            row.name = name.clone();
+            row.ty = st.field_types.get(i).cloned().unwrap_or_default();
+            model.structs.push(row);
+        }
+    }
+    for sig in &script.signals {
+        let mut member = blank_member();
+        member.name = sig.name.clone();
+        for (i, name) in sig.params.iter().enumerate() {
+            member.params.push(GodotParam {
+                name: name.clone(),
+                ty: sig.param_types.get(i).cloned().unwrap_or_default(),
+            });
+        }
+        model.signals.push(member);
+    }
+    Some(model)
+}
+
+fn blank_member() -> GodotMember {
+    GodotMember {
+        name: String::new(),
+        ty: String::new(),
+        returns: String::new(),
+        literal: String::new(),
+        struct_name: String::new(),
+        exported: false,
+        data: false,
+        hint: String::new(),
+        hint_type: 0,
+        params: Vec::new(),
+    }
+}
+
+fn copy_var(field: &rosegold_syntax::ClassField) -> GodotMember {
+    let mut member = blank_member();
+    member.name = field.name.clone();
+    member.ty = field.ty.clone();
+    if let Some(value) = &field.default_value {
+        member.literal = json_literal(value);
+    }
+    member.exported = field.exported;
+    if field.has_enum {
+        member.hint = field.enum_names.join(",");
+        member.hint_type = 2;
+    } else if field.has_flags {
+        member.hint = field.flag_names.join(",");
+        member.hint_type = 6;
+    } else if field.has_file {
+        member.hint = field.file_filters.join(",");
+        member.hint_type = 13;
+    } else if field.has_dir {
+        member.hint_type = 14;
+    } else if field.has_multiline {
+        member.hint_type = 18;
+    } else if field.has_range {
+        let mut hint = if field.range_step.is_empty() {
+            format!("{},{}", field.range_min, field.range_max)
+        } else {
+            format!(
+                "{},{},{}",
+                field.range_min, field.range_max, field.range_step
+            )
+        };
+        for suffix in &field.range_suffixes {
+            hint.push(',');
+            hint.push_str(suffix);
+        }
+        member.hint = hint;
+        member.hint_type = 1;
+    }
+    member
+}
+
+fn collect_classes(program: &Program, out: &mut Vec<ClassDecl>) {
+    fn walk(mods: &[ModDecl], out: &mut Vec<ClassDecl>) {
+        for module in mods {
+            out.extend(module.classes.iter().cloned());
+            walk(&module.mods, out);
+        }
+    }
+    out.extend(program.classes.iter().cloned());
+    walk(&program.mods, out);
+}
+
+fn find_class<'a>(program: &'a Program, name: &str) -> Option<&'a ClassDecl> {
+    fn walk<'a>(mods: &'a [ModDecl], name: &str) -> Option<&'a ClassDecl> {
+        for module in mods {
+            if let Some(class) = module.classes.iter().find(|c| c.name == name) {
+                return Some(class);
+            }
+            if let Some(class) = walk(&module.mods, name) {
+                return Some(class);
+            }
+        }
+        None
+    }
+    program
+        .classes
+        .iter()
+        .find(|c| c.name == name)
+        .or_else(|| walk(&program.mods, name))
+}
+
+fn engine_base(checker: &Checker, name: &str) -> Option<String> {
+    let mut cur = name.to_string();
+    let mut seen = HashSet::new();
+    while !cur.is_empty() && seen.insert(cur.clone()) {
+        let parent = checker
+            .class_parents
+            .borrow()
+            .get(&cur)
+            .cloned()
+            .unwrap_or_default();
+        if parent.is_empty() {
+            return None;
+        }
+        let parent = type_head(&parent);
+        if reaches_object(checker, &parent) {
+            return Some(parent);
+        }
+        cur = parent;
+    }
+    None
+}
+
+fn reaches_object(checker: &Checker, name: &str) -> bool {
+    let mut cur = name.to_string();
+    let mut seen = HashSet::new();
+    while !cur.is_empty() && seen.insert(cur.clone()) {
+        if cur == "Object" {
+            return true;
+        }
+        let parent = checker
+            .class_parents
+            .borrow()
+            .get(&cur)
+            .cloned()
+            .unwrap_or_default();
+        if parent.is_empty() {
+            return false;
+        }
+        cur = type_head(&parent);
+    }
+    false
+}
+
+fn extends_type(checker: &Checker, name: &str, ancestor: &str) -> bool {
+    let mut cur = name.to_string();
+    let mut seen = HashSet::new();
+    while !cur.is_empty() && seen.insert(cur.clone()) {
+        let parent = checker
+            .class_parents
+            .borrow()
+            .get(&cur)
+            .cloned()
+            .unwrap_or_default();
+        if parent.is_empty() {
+            return false;
+        }
+        let parent = type_head(&parent);
+        if parent == ancestor {
+            return true;
+        }
+        cur = parent;
+    }
+    false
+}
+
+fn godot_manifest(model: &GodotModel, library: &str) -> String {
+    format!(
+        "{{\n  \"source\": {},\n  \"class\": {},\n  \"base\": {},\n  \"library\": {},\n  \"methods\": {},\n  \"vars\": {},\n  \"signals\": {},\n  \"structs\": {}\n}}\n",
+        json_string(&model.source),
+        json_string(&model.class_name),
+        json_string(&model.base),
+        json_string(library),
+        godot_members(&model.methods, true),
+        godot_members(&model.vars, false),
+        godot_members(&model.signals, true),
+        godot_struct_rows(&model.structs)
+    )
+}
+
+fn godot_struct_rows(items: &[GodotMember]) -> String {
+    let mut out = String::from("[\n");
+    for (i, member) in items.iter().enumerate() {
+        out.push_str("    {\"struct\": ");
+        out.push_str(&json_string(&member.struct_name));
+        out.push_str(", \"name\": ");
+        out.push_str(&json_string(&member.name));
+        out.push_str(", \"type\": ");
+        out.push_str(&json_string(&member.ty));
+        if member.data {
+            out.push_str(", \"data\": true");
+        }
+        out.push('}');
+        if i + 1 < items.len() {
+            out.push(',');
+        }
+        out.push('\n');
+    }
+    out.push_str("  ]");
+    out
+}
+
+fn godot_members(items: &[GodotMember], with_params: bool) -> String {
+    let mut out = String::from("[\n");
+    for (i, member) in items.iter().enumerate() {
+        out.push_str("    {\"name\": ");
+        out.push_str(&json_string(&member.name));
+        if !member.ty.is_empty() {
+            out.push_str(", \"type\": ");
+            out.push_str(&json_string(&member.ty));
+        }
+        if !member.returns.is_empty() {
+            out.push_str(", \"returns\": ");
+            out.push_str(&json_string(&member.returns));
+        }
+        if !member.literal.is_empty() {
+            out.push_str(", \"default\": ");
+            out.push_str(&member.literal);
+        }
+        if member.exported {
+            out.push_str(", \"export\": true");
+        }
+        if !member.hint.is_empty() {
+            out.push_str(", \"hint\": ");
+            out.push_str(&json_string(&member.hint));
+        }
+        if member.hint_type != 0 {
+            out.push_str(", \"hint_type\": ");
+            out.push_str(&member.hint_type.to_string());
+        }
+        if with_params {
+            out.push_str(", \"params\": [");
+            for (p, param) in member.params.iter().enumerate() {
+                if p > 0 {
+                    out.push_str(", ");
+                }
+                out.push_str("{\"name\": ");
+                out.push_str(&json_string(&param.name));
+                if !param.ty.is_empty() {
+                    out.push_str(", \"type\": ");
+                    out.push_str(&json_string(&param.ty));
+                }
+                out.push('}');
+            }
+            out.push(']');
+        }
+        out.push('}');
+        if i + 1 < items.len() {
+            out.push(',');
+        }
+        out.push('\n');
+    }
+    out.push_str("  ]");
+    out
+}
+
+fn json_literal(expr: &Expr) -> String {
+    match expr.kind {
+        ExprKind::Int => expr.number.to_string(),
+        ExprKind::Float => java_double(expr.real),
+        ExprKind::Bool => expr.boolean_value.to_string(),
+        ExprKind::String => json_string(&expr.text),
+        _ => String::new(),
+    }
+}
+
+fn json_string(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn intern_godot_defaults(
+    checker: &Checker,
+    class_name: &str,
+    strings: &mut Vec<String>,
+    types: &mut Vec<String>,
+) {
+    if class_name.is_empty() || types.iter().any(|t| t == class_name) {
+        return;
+    }
+    types.push(class_name.to_string());
+    intern(strings, class_name);
+    let fields = checker
+        .all_types
+        .borrow()
+        .get(class_name)
+        .map(|st| st.borrow().fields.clone())
+        .unwrap_or_default();
+    for field in &fields {
+        intern(strings, field);
+    }
+    let defaults = checker
+        .field_defaults
+        .borrow()
+        .get(class_name)
+        .cloned()
+        .unwrap_or_default();
+    for expr in defaults.values() {
+        intern_godot_expr(checker, expr, strings, types);
+    }
+}
+
+fn intern_godot_expr(
+    checker: &Checker,
+    expr: &Expr,
+    strings: &mut Vec<String>,
+    types: &mut Vec<String>,
+) {
+    if expr.kind == ExprKind::String {
+        intern(strings, &expr.text);
+    }
+    if expr.kind == ExprKind::StructLit {
+        intern_godot_defaults(checker, &expr.text, strings, types);
+    }
+    for kid in &expr.kids {
+        intern_godot_expr(checker, kid, strings, types);
+    }
+}
+
+fn emit_local_fields(ir: &mut String, checker: &Checker, ty: &str, strings: &mut Vec<String>) {
+    let type_id = intern(strings, ty);
+    let mut cur = ty.to_string();
+    let mut seen = HashSet::new();
+    while !cur.is_empty() && seen.insert(cur.clone()) {
+        if checker.is_engine_class(&cur) {
+            break;
+        }
+        let Some(decl) = find_class(&checker.program, &cur).cloned() else {
+            break;
+        };
+        for field in &decl.fields {
+            let name_id = intern(strings, &field.name);
+            ir.push_str(&format!(
+                "  call void @rg_register_local(ptr @str{type_id}, ptr @str{name_id})\n"
+            ));
+        }
+        let parent = checker
+            .class_parents
+            .borrow()
+            .get(&cur)
+            .cloned()
+            .unwrap_or_default();
+        cur = if parent.is_empty() {
+            String::new()
+        } else {
+            type_head(&parent)
+        };
+    }
+}
+
+fn emit_godot_new(
+    ir: &mut String,
+    checker: &Checker,
+    model: &GodotModel,
+    layouts: &IndexMap<String, Vec<String>>,
+    strings: &mut Vec<String>,
+) {
+    let mut seq = 0i32;
+    ir.push_str("define void @rg_godot_new(i64 %object_id, ptr %dest) {\nentry:\n");
+    emit_godot_struct(
+        ir,
+        checker,
+        &model.class_name,
+        None,
+        "%dest",
+        layouts,
+        strings,
+        &mut seq,
+    );
+    ir.push_str("  call void @rg_godot_bind(ptr %dest, i64 %object_id)\n");
+    ir.push_str("  ret void\n}\n\n");
+}
+
+fn emit_godot_struct(
+    ir: &mut String,
+    checker: &Checker,
+    ty: &str,
+    lit: Option<&Expr>,
+    dest: &str,
+    layouts: &IndexMap<String, Vec<String>>,
+    strings: &mut Vec<String>,
+    seq: &mut i32,
+) {
+    let fields = layouts.get(ty).cloned().unwrap_or_default();
+    let type_id = intern(strings, ty);
+    let is_data = if checker.is_data_type(ty) { 1 } else { 0 };
+    let field_ptr = if fields.is_empty() {
+        "null".to_string()
+    } else {
+        format!("@fields_{}", ident(ty))
+    };
+    if fields.is_empty() {
+        ir.push_str(&format!(
+            "  call void @rg_struct(ptr {dest}, ptr @str{type_id}, ptr null, i32 0, ptr {field_ptr}, i32 {is_data})\n"
+        ));
+        return;
+    }
+    let slots_n = *seq;
+    *seq += 1;
+    let slots = format!("%gs{slots_n}");
+    ir.push_str(&format!(
+        "  {slots} = alloca [{} x %RGValue]\n",
+        fields.len()
+    ));
+    let defaults = checker
+        .field_defaults
+        .borrow()
+        .get(ty)
+        .cloned()
+        .unwrap_or_default();
+    for (i, field) in fields.iter().enumerate() {
+        let slot_n = *seq;
+        *seq += 1;
+        let slot = format!("%gp{slot_n}");
+        ir.push_str(&format!(
+            "  {slot} = getelementptr inbounds [{} x %RGValue], ptr {slots}, i32 0, i32 {i}\n",
+            fields.len()
+        ));
+        let value = struct_lit_field(lit, field).or_else(|| defaults.get(field));
+        let field_ty = field_type_of(checker, ty, field);
+        emit_godot_value(ir, checker, value, &field_ty, &slot, layouts, strings, seq);
+    }
+    ir.push_str(&format!(
+        "  call void @rg_struct(ptr {dest}, ptr @str{type_id}, ptr {slots}, i32 {}, ptr {field_ptr}, i32 {is_data})\n",
+        fields.len()
+    ));
+}
+
+fn struct_lit_field<'a>(lit: Option<&'a Expr>, field: &str) -> Option<&'a Expr> {
+    let lit = lit?;
+    if lit.kind != ExprKind::StructLit {
+        return None;
+    }
+    lit.names
+        .iter()
+        .zip(lit.kids.iter())
+        .find(|(name, _)| name.as_str() == field)
+        .map(|(_, kid)| kid)
+}
+
+fn field_type_of(checker: &Checker, ty: &str, field: &str) -> String {
+    let types = checker.all_types.borrow();
+    let Some(st) = types.get(ty) else {
+        return String::new();
+    };
+    let st = st.borrow();
+    st.fields
+        .iter()
+        .position(|name| name == field)
+        .and_then(|i| st.field_types.get(i).cloned())
+        .unwrap_or_default()
+}
+
+fn emit_godot_value(
+    ir: &mut String,
+    checker: &Checker,
+    expr: Option<&Expr>,
+    ty: &str,
+    dest: &str,
+    layouts: &IndexMap<String, Vec<String>>,
+    strings: &mut Vec<String>,
+    seq: &mut i32,
+) {
+    let Some(expr) = expr else {
+        emit_godot_zero(ir, ty, dest, strings);
+        return;
+    };
+    match expr.kind {
+        ExprKind::Int => {
+            ir.push_str(&format!(
+                "  call void @rg_set_int(ptr {dest}, i64 {})\n",
+                expr.number
+            ));
+        }
+        ExprKind::Float => {
+            ir.push_str(&format!(
+                "  call void @rg_set_float(ptr {dest}, double {})\n",
+                llvm_double(expr.real)
+            ));
+        }
+        ExprKind::Bool => {
+            ir.push_str(&format!(
+                "  call void @rg_set_bool(ptr {dest}, i32 {})\n",
+                if expr.boolean_value { 1 } else { 0 }
+            ));
+        }
+        ExprKind::String => {
+            let id = intern(strings, &expr.text);
+            ir.push_str(&format!(
+                "  call void @rg_set_string(ptr {dest}, ptr @str{id})\n"
+            ));
+        }
+        ExprKind::StructLit => {
+            emit_godot_struct(
+                ir,
+                checker,
+                &expr.text,
+                Some(expr),
+                dest,
+                layouts,
+                strings,
+                seq,
+            );
+        }
+        _ => emit_godot_zero(ir, ty, dest, strings),
+    }
+}
+
+fn emit_godot_zero(ir: &mut String, ty: &str, dest: &str, strings: &mut Vec<String>) {
+    match type_head(ty).as_str() {
+        "Int" => ir.push_str(&format!("  call void @rg_set_int(ptr {dest}, i64 0)\n")),
+        "Float" => ir.push_str(&format!(
+            "  call void @rg_set_float(ptr {dest}, double 0.0)\n"
+        )),
+        "Bool" => ir.push_str(&format!("  call void @rg_set_bool(ptr {dest}, i32 0)\n")),
+        "String" => {
+            let id = intern(strings, "");
+            ir.push_str(&format!(
+                "  call void @rg_set_string(ptr {dest}, ptr @str{id})\n"
+            ));
+        }
+        _ => ir.push_str(&format!("  call void @rg_set_void(ptr {dest})\n")),
+    }
+}
+
+fn godot_lowered(ir: &str) -> bool {
+    !ir.contains("{ not lowered to llvm }") && ir.contains("define void @rg_godot_new(")
+}
+
 pub fn fully_lowered(ir: &str) -> bool {
     !ir.contains("{ not lowered to llvm }") && ir.contains("define i32 @main(")
 }
@@ -2369,6 +3059,457 @@ pub fn link_and_run(
             message: err.to_string(),
         },
     }
+}
+
+pub fn link_godot(checker: &Checker, output: Option<&Path>, cwd: &Path) -> Native {
+    let Some(model) = godot_model(checker) else {
+        return Native {
+            ok: false,
+            exit_code: 1,
+            stdout: String::new(),
+            message: "no class extends Node, Node2D, Node3D, or Control".to_string(),
+        };
+    };
+    let ir = emit_godot(checker);
+    if !godot_lowered(&ir) {
+        return Native {
+            ok: false,
+            exit_code: 1,
+            stdout: String::new(),
+            message: "cannot link: some functions were not lowered to llvm".to_string(),
+        };
+    }
+    for method in &model.methods {
+        let sym = mangle_method(&model.class_name, &method.name);
+        if !ir.contains(&format!("define void @{sym}(")) {
+            return Native {
+                ok: false,
+                exit_code: 1,
+                stdout: String::new(),
+                message: format!(
+                    "cannot link: {}.{} was not lowered to llvm",
+                    model.class_name, method.name
+                ),
+            };
+        }
+    }
+    let Some(clang) = find_clang() else {
+        return Native {
+            ok: false,
+            exit_code: 1,
+            stdout: String::new(),
+            message: "llvm --godot needs clang on PATH (LLVM 15+)".to_string(),
+        };
+    };
+    let native = resolve_native_dir(cwd);
+    if !is_native_dir(&native) {
+        return Native {
+            ok: false,
+            exit_code: 1,
+            stdout: String::new(),
+            message: "native/runtime.c not found".to_string(),
+        };
+    }
+    let host = native.join("host_godot.c");
+    if !host.is_file() {
+        return Native {
+            ok: false,
+            exit_code: 1,
+            stdout: String::new(),
+            message: "native/host_godot.c not found".to_string(),
+        };
+    }
+    let cache = match run_cache() {
+        Ok(dir) => dir,
+        Err(err) => {
+            return Native {
+                ok: false,
+                exit_code: 1,
+                stdout: String::new(),
+                message: err,
+            };
+        }
+    };
+    let stamp = godot_stamp(&ir, &native, &clang);
+    let cached = with_shared(cache.join(format!("g{stamp}")));
+    let out = output
+        .map(|p| with_shared(absolute(p)))
+        .unwrap_or_else(|| cached.clone());
+    if let Some(parent) = out.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let cached_ok = cached.is_file() && fs::metadata(&cached).map(|m| m.len() > 0).unwrap_or(false);
+    if !cached_ok {
+        let tmp = std::env::temp_dir().join(format!("rg-llvm-godot-{}", std::process::id()));
+        let _ = fs::create_dir_all(&tmp);
+        let ll = tmp.join("program.ll");
+        if let Err(err) = fs::write(&ll, &ir) {
+            return Native {
+                ok: false,
+                exit_code: 1,
+                stdout: String::new(),
+                message: err.to_string(),
+            };
+        }
+        let mut cmd = Command::new(&clang);
+        cmd.arg("-std=c11")
+            .arg("-O0")
+            .arg("-g")
+            .arg("-shared")
+            .arg("-Wno-override-module")
+            .arg("-I")
+            .arg(native.display().to_string())
+            .arg("-o")
+            .arg(cached.display().to_string())
+            .arg(ll.display().to_string())
+            .arg(native.join("runtime.c").display().to_string())
+            .arg(host.display().to_string());
+        if !cfg!(windows) {
+            cmd.arg("-fPIC");
+        }
+        if cfg!(windows) {
+            cmd.args([
+                "-luser32",
+                "-lgdi32",
+                "-lole32",
+                "-luuid",
+                "-lwindowscodecs",
+            ]);
+        } else {
+            cmd.arg("-lm");
+        }
+        cmd.current_dir(&cache);
+        let link = cmd.output();
+        let _ = fs::remove_dir_all(&tmp);
+        let link = match link {
+            Ok(link) => link,
+            Err(err) => {
+                let _ = fs::remove_file(&cached);
+                return Native {
+                    ok: false,
+                    exit_code: 1,
+                    stdout: String::new(),
+                    message: err.to_string(),
+                };
+            }
+        };
+        if !link.status.success() {
+            let log = String::from_utf8_lossy(&link.stdout);
+            let err = String::from_utf8_lossy(&link.stderr);
+            let message = if log.is_empty() && err.is_empty() {
+                "clang failed".to_string()
+            } else {
+                format!("{log}{err}")
+            };
+            let _ = fs::remove_file(&cached);
+            return Native {
+                ok: false,
+                exit_code: 1,
+                stdout: String::new(),
+                message,
+            };
+        }
+        if !cached.is_file() {
+            return Native {
+                ok: false,
+                exit_code: 1,
+                stdout: String::new(),
+                message: "clang produced no output".to_string(),
+            };
+        }
+    }
+    if cached != out {
+        if let Err(err) = fs::copy(&cached, &out) {
+            return Native {
+                ok: false,
+                exit_code: 1,
+                stdout: String::new(),
+                message: err.to_string(),
+            };
+        }
+    }
+    let manifest = manifest_beside(&out);
+    let library = out.display().to_string();
+    if let Err(err) = fs::write(&manifest, godot_manifest(&model, &library)) {
+        return Native {
+            ok: false,
+            exit_code: 1,
+            stdout: String::new(),
+            message: err.to_string(),
+        };
+    }
+    Native {
+        ok: true,
+        exit_code: 0,
+        stdout: format!("{library}\n{}\n", manifest.display()),
+        message: String::new(),
+    }
+}
+
+fn manifest_beside(library: &Path) -> PathBuf {
+    let name = library
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("script");
+    let stem = match name.rfind('.') {
+        Some(dot) if dot > 0 => &name[..dot],
+        _ => name,
+    };
+    library.with_file_name(format!("{stem}.json"))
+}
+
+fn with_shared(path: PathBuf) -> PathBuf {
+    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    let suffix = if cfg!(windows) {
+        ".dll"
+    } else if cfg!(target_os = "macos") {
+        ".dylib"
+    } else {
+        ".so"
+    };
+    if name.to_ascii_lowercase().ends_with(suffix) {
+        path
+    } else {
+        path.with_file_name(format!("{name}{suffix}"))
+    }
+}
+
+fn godot_stamp(ir: &str, native: &Path, clang: &Path) -> String {
+    let mut hash = 0xcbf29ce484222325u64;
+    let mut mix = |bytes: &[u8]| {
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+    };
+    mix(b"g");
+    mix(ir.as_bytes());
+    for name in [
+        "runtime.c",
+        "host_ui.c",
+        "host_img.c",
+        "host_godot.c",
+        "rg_value.h",
+    ] {
+        let path = native.join(name);
+        mix(path.display().to_string().as_bytes());
+        if let Ok(meta) = fs::metadata(&path) {
+            mix(&meta.len().to_le_bytes());
+            if let Ok(modified) = meta.modified() {
+                if let Ok(dur) = modified.duration_since(std::time::UNIX_EPOCH) {
+                    mix(&dur.as_millis().to_le_bytes());
+                }
+            }
+        }
+    }
+    mix(clang.display().to_string().as_bytes());
+    format!("{hash:016x}")
+}
+
+/// Write a small Godot 4 project for `library` and start Godot on it.
+/// The project matches `godot/_dbg`: `project.godot`, a main scene whose node
+/// is the script class, and the RoseGold language extension when that host
+/// library is on disk.
+pub fn open_godot(checker: &Checker, script: &Path, library: &Path, extra: &[String]) -> Native {
+    let Some(model) = godot_model(checker) else {
+        return Native {
+            ok: false,
+            exit_code: 1,
+            stdout: String::new(),
+            message: "no class extends Node, Node2D, Node3D, or Control".to_string(),
+        };
+    };
+    let project = project_dir_for(library);
+    if let Err(err) = write_godot_project(&project, script, &model, checker) {
+        return Native {
+            ok: false,
+            exit_code: 1,
+            stdout: String::new(),
+            message: err,
+        };
+    }
+    let Some(exe) = find_godot() else {
+        return Native {
+            ok: false,
+            exit_code: 1,
+            stdout: format!("{}\n", project.display()),
+            message: "Godot is not installed or not on PATH".to_string(),
+        };
+    };
+    let mut cmd = Command::new(&exe);
+    cmd.arg("--path").arg(&project).args(extra).current_dir(&project);
+    let mut text = format!("{} --path {}\n", exe.display(), project.display());
+    match cmd.output() {
+        Ok(out) => {
+            text.push_str(&String::from_utf8_lossy(&out.stdout));
+            let err = String::from_utf8_lossy(&out.stderr);
+            if !err.is_empty() {
+                if !text.ends_with('\n') {
+                    text.push('\n');
+                }
+                text.push_str(&err);
+            }
+            let code = out.status.code().unwrap_or(1);
+            Native {
+                ok: out.status.success(),
+                exit_code: code,
+                stdout: text,
+                message: String::new(),
+            }
+        }
+        Err(err) => Native {
+            ok: false,
+            exit_code: 1,
+            stdout: text,
+            message: err.to_string(),
+        },
+    }
+}
+
+fn project_dir_for(library: &Path) -> PathBuf {
+    let name = library
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("script");
+    let stem = match name.rfind('.') {
+        Some(dot) if dot > 0 => &name[..dot],
+        _ => name,
+    };
+    let parent = library.parent().unwrap_or_else(|| Path::new("."));
+    parent.join(format!("{stem}-project"))
+}
+
+fn write_godot_project(
+    project: &Path,
+    script: &Path,
+    model: &GodotModel,
+    checker: &Checker,
+) -> Result<(), String> {
+    fs::create_dir_all(project).map_err(|err| err.to_string())?;
+    let script_name = script
+        .file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("script.rg");
+    fs::copy(script, project.join(script_name)).map_err(|err| err.to_string())?;
+    let node = {
+        let engine = checker.native_base(&model.class_name);
+        if engine.is_empty() {
+            model.base.clone()
+        } else {
+            engine
+        }
+    };
+    let project_godot = format!(
+        "config_version=5\n\n[application]\n\nconfig/name=\"{}\"\nrun/main_scene=\"res://main.tscn\"\nconfig/features=PackedStringArray(\"4.4\")\n",
+        model.class_name
+    );
+    fs::write(project.join("project.godot"), project_godot).map_err(|err| err.to_string())?;
+    let scene = format!(
+        "[gd_scene load_steps=2 format=3]\n\n[ext_resource type=\"Script\" path=\"res://{script_name}\" id=\"1_script\"]\n\n[node name=\"{}\" type=\"{node}\"]\nscript = ExtResource(\"1_script\")\n",
+        model.class_name
+    );
+    fs::write(project.join("main.tscn"), scene).map_err(|err| err.to_string())?;
+    if let Some(host) = rose_host_library(script) {
+        let bin = project.join("bin");
+        fs::create_dir_all(&bin).map_err(|err| err.to_string())?;
+        let host_name = host
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("rosegold_godot.dll");
+        fs::copy(&host, bin.join(host_name)).map_err(|err| err.to_string())?;
+        fs::write(project.join("rosegold.gdextension"), GODOT_EXTENSION)
+            .map_err(|err| err.to_string())?;
+        let dot = project.join(".godot");
+        fs::create_dir_all(&dot).map_err(|err| err.to_string())?;
+        fs::write(dot.join("extension_list.cfg"), "res://rosegold.gdextension\n")
+            .map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
+const GODOT_EXTENSION: &str = "\
+[configuration]
+
+entry_symbol = \"rosegold_library_init\"
+compatibility_minimum = \"4.4\"
+
+[libraries]
+
+windows.debug.x86_64 = \"res://bin/rosegold_godot.dll\"
+windows.release.x86_64 = \"res://bin/rosegold_godot.dll\"
+linux.debug.x86_64 = \"res://bin/rosegold_godot.so\"
+linux.release.x86_64 = \"res://bin/rosegold_godot.so\"
+macos.debug = \"res://bin/rosegold_godot.dylib\"
+macos.release = \"res://bin/rosegold_godot.dylib\"
+";
+
+fn rose_host_library(script: &Path) -> Option<PathBuf> {
+    let name = if cfg!(windows) {
+        "rosegold_godot.dll"
+    } else if cfg!(target_os = "macos") {
+        "rosegold_godot.dylib"
+    } else {
+        "rosegold_godot.so"
+    };
+    let mut roots = Vec::new();
+    if let Some(parent) = script.parent() {
+        roots.push(parent.to_path_buf());
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        roots.push(cwd);
+    }
+    roots.push(PathBuf::from(r"C:\CODE\RoseGoldJava"));
+    for mut dir in roots {
+        loop {
+            for rel in ["godot/demo/bin", "godot/_dbg/bin"] {
+                let cand = dir.join(rel).join(name);
+                if cand.is_file() {
+                    return Some(cand);
+                }
+            }
+            if !dir.pop() {
+                break;
+            }
+        }
+    }
+    None
+}
+
+fn find_godot() -> Option<PathBuf> {
+    if let Ok(env) = std::env::var("GODOT") {
+        let path = PathBuf::from(env);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    let path = std::env::var("PATH").ok()?;
+    for dir in std::env::split_paths(&path) {
+        for name in ["godot.exe", "godot", "Godot.exe"] {
+            let cand = dir.join(name);
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+        let mut named = Vec::new();
+        if let Ok(read) = dir.read_dir() {
+            for entry in read.flatten() {
+                let path = entry.path();
+                let Some(file_name) = path.file_name().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                let lower = file_name.to_ascii_lowercase();
+                if lower.starts_with("godot") && lower.ends_with(".exe") && path.is_file() {
+                    named.push(path);
+                }
+            }
+        }
+        named.sort();
+        if let Some(path) = named.pop() {
+            return Some(path);
+        }
+    }
+    None
 }
 
 pub struct NativeFile {
@@ -2598,4 +3739,36 @@ fn run_cache() -> Result<PathBuf, String> {
     };
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir)
+}
+
+#[cfg(test)]
+mod godot_emit_test {
+    use super::emit_godot;
+
+    #[test]
+    fn tiny_script_matches_java_constructor() {
+        let path = r"C:\CODE\RoseGoldJava\examples\tiny_godot.rg";
+        let source = "\
+class Player extends Node2D {
+    var speed: Float = 200.0;
+    signal died();
+
+    fn _ready() {}
+}
+";
+        let (program, diags) = rosegold_syntax::parse_source(source, path);
+        assert!(diags.is_empty(), "{diags:?}");
+        let (checker, diags) = rosegold_check::check_owned(program, source, path, true);
+        assert!(diags.iter().all(|d| d.severity != "error"), "{diags:?}");
+        let ir = emit_godot(&checker);
+        let at = ir.find("define void @rg_godot_new").unwrap();
+        let end = ir[at..].find("\n}\n").unwrap();
+        let body = &ir[at..at + end + 3];
+        assert!(body.contains("alloca [42 x %RGValue]"));
+        assert!(body.contains("ptr @fields_Vec2"));
+        assert!(body.contains("ptr @fields_Transform2D"));
+        assert!(body.contains("double 200.0"));
+        assert!(body.contains("i32 42, ptr @fields_Player, i32 0"));
+        assert!(body.contains("call void @rg_godot_bind(ptr %dest, i64 %object_id)"));
+    }
 }

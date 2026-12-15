@@ -5512,7 +5512,8 @@ impl Interp {
 }
 
 pub use llvm::{
-    emit as emit_llvm, exec_native_file, link_and_run as link_native, Native, NativeFile,
+    emit as emit_llvm, exec_native_file, link_and_run as link_native, link_godot, open_godot,
+    Native, NativeFile,
 };
 
 pub fn dump_ir(source: &str, path: &str) -> Result<String, String> {

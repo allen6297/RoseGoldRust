@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use rosegold_check::{check_owned, check_source};
-use rosegold_eval::{dump_ir, emit_llvm, link_native, run_file, Outcome};
+use rosegold_eval::{dump_ir, emit_llvm, link_godot, link_native, open_godot, run_file, Outcome};
 use rosegold_syntax::Diagnostic;
 
 use crate::format::{self, list_rg_files, Options};
@@ -96,10 +96,11 @@ fn ir_program(args: &[String], cwd: &Path) -> i32 {
 }
 
 fn llvm_program(args: &[String], cwd: &Path) -> i32 {
-    let usage = "Usage: llvm [file] | llvm --link [file] [-o out] | llvm --run [file] [args...] | llvm --test [file] | llvm --test --run [file]";
+    let usage = "Usage: llvm [file] | llvm --link [file] [-o out] | llvm --run [file] [args...] | llvm --test [file] | llvm --test --run [file] | llvm --godot [file] [-o out]";
     let mut link = false;
     let mut run = false;
     let mut test = false;
+    let mut godot = false;
     let mut out_arg = String::new();
     let mut path = String::new();
     let mut extra = Vec::new();
@@ -109,8 +110,8 @@ fn llvm_program(args: &[String], cwd: &Path) -> i32 {
         if a == "--link" {
             link = true;
         } else if a == "--godot" {
-            eprintln!("llvm --godot is not part of this toolchain");
-            return 2;
+            godot = true;
+            link = true;
         } else if a == "--run" {
             run = true;
             link = true;
@@ -144,6 +145,10 @@ fn llvm_program(args: &[String], cwd: &Path) -> i32 {
         eprintln!("{usage}");
         return 2;
     };
+    if godot && test {
+        eprintln!("{usage}");
+        return 2;
+    }
     let source = match fs::read_to_string(&file) {
         Ok(source) => source,
         Err(err) => {
@@ -159,7 +164,7 @@ fn llvm_program(args: &[String], cwd: &Path) -> i32 {
         }
         return if diags.iter().any(is_error) { 1 } else { 0 };
     }
-    let (checker, diags) = check_owned(program, &source, &file_name, false);
+    let (checker, diags) = check_owned(program, &source, &file_name, godot);
     if diags.iter().any(is_error) {
         for d in &diags {
             eprintln!("{}", d.to_human());
@@ -176,7 +181,7 @@ fn llvm_program(args: &[String], cwd: &Path) -> i32 {
     }
     let output = if !out_arg.is_empty() {
         Some(cwd.join(&out_arg))
-    } else if run {
+    } else if run && !godot {
         None
     } else {
         let stem = file.file_name().and_then(|s| s.to_str()).unwrap_or("a");
@@ -188,8 +193,56 @@ fn llvm_program(args: &[String], cwd: &Path) -> i32 {
     };
     let mut argv = Vec::new();
     argv.push(file_name);
-    argv.extend(extra);
-    let result = link_native(&checker, test, output.as_deref(), run, &argv, cwd, false);
+    argv.extend(extra.iter().cloned());
+    let result = if godot {
+        link_godot(&checker, output.as_deref(), cwd)
+    } else {
+        link_native(&checker, test, output.as_deref(), run, &argv, cwd, false)
+    };
+    if godot && run {
+        if !result.ok {
+            let message = result.message.trim();
+            eprintln!(
+                "{}",
+                if message.is_empty() {
+                    "link failed"
+                } else {
+                    message
+                }
+            );
+            return if result.exit_code == 0 {
+                1
+            } else {
+                result.exit_code
+            };
+        }
+        print!("{}", result.stdout);
+        let library = result.stdout.lines().next().unwrap_or("").trim();
+        if library.is_empty() {
+            eprintln!("link produced no library");
+            return 1;
+        }
+        let launched = open_godot(&checker, &file, Path::new(library), &extra);
+        print!("{}", launched.stdout);
+        if !launched.ok {
+            let message = launched.message.trim();
+            if !message.is_empty() {
+                eprintln!("{message}");
+            }
+            return if launched.exit_code == 0 {
+                1
+            } else {
+                launched.exit_code
+            };
+        }
+        if !launched.stdout.is_empty()
+            && !launched.stdout.ends_with('\n')
+            && launched.exit_code != 0
+        {
+            println!();
+        }
+        return launched.exit_code;
+    }
     if !run {
         if !result.ok {
             let message = result.message.trim();
@@ -653,6 +706,8 @@ fn print_help() {
     println!("      llvm --run [file] [args...]");
     println!("      llvm --test [file]");
     println!("      llvm --test --run [file]");
+    println!("      llvm --godot [file] [-o out]");
+    println!("      llvm --godot --run [file] [-o out]");
     print_aliases("version");
     println!("      version");
 }
