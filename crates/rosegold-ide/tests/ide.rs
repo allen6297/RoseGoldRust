@@ -399,11 +399,8 @@ fn main(): Int {
 }
 ",
     );
-    for name in ["math", "str", "collections", "helpers", "ui", "v4", "UUID"] {
+    for name in ["math", "str", "collections", "helpers", "io", "vec", "time", "path", "json", "regex", "ui", "v4", "UUID"] {
         assert!(has(&labels, name), "{labels:?}");
-    }
-    for name in ["io", "vec", "time", "path", "json", "regex"] {
-        assert!(!has(&labels, name), "{labels:?}");
     }
     assert!(!has(&labels, "fn"), "{labels:?}");
 }
@@ -634,11 +631,8 @@ fn main(): Int {
 }
 ",
     );
-    for name in ["ui", "math", "collections", "helpers"] {
+    for name in ["ui", "math", "collections", "helpers", "io", "vec", "time", "path", "json", "regex"] {
         assert!(has(&labels, name), "{labels:?}");
-    }
-    for name in ["io", "vec", "time", "path", "json", "regex"] {
-        assert!(!has(&labels, name), "{labels:?}");
     }
     assert!(!has(&labels, "v4"));
     assert!(!has(&labels, "fn"));
