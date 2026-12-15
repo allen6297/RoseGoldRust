@@ -666,7 +666,9 @@ fn whole_at(args: &[Value], index: usize) -> Option<i32> {
         return None;
     }
     let number = value.as_f64();
-    if number.is_finite() && number.fract() == 0.0 && (i32::MIN as f64..=i32::MAX as f64).contains(&number)
+    if number.is_finite()
+        && number.fract() == 0.0
+        && (i32::MIN as f64..=i32::MAX as f64).contains(&number)
     {
         Some(number as i32)
     } else {
@@ -685,9 +687,7 @@ fn known_font(font: &str) -> bool {
 }
 
 fn choice_word(text: &str) -> bool {
-    !text.is_empty()
-        && text.len() <= 16
-        && text.chars().all(|ch| ch.is_ascii_lowercase())
+    !text.is_empty() && text.len() <= 16 && text.chars().all(|ch| ch.is_ascii_lowercase())
 }
 
 fn setting_words(text: &str, max: usize) -> bool {
@@ -2633,7 +2633,11 @@ impl Interp {
             if !matches!(args.get(1), Some(Value::FnRef { .. })) {
                 return Err(self.runtime("settings.watch expects a function", line, col));
             }
-            if !self.settings.iter().any(|option| option.name == *option_name) {
+            if !self
+                .settings
+                .iter()
+                .any(|option| option.name == *option_name)
+            {
                 return Err(self.runtime(&format!("unknown setting {option_name}"), line, col));
             }
             if self
@@ -2641,11 +2645,7 @@ impl Interp {
                 .iter()
                 .any(|hook| hook.name == "setting_change" && hook.id == *option_name)
             {
-                return Err(self.runtime(
-                    &format!("duplicate watch on {option_name}"),
-                    line,
-                    col,
-                ));
+                return Err(self.runtime(&format!("duplicate watch on {option_name}"), line, col));
             }
             self.game_hooks.push(GameHook {
                 name: "setting_change".to_string(),
@@ -2681,9 +2681,10 @@ impl Interp {
             let words: Vec<String> = list.split(' ').map(str::to_string).collect();
             if !(2..=4).contains(&words.len())
                 || words.iter().any(|word| !choice_word(word))
-                || words.iter().enumerate().any(|(index, word)| {
-                    words[..index].iter().any(|earlier| earlier == word)
-                })
+                || words
+                    .iter()
+                    .enumerate()
+                    .any(|(index, word)| words[..index].iter().any(|earlier| earlier == word))
             {
                 return Err(self.runtime(&format!("bad choices {option_name}"), line, col));
             }
@@ -2751,11 +2752,7 @@ impl Interp {
             return Err(self.runtime(&format!("bad setting {option_name}"), line, col));
         }
         if reserved_setting(option_name) {
-            return Err(self.runtime(
-                &format!("reserved setting {option_name}"),
-                line,
-                col,
-            ));
+            return Err(self.runtime(&format!("reserved setting {option_name}"), line, col));
         }
         if !setting_words(description, 48) || !setting_words(value, 16) {
             return Err(self.runtime(&format!("bad setting {option_name}"), line, col));
@@ -2763,12 +2760,12 @@ impl Interp {
         if self.settings.len() >= 4 {
             return Err(self.runtime("too many settings", line, col));
         }
-        if self.settings.iter().any(|option| option.name == *option_name) {
-            return Err(self.runtime(
-                &format!("duplicate setting {option_name}"),
-                line,
-                col,
-            ));
+        if self
+            .settings
+            .iter()
+            .any(|option| option.name == *option_name)
+        {
+            return Err(self.runtime(&format!("duplicate setting {option_name}"), line, col));
         }
         self.settings.push(SettingOption {
             category: category.clone(),
@@ -2837,8 +2834,16 @@ impl Interp {
                 if !placed(x) || !placed(y) {
                     return Err(self.runtime("screen position is out of range", line, col));
                 }
-                if self.gui_screens.iter().any(|screen| screen.name == screen_name) {
-                    return Err(self.runtime(&format!("duplicate screen {screen_name}"), line, col));
+                if self
+                    .gui_screens
+                    .iter()
+                    .any(|screen| screen.name == screen_name)
+                {
+                    return Err(self.runtime(
+                        &format!("duplicate screen {screen_name}"),
+                        line,
+                        col,
+                    ));
                 }
                 self.gui_screens.push(GuiScreen {
                     name: screen_name,
@@ -2861,7 +2866,11 @@ impl Interp {
                     text_at(&args, 2),
                     text_at(&args, 8),
                 ) else {
-                    return Err(self.runtime("gui.element expects the screen row as strings and numbers", line, col));
+                    return Err(self.runtime(
+                        "gui.element expects the screen row as strings and numbers",
+                        line,
+                        col,
+                    ));
                 };
                 let (Some(x), Some(y), Some(w), Some(h)) = (
                     number_at(&args, 3),
@@ -2869,14 +2878,20 @@ impl Interp {
                     number_at(&args, 5),
                     number_at(&args, 6),
                 ) else {
-                    return Err(self.runtime("gui.element expects the screen row as strings and numbers", line, col));
+                    return Err(self.runtime(
+                        "gui.element expects the screen row as strings and numbers",
+                        line,
+                        col,
+                    ));
                 };
-                let (Some(color), Some(font_size), Some(font_color)) = (
-                    whole_at(&args, 7),
-                    whole_at(&args, 9),
-                    whole_at(&args, 10),
-                ) else {
-                    return Err(self.runtime("gui.element expects the screen row as strings and numbers", line, col));
+                let (Some(color), Some(font_size), Some(font_color)) =
+                    (whole_at(&args, 7), whole_at(&args, 9), whole_at(&args, 10))
+                else {
+                    return Err(self.runtime(
+                        "gui.element expects the screen row as strings and numbers",
+                        line,
+                        col,
+                    ));
                 };
                 if !mod_name(&row_name) || text.len() > 32 || font.len() > 32 {
                     return Err(self.runtime(&format!("bad element {row_name}"), line, col));
@@ -2963,8 +2978,7 @@ impl Interp {
                 if !matches!(args.get(2), Some(Value::FnRef { .. })) {
                     return Err(self.runtime("gui.press expects a function", line, col));
                 }
-                if key.len() != 1 || !key.chars().next().is_some_and(|ch| ch.is_ascii_lowercase())
-                {
+                if key.len() != 1 || !key.chars().next().is_some_and(|ch| ch.is_ascii_lowercase()) {
                     return Err(self.runtime("screen key must be one lowercase letter", line, col));
                 }
                 if key == "e" {
@@ -2978,13 +2992,13 @@ impl Interp {
                     .iter()
                     .any(|screen| screen.name != screen_name && screen.key == key)
                 {
-                    return Err(self.runtime(
-                        &format!("{key} already opens a screen"),
-                        line,
-                        col,
-                    ));
+                    return Err(self.runtime(&format!("{key} already opens a screen"), line, col));
                 }
-                if !self.gui_screens.iter().any(|screen| screen.name == screen_name) {
+                if !self
+                    .gui_screens
+                    .iter()
+                    .any(|screen| screen.name == screen_name)
+                {
                     return Err(self.runtime(&format!("unknown screen {screen_name}"), line, col));
                 }
                 if self
@@ -3161,12 +3175,7 @@ impl Interp {
     }
 
     /// `block_entity.bind(id)` marks a block id as a script tile during `main`.
-    fn bind_block_entity(
-        &mut self,
-        args: Vec<Value>,
-        line: u32,
-        col: u32,
-    ) -> Result<Value, Halt> {
+    fn bind_block_entity(&mut self, args: Vec<Value>, line: u32, col: u32) -> Result<Value, Halt> {
         if args.len() != 1 {
             return Err(self.runtime("block_entity.bind takes 1 argument", line, col));
         }
@@ -3194,18 +3203,10 @@ impl Interp {
             return Err(self.runtime(&format!("{module}.{name} takes 2 arguments"), line, col));
         }
         let Value::String(id) = &args[0] else {
-            return Err(self.runtime(
-                &format!("{module}.{name} expects String, Bool"),
-                line,
-                col,
-            ));
+            return Err(self.runtime(&format!("{module}.{name} expects String, Bool"), line, col));
         };
         let Value::Bool(flag) = &args[1] else {
-            return Err(self.runtime(
-                &format!("{module}.{name} expects String, Bool"),
-                line,
-                col,
-            ));
+            return Err(self.runtime(&format!("{module}.{name} expects String, Bool"), line, col));
         };
         self.attachments.push((
             name.to_string(),
@@ -3275,25 +3276,13 @@ impl Interp {
         } else {
             let n = value.round() as i64;
             if name == "light" && !(1..=15).contains(&n) {
-                return Err(self.runtime(
-                    "block.light expects a level from 1 to 15",
-                    line,
-                    col,
-                ));
+                return Err(self.runtime("block.light expects a level from 1 to 15", line, col));
             }
             if name == "stack" && !(1..=64).contains(&n) {
-                return Err(self.runtime(
-                    "item.stack expects a count from 1 to 64",
-                    line,
-                    col,
-                ));
+                return Err(self.runtime("item.stack expects a count from 1 to 64", line, col));
             }
             if name == "hearts" && !(1..=40).contains(&n) {
-                return Err(self.runtime(
-                    "entity.hearts expects a count from 1 to 40",
-                    line,
-                    col,
-                ));
+                return Err(self.runtime("entity.hearts expects a count from 1 to 40", line, col));
             }
             n.to_string()
         };
