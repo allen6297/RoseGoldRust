@@ -2520,9 +2520,13 @@ impl Interp {
                 next = job.deadline_ms;
             }
         }
-        while next > self.now_ms() {
-            let wait = (next - self.now_ms()) as u64;
-            std::thread::sleep(Duration::from_millis(wait.max(1)));
+        loop {
+            let now = self.now_ms();
+            if now >= next {
+                break;
+            }
+            let wait = (next - now).max(1) as u64;
+            std::thread::sleep(Duration::from_millis(wait));
         }
         let now = self.now_ms();
         let mut due = Vec::new();

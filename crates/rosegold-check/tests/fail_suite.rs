@@ -54,8 +54,7 @@ fn runtime_only(expect: &str) -> bool {
 /// Line and column of the diagnostic the Java checker records.
 /// `import_cycle` is the re-entrant import in cycle_b/lib.rg.
 /// `import_dup` is the second `add` in nums_b.rg.
-/// `type_add` is omitted: Int+String is String (`joinsNumber`), so there is no diagnostic.
-/// `type_multi`'s comparison is pinned in the test body (line 4, column 16, the `<`).
+/// `type_multi` is the `<` in `true < 1` (Int + String on the line above is String).
 fn java_span(file_name: &str) -> Option<(u32, u32, Option<&'static str>)> {
     let row = match file_name {
         "abstract_construct.rg" => (7, 13, None),
@@ -156,6 +155,7 @@ fn java_span(file_name: &str) -> Option<(u32, u32, Option<&'static str>)> {
         "try_need.rg" => (7, 5, None),
         "type_arity.rg" => (7, 12, None),
         "type_assign.rg" => (4, 5, None),
+        "type_multi.rg" => (4, 16, None),
         "type_return.rg" => (3, 5, None),
         "ufcs_arity.rg" => (8, 14, None),
         "ufcs_method.rg" => (8, 5, None),
@@ -177,18 +177,6 @@ fn java_span(file_name: &str) -> Option<(u32, u32, Option<&'static str>)> {
         _ => return None,
     };
     Some(row)
-}
-
-/// Expect comments that the current Java checker does not emit.
-/// The replacement is the diagnostic text TypeChecker or Interp actually produces.
-fn java_instead(file_name: &str, expect: &str) -> Option<&'static str> {
-    match (file_name, expect) {
-        // joinsNumber: Int + String is String, then += checks assignment.
-        ("compound_type.rg", "cannot add") => Some("cannot assign String to Int"),
-        // method-form minArity skips the receiver, so clamp(n, lo, hi) expects 2 args.
-        ("ufcs_arity.rg", "expected 3 args") => Some("expected 2 args"),
-        _ => None,
-    }
 }
 
 /// Files whose expect is produced by Interp, not Checker/TypeChecker.
@@ -267,27 +255,6 @@ fn static_fail_suite() {
         }
         checked += 1;
         let errors: Vec<_> = diags.iter().filter(|d| d.severity == "error").collect();
-        if name == "type_add.rg" || name == "type_multi.rg" {
-            // Current TypeChecker joins a number and a string with +. type_add then
-            // has no error. type_multi still reports the comparison on the next line.
-            if errors.iter().any(|d| d.message.contains("cannot add")) {
-                failures.push(format!(
-                    "{name}: checker rejected number+string, but TypeChecker.joinsNumber accepts it\n{}",
-                    fmt_diags(&diags)
-                ));
-            }
-            if name == "type_multi.rg"
-                && !errors
-                    .iter()
-                    .any(|d| d.message.contains("cannot compare") && d.line == 4 && d.col == 16)
-            {
-                failures.push(format!(
-                    "{name}: missing comparison error at 4:16\n{}",
-                    fmt_diags(&diags)
-                ));
-            }
-            continue;
-        }
         if interp_only_file(&name) || runtime_only(&expect) {
             if errors.iter().any(|d| d.message.contains(&expect)) {
                 failures.push(format!(
@@ -297,9 +264,7 @@ fn static_fail_suite() {
             }
             continue;
         }
-        let needle = java_instead(&name, &expect)
-            .unwrap_or(expect.as_str())
-            .to_string();
+        let needle = expect.clone();
         let hits: Vec<_> = errors
             .iter()
             .filter(|d| d.message.contains(&needle))
@@ -354,14 +319,14 @@ fn dump_static_spans() {
         let source = fs::read_to_string(path).unwrap();
         let expect = read_expect(&source);
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if expect.is_empty() || name == "type_add.rg" || name == "type_multi.rg" {
+        if expect.is_empty() {
             continue;
         }
         if interp_only_file(name) || runtime_only(&expect) {
             continue;
         }
         let diags = rosegold_check::check_source(&source, &path.to_string_lossy());
-        let needle = java_instead(name, &expect).unwrap_or(expect.as_str());
+        let needle = expect.as_str();
         let hit = diags
             .iter()
             .find(|d| d.severity == "error" && d.message.contains(needle));
