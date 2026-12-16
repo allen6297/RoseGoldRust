@@ -71,6 +71,9 @@ pub struct Checker {
     pub current_module: RefCell<String>,
     project: RefCell<Option<Project>>,
     project_loaded: Cell<bool>,
+    /// Other scripts in the Godot project. Inherited fields are copied from these,
+    /// the same way Java keeps `Checker.extras`.
+    pub extras: RefCell<Vec<Program>>,
 }
 
 pub fn check(program: Program, source: &str, file: &str, diags: &mut Vec<Diagnostic>, godot: bool) {
@@ -137,6 +140,7 @@ impl Checker {
             current_module: RefCell::new(String::new()),
             project: RefCell::new(None),
             project_loaded: Cell::new(false),
+            extras: RefCell::new(Vec::new()),
         }
     }
 
@@ -248,6 +252,85 @@ impl Checker {
             cur = type_head(&parent);
         }
         String::new()
+    }
+
+    /// `res://` path of a script class, relative to the Godot project that contains it.
+    pub fn godot_res_path(&self, type_name: &str) -> String {
+        let head = type_head(type_name);
+        let file = self
+            .class_files
+            .borrow()
+            .get(&head)
+            .cloned()
+            .unwrap_or_default();
+        if file.is_empty() {
+            return String::new();
+        }
+        let mut path = PathBuf::from(&file);
+        if !path.is_absolute() {
+            if let Ok(cwd) = std::env::current_dir() {
+                path = cwd.join(path);
+            }
+        }
+        let mut dir = path.parent().map(|p| p.to_path_buf());
+        while let Some(current) = dir {
+            if current.join("project.godot").is_file() {
+                let rel = path.strip_prefix(&current).unwrap_or(path.as_path());
+                return format!("res://{}", rel.to_string_lossy().replace('\\', "/"));
+            }
+            dir = current.parent().map(|p| p.to_path_buf());
+        }
+        path.file_name()
+            .map(|name| format!("res://{}", name.to_string_lossy().replace('\\', "/")))
+            .unwrap_or_default()
+    }
+
+    /// Script files that count as this class: its own file and any script that extends it.
+    pub fn script_match_paths(&self, type_name: &str) -> Vec<String> {
+        let head = type_head(type_name);
+        let mut paths = Vec::new();
+        self.add_script_path(&mut paths, &head);
+        let names: Vec<String> = self.class_parents.borrow().keys().cloned().collect();
+        for name in names {
+            if self.extends_script(&name, &head) {
+                self.add_script_path(&mut paths, &name);
+            }
+        }
+        paths
+    }
+
+    fn add_script_path(&self, paths: &mut Vec<String>, type_name: &str) {
+        let path = self.godot_res_path(type_name);
+        if !path.is_empty() && !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+
+    fn extends_script(&self, name: &str, head: &str) -> bool {
+        let mut cur = type_head(name);
+        for _ in 0..32 {
+            if cur.is_empty() {
+                return false;
+            }
+            let parent = self
+                .class_parents
+                .borrow()
+                .get(&cur)
+                .cloned()
+                .unwrap_or_default();
+            if parent.is_empty() {
+                return false;
+            }
+            let parent = type_head(&parent);
+            if parent == head {
+                return true;
+            }
+            if self.is_engine_class(&parent) {
+                return false;
+            }
+            cur = parent;
+        }
+        false
     }
 
     pub fn find_struct(&self, name: &str) -> Option<StructRc> {
@@ -633,6 +716,7 @@ impl Checker {
         if parse_diags.iter().any(|d| d.severity == "error") {
             return;
         }
+        self.extras.borrow_mut().push(parsed.clone());
         let at = script.to_string_lossy().to_string();
         for st in &parsed.structs {
             if self.all_types.borrow().contains_key(&st.name) {

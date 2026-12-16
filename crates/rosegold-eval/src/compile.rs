@@ -1429,7 +1429,41 @@ impl<'a> Compiler<'a> {
         if self.checker.native_base(&head).is_empty() {
             return Err(Skip);
         }
-        Err(Skip)
+        let paths = self.checker.script_match_paths(&head);
+        if paths.is_empty() {
+            return Err(Skip);
+        }
+        let script = self.alloc_temp();
+        let base = self.pack(&[obj], line, col);
+        self.emit(Op::Method, script, base, 1, "get_script", line, col);
+        let dest = self.alloc_temp();
+        let missing = self.emit(Op::JumpF, script, 0, 0, "", line, col);
+        let got = self.alloc_temp();
+        let path_base = self.pack(&[script], line, col);
+        self.emit(Op::Method, got, path_base, 1, "get_path", line, col);
+        let mut hits = Vec::new();
+        for one in &paths {
+            let eq = self.alloc_temp();
+            let expect = self.load_const(Const::Str(one.clone()), line, col);
+            self.emit(Op::Bin, eq, got, expect, "==", line, col);
+            hits.push(self.emit(Op::JumpT, eq, 0, 0, "", line, col));
+        }
+        let miss = self.emit(Op::Jump, 0, 0, 0, "", line, col);
+        let matched = self.out.insts.len();
+        let yes = self.intern(Const::Bool(true));
+        self.emit(Op::LoadConst, dest, yes, 0, "", line, col);
+        let done = self.emit(Op::Jump, 0, 0, 0, "", line, col);
+        let unmatched = self.out.insts.len();
+        let no = self.intern(Const::Bool(false));
+        self.emit(Op::LoadConst, dest, no, 0, "", line, col);
+        let end = self.out.insts.len();
+        self.patch(missing, unmatched);
+        self.patch(miss, unmatched);
+        for hit in hits {
+            self.patch(hit, matched);
+        }
+        self.patch(done, end);
+        Ok(dest)
     }
 
     fn compile_new(&mut self, e: &Expr) -> CResult<i32> {
@@ -1437,12 +1471,30 @@ impl<'a> Compiler<'a> {
         if self.checker.is_engine_class(&head) {
             return self.compile_engine_new(&head, e);
         }
-        if !self.checker.native_base(&head).is_empty() {
-            return Err(Skip);
+        let base = self.checker.native_base(&head);
+        if !base.is_empty() {
+            let path = self.checker.godot_res_path(&head);
+            return self.compile_script_new(&base, &path, e);
         }
         let mut lit = Expr::new(ExprKind::StructLit, e.span);
         lit.text = head;
         self.compile_struct_lit(&lit)
+    }
+
+    fn compile_script_new(&mut self, native_base: &str, res_path: &str, e: &Expr) -> CResult<i32> {
+        let node = self.compile_engine_new(native_base, e)?;
+        let line = e.span.line;
+        let col = e.span.col;
+        let loader = self.alloc_temp();
+        self.emit(Op::LoadSingleton, loader, 0, 0, "ResourceLoader", line, col);
+        let path = self.load_const(Const::Str(res_path.to_string()), line, col);
+        let loaded = self.alloc_temp();
+        let load_base = self.pack(&[loader, path], line, col);
+        self.emit(Op::Method, loaded, load_base, 2, "load", line, col);
+        let set_base = self.pack(&[node, loaded], line, col);
+        let ignored = self.alloc_temp();
+        self.emit(Op::Method, ignored, set_base, 2, "set_script", line, col);
+        Ok(node)
     }
 
     fn compile_engine_new(&mut self, type_name: &str, e: &Expr) -> CResult<i32> {

@@ -2303,7 +2303,7 @@ fn godot_model(checker: &Checker) -> Option<GodotModel> {
         if checker.is_engine_class(&parent) {
             break;
         }
-        let Some(decl) = find_class(&checker.program, &parent).cloned() else {
+        let Some(decl) = find_godot_class(checker, &parent) else {
             break;
         };
         for field in &decl.fields {
@@ -2409,6 +2409,19 @@ fn collect_classes(program: &Program, out: &mut Vec<ClassDecl>) {
     }
     out.extend(program.classes.iter().cloned());
     walk(&program.mods, out);
+}
+
+fn find_godot_class(checker: &Checker, name: &str) -> Option<ClassDecl> {
+    if let Some(class) = find_class(&checker.program, name) {
+        return Some(class.clone());
+    }
+    let extras = checker.extras.borrow();
+    for extra in extras.iter() {
+        if let Some(class) = find_class(extra, name) {
+            return Some(class.clone());
+        }
+    }
+    None
 }
 
 fn find_class<'a>(program: &'a Program, name: &str) -> Option<&'a ClassDecl> {
@@ -2670,7 +2683,7 @@ fn emit_local_fields(ir: &mut String, checker: &Checker, ty: &str, strings: &mut
         if checker.is_engine_class(&cur) {
             break;
         }
-        let Some(decl) = find_class(&checker.program, &cur).cloned() else {
+        let Some(decl) = find_godot_class(checker, &cur) else {
             break;
         };
         for field in &decl.fields {
@@ -3410,13 +3423,13 @@ fn write_godot_project(
         model.class_name
     );
     fs::write(project.join("main.tscn"), scene).map_err(|err| err.to_string())?;
-    if let Some(host) = rose_host_library(script) {
+    if let Some(host) = rose_host_library(script)? {
         let bin = project.join("bin");
         fs::create_dir_all(&bin).map_err(|err| err.to_string())?;
         let host_name = host
             .file_name()
             .and_then(|s| s.to_str())
-            .unwrap_or("rosegold_godot.dll");
+            .unwrap_or(host_library_name());
         fs::copy(&host, bin.join(host_name)).map_err(|err| err.to_string())?;
         fs::write(project.join("rosegold.gdextension"), GODOT_EXTENSION)
             .map_err(|err| err.to_string())?;
@@ -3444,14 +3457,23 @@ macos.debug = \"res://bin/rosegold_godot.dylib\"
 macos.release = \"res://bin/rosegold_godot.dylib\"
 ";
 
-fn rose_host_library(script: &Path) -> Option<PathBuf> {
-    let name = if cfg!(windows) {
+fn host_library_name() -> &'static str {
+    if cfg!(windows) {
         "rosegold_godot.dll"
     } else if cfg!(target_os = "macos") {
         "rosegold_godot.dylib"
     } else {
         "rosegold_godot.so"
-    };
+    }
+}
+
+/// Directory that contains this compiler's `native/` and `godot/` sources.
+fn compiler_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn rose_host_library(script: &Path) -> Result<Option<PathBuf>, String> {
+    let name = host_library_name();
     let mut roots = Vec::new();
     if let Some(parent) = script.parent() {
         roots.push(parent.to_path_buf());
@@ -3459,13 +3481,13 @@ fn rose_host_library(script: &Path) -> Option<PathBuf> {
     if let Ok(cwd) = std::env::current_dir() {
         roots.push(cwd);
     }
-    roots.push(PathBuf::from(r"C:\CODE\RoseGoldJava"));
+    roots.push(compiler_root());
     for mut dir in roots {
         loop {
             for rel in ["godot/demo/bin", "godot/_dbg/bin"] {
                 let cand = dir.join(rel).join(name);
                 if cand.is_file() {
-                    return Some(cand);
+                    return Ok(Some(cand));
                 }
             }
             if !dir.pop() {
@@ -3473,7 +3495,84 @@ fn rose_host_library(script: &Path) -> Option<PathBuf> {
             }
         }
     }
-    None
+    let src = compiler_root()
+        .join("godot")
+        .join("src")
+        .join("rosegold_language.c");
+    if !src.is_file() {
+        return Ok(None);
+    }
+    build_rose_host().map(Some)
+}
+
+fn build_rose_host() -> Result<PathBuf, String> {
+    let root = compiler_root();
+    let src = root.join("godot").join("src").join("rosegold_language.c");
+    let include = root.join("godot").join("include");
+    if !src.is_file() {
+        return Err("godot/src/rosegold_language.c not found".to_string());
+    }
+    let Some(clang) = find_clang() else {
+        return Err("building the Godot host needs clang on PATH (LLVM 15+)".to_string());
+    };
+    let cache = run_cache()?;
+    let stamp = host_stamp(&src, &clang);
+    let dir = cache.join(format!("godot-host-{stamp}"));
+    let out = dir.join(host_library_name());
+    if out.is_file() && fs::metadata(&out).map(|m| m.len() > 0).unwrap_or(false) {
+        return Ok(out);
+    }
+    fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+    let mut cmd = Command::new(&clang);
+    cmd.arg("-std=c11")
+        .arg("-O0")
+        .arg("-g")
+        .arg("-shared")
+        .arg("-I")
+        .arg(&include)
+        .arg("-o")
+        .arg(&out)
+        .arg(&src);
+    if !cfg!(windows) {
+        cmd.arg("-fPIC").arg("-ldl");
+    }
+    let link = cmd.output().map_err(|err| err.to_string())?;
+    if !link.status.success() {
+        let _ = fs::remove_file(&out);
+        let log = String::from_utf8_lossy(&link.stdout);
+        let err = String::from_utf8_lossy(&link.stderr);
+        let message = if log.is_empty() && err.is_empty() {
+            "clang failed to build the Godot host".to_string()
+        } else {
+            format!("{log}{err}")
+        };
+        return Err(message);
+    }
+    if !out.is_file() {
+        return Err("clang produced no Godot host library".to_string());
+    }
+    Ok(out)
+}
+
+fn host_stamp(src: &Path, clang: &Path) -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    let mix = |hash: &mut u64, bytes: &[u8]| {
+        for byte in bytes {
+            *hash ^= u64::from(*byte);
+            *hash = hash.wrapping_mul(0x100000001b3);
+        }
+    };
+    mix(&mut hash, src.to_string_lossy().as_bytes());
+    if let Ok(meta) = fs::metadata(src) {
+        mix(&mut hash, &meta.len().to_le_bytes());
+        if let Ok(modified) = meta.modified() {
+            if let Ok(dur) = modified.duration_since(std::time::UNIX_EPOCH) {
+                mix(&mut hash, &dur.as_millis().to_le_bytes());
+            }
+        }
+    }
+    mix(&mut hash, clang.to_string_lossy().as_bytes());
+    format!("{hash:016x}")
 }
 
 fn find_godot() -> Option<PathBuf> {
@@ -3717,7 +3816,7 @@ fn resolve_native_dir(cwd: &Path) -> PathBuf {
             break;
         }
     }
-    PathBuf::from(r"C:\CODE\RoseGoldJava\native")
+    compiler_root().join("native")
 }
 
 fn is_native_dir(dir: &Path) -> bool {
@@ -3770,5 +3869,99 @@ class Player extends Node2D {
         assert!(body.contains("double 200.0"));
         assert!(body.contains("i32 42, ptr @fields_Player, i32 0"));
         assert!(body.contains("call void @rg_godot_bind(ptr %dest, i64 %object_id)"));
+    }
+
+    #[test]
+    fn script_new_sets_script_and_is_matches_paths() {
+        let dir = std::env::temp_dir().join(format!("rg-godot-new-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("project.godot"), "config_version=5\n").unwrap();
+        std::fs::write(dir.join("child.rg"), "class Child extends Probe {\n}\n").unwrap();
+        let probe = dir.join("probe.rg");
+        let source = "\
+class Probe extends Node {
+    fn _ready() {
+        var other = new Probe;
+        var child = new Child;
+        add_child(other as Node);
+        add_child(child as Node);
+        var label = new Label;
+        label.text = \"hi\";
+        if other is Probe {
+            print(label.text);
+        }
+    }
+}
+";
+        std::fs::write(&probe, source).unwrap();
+        let path = probe.display().to_string();
+        let (program, diags) = rosegold_syntax::parse_source(source, &path);
+        assert!(diags.is_empty(), "{diags:?}");
+        let (checker, diags) = rosegold_check::check_owned(program, source, &path, true);
+        assert!(diags.iter().all(|d| d.severity != "error"), "{diags:?}");
+        let ir = emit_godot(&checker);
+        assert!(ir.contains("instantiate"), "{ir}");
+        assert!(ir.contains("set_script"), "{ir}");
+        assert!(ir.contains("ResourceLoader"), "{ir}");
+        assert!(ir.contains("res://probe.rg"), "{ir}");
+        assert!(ir.contains("res://child.rg"), "{ir}");
+        assert!(ir.contains("get_script"), "{ir}");
+        assert!(ir.contains("get_path"), "{ir}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn signal_await_binds_argument_and_connects_once() {
+        let dir = std::env::temp_dir().join(format!("rg-godot-await-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("project.godot"), "config_version=5\n").unwrap();
+        let probe = dir.join("probe.rg");
+        let source = "\
+class Probe extends Area2D {
+    fn _ready() {
+        var area = new Area2D;
+        await area.body_entered;
+        print(body.get_class());
+    }
+}
+";
+        std::fs::write(&probe, source).unwrap();
+        let path = probe.display().to_string();
+        let (program, diags) = rosegold_syntax::parse_source(source, &path);
+        assert!(diags.is_empty(), "{diags:?}");
+        let (checker, diags) = rosegold_check::check_owned(program, source, &path, true);
+        assert!(diags.iter().all(|d| d.severity != "error"), "{diags:?}");
+        let ir = emit_godot(&checker);
+        assert!(
+            ir.contains("connect_once"),
+            "signal await was not lowered to connect_once"
+        );
+        assert!(ir.contains("define void @rg_fn_Probe__ready("));
+        let compiled = super::super::compile::attach(&checker);
+        let mut found = None;
+        for code in compiled.values().flatten() {
+            for inst in &code.insts {
+                if inst.op != crate::bytecode::Op::Closure {
+                    continue;
+                }
+                let Some(proto) = inst.proto.as_ref() else {
+                    continue;
+                };
+                if proto.params.iter().any(|name| name == "body") {
+                    found = Some((
+                        proto.params.clone(),
+                        proto.param_types.clone(),
+                        inst.code.as_ref().map(|c| c.arity),
+                    ));
+                }
+            }
+        }
+        let (params, types, arity) = found.expect("await closure");
+        assert_eq!(params, vec!["body".to_string()]);
+        assert_eq!(types, vec!["Node2D".to_string()]);
+        assert_eq!(arity, Some(1));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

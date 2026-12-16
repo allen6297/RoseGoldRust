@@ -3,6 +3,7 @@ use crate::stdlib;
 use crate::types::{self, type_head};
 use rosegold_syntax::*;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 struct BoundHit {
     method: Option<TraitMethod>,
@@ -2753,8 +2754,9 @@ impl<'a> TypeChecker<'a> {
             }
             ExprKind::Lambda => {
                 if let Some(lam) = e.lambda.clone() {
+                    let mut lam = lam;
                     let self_ty = self.current_self.clone();
-                    self.check_fn(&lam, &self_ty);
+                    self.check_fn(&mut lam, &self_ty);
                 }
                 return;
             }
@@ -3618,7 +3620,7 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
-    fn check_fn(&mut self, func: &FnDecl, self_type: &str) {
+    fn check_fn(&mut self, func: &mut FnDecl, self_type: &str) {
         let prev_file = std::mem::replace(&mut self.current_file, func.file.clone());
         if func.is_vararg && !engine_vararg(func) {
             self.fail(func.span.line, 1, "vararg applies to an engine method");
@@ -3722,8 +3724,7 @@ impl<'a> TypeChecker<'a> {
             }
         }
         let mark = self.scopes.len();
-        let mut body = func.body.clone();
-        self.walk_block(&mut body);
+        self.walk_block(&mut func.body);
         self.drain_scopes(mark);
         self.scopes.pop();
         self.generic_params = prev_params;
@@ -3794,9 +3795,10 @@ impl<'a> TypeChecker<'a> {
         if !crate_name.is_empty() {
             *self.env.current_module.borrow_mut() = crate_name;
         }
-        let fns = self.env.program.fns.clone();
-        for func in &fns {
+        let mut fns = self.env.program.fns.clone();
+        for func in &mut fns {
             self.check_fn(func, "");
+            self.store_checked_fn(func);
         }
         *self.env.current_module.borrow_mut() = prev_entry;
         let methods: Vec<(String, FnDecl, String)> = self
@@ -3809,11 +3811,12 @@ impl<'a> TypeChecker<'a> {
                     .map(|f| (ty.clone(), (**f).clone(), f.module.clone()))
             })
             .collect();
-        for (ty, func, module) in methods {
+        for (ty, mut func, module) in methods {
             let prev = self.env.current_module();
             *self.env.current_module.borrow_mut() = module;
-            self.check_fn(&func, &ty);
+            self.check_fn(&mut func, &ty);
             *self.env.current_module.borrow_mut() = prev;
+            self.store_checked_method(&ty, func);
         }
         let statics: Vec<(FnDecl, String)> = self
             .env
@@ -3822,11 +3825,13 @@ impl<'a> TypeChecker<'a> {
             .values()
             .flat_map(|ms| ms.values().map(|f| ((**f).clone(), f.module.clone())))
             .collect();
-        for (func, module) in statics {
+        for (mut func, module) in statics {
             let prev = self.env.current_module();
             *self.env.current_module.borrow_mut() = module;
-            self.check_fn(&func, "");
+            let ty = String::new();
+            self.check_fn(&mut func, &ty);
             *self.env.current_module.borrow_mut() = prev;
+            self.store_checked_static(func);
         }
         let prev = self.env.current_module();
         let loaded: Vec<(String, Vec<FnDecl>)> = self
@@ -3841,13 +3846,72 @@ impl<'a> TypeChecker<'a> {
                 )
             })
             .collect();
-        for (key, fns) in loaded {
-            *self.env.current_module.borrow_mut() = key;
-            for func in fns {
-                self.check_fn(&func, "");
+        for (key, mut fns) in loaded {
+            *self.env.current_module.borrow_mut() = key.clone();
+            for func in &mut fns {
+                self.check_fn(func, "");
             }
+            self.store_checked_module(&key, &fns);
         }
         *self.env.current_module.borrow_mut() = prev;
+    }
+
+    /// Typechecking marks signal `await` on the body. Compile reads the stored
+    /// declaration, so the marked body has to replace the copy taken earlier.
+    fn same_fn(stored: &FnDecl, func: &FnDecl) -> bool {
+        stored.file == func.file && stored.span.offset == func.span.offset && stored.name == func.name
+    }
+
+    fn store_checked_fn(&self, func: &FnDecl) {
+        let mut fns = self.env.fns.borrow_mut();
+        let Some(slot) = fns.get_mut(&func.name) else {
+            return;
+        };
+        if Self::same_fn(slot, func) {
+            *slot = Rc::new(func.clone());
+        }
+    }
+
+    fn store_checked_method(&self, ty: &str, func: FnDecl) {
+        let mut methods = self.env.type_methods.borrow_mut();
+        let Some(group) = methods.get_mut(ty) else {
+            return;
+        };
+        let Some(slot) = group.get_mut(&func.name) else {
+            return;
+        };
+        if Self::same_fn(slot, &func) {
+            *slot = Rc::new(func);
+        }
+    }
+
+    fn store_checked_static(&self, func: FnDecl) {
+        let mut methods = self.env.static_methods.borrow_mut();
+        for group in methods.values_mut() {
+            let Some(slot) = group.get_mut(&func.name) else {
+                continue;
+            };
+            if Self::same_fn(slot, &func) {
+                *slot = Rc::new(func);
+                return;
+            }
+        }
+    }
+
+    fn store_checked_module(&self, key: &str, fns: &[FnDecl]) {
+        let loaded = self.env.loaded.borrow();
+        let Some(module) = loaded.get(key) else {
+            return;
+        };
+        let mut module = module.borrow_mut();
+        for func in fns {
+            let Some(slot) = module.fns.get_mut(&func.name) else {
+                continue;
+            };
+            if Self::same_fn(slot, func) {
+                *slot = Rc::new(func.clone());
+            }
+        }
     }
 }
 
