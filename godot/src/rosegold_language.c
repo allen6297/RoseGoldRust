@@ -1,9 +1,15 @@
 /*
  * RoseGold scripting language for Godot 4.4+.
  * Loads an LLVM shared library produced by `llvm --godot` and runs it as a script.
- * Reload shells out to `java` (or ROSEGOLD_JAVA) with classpath ROSEGOLD_CP,
- * or the nearest parent build/classes/java/main of the .rg file.
+ * Reload shells out to the Rust compiler: ROSEGOLD_RG, or the rg path baked in
+ * when this host was built (rosegold_rg_path.h). Editor validation uses that
+ * same compiler: `rg check --json --stdin`.
  */
+#if defined(__has_include)
+#  if __has_include("rosegold_rg_path.h")
+#    include "rosegold_rg_path.h"
+#  endif
+#endif
 #if defined(_WIN32)
 #define _CRT_SECURE_NO_WARNINGS
 #define _CRT_NONSTDC_NO_DEPRECATE
@@ -2090,54 +2096,13 @@ static int val_parse_json(const char *json, ValDiag **out, int *nout) {
     return 0;
 }
 
-static int val_find_cp(const char *rg_path, char *found, size_t cap) {
-    const char *env = getenv("ROSEGOLD_CP");
-    char dir[1024];
-    if (env != NULL && env[0] != 0) {
-        snprintf(found, cap, "%s", env);
-        return 1;
-    }
-    found[0] = 0;
-    if (rg_path == NULL) {
-        return 0;
-    }
-    snprintf(dir, sizeof(dir), "%s", rg_path);
-    while (dir[0] != 0) {
-        char classes[1100];
-        char resources[1100];
-        char *slash;
-#if defined(_WIN32)
-        snprintf(classes, sizeof(classes), "%s\\build\\classes\\java\\main", dir);
-        snprintf(resources, sizeof(resources), "%s\\build\\resources\\main", dir);
-        if (GetFileAttributesA(classes) != INVALID_FILE_ATTRIBUTES) {
-            snprintf(found, cap, "%s;%s", classes, resources);
-            return 1;
-        }
-#else
-        snprintf(classes, sizeof(classes), "%s/build/classes/java/main", dir);
-        snprintf(resources, sizeof(resources), "%s/build/resources/main", dir);
-        if (access(classes, 0) == 0) {
-            snprintf(found, cap, "%s:%s", classes, resources);
-            return 1;
-        }
-#endif
-        slash = strrchr(dir, '\\');
-        if (slash == NULL) {
-            slash = strrchr(dir, '/');
-        }
-        if (slash == NULL) {
-            break;
-        }
-        *slash = 0;
-    }
-    return 0;
-}
+static int path_exists(const char *path);
+static const char *rose_compiler(void);
 
 #if defined(_WIN32)
-static int val_run_java(const char *global, const char *source, ValDiag **diags, int *n, int *valid) {
-    char cp[2048];
+static int val_run_check(const char *global, const char *source, ValDiag **diags, int *n, int *valid) {
+    const char *rg = rose_compiler();
     char cmd[4096];
-    const char *java = getenv("ROSEGOLD_JAVA");
     SECURITY_ATTRIBUTES sa;
     HANDLE in_r = NULL;
     HANDLE in_w = NULL;
@@ -2154,13 +2119,10 @@ static int val_run_java(const char *global, const char *source, ValDiag **diags,
     *diags = NULL;
     *n = 0;
     *valid = 1;
-    if (java == NULL || java[0] == 0) {
-        java = "java";
-    }
-    if (!val_find_cp(global, cp, sizeof(cp))) {
+    if (rg == NULL) {
         return 0;
     }
-    snprintf(cmd, sizeof(cmd), "\"%s\" -cp \"%s\" com.rosegoldc.lang.Main check --json --stdin \"%s\"", java, cp, global != NULL ? global : "");
+    snprintf(cmd, sizeof(cmd), "\"%s\" check --json --stdin \"%s\"", rg, global != NULL ? global : "");
     memset(&sa, 0, sizeof(sa));
     sa.nLength = sizeof(sa);
     sa.bInheritHandle = 1;
@@ -2279,7 +2241,7 @@ static DWORD WINAPI val_thread(LPVOID unused) {
         g_val_pending_global = NULL;
         g_val_pending = 0;
         LeaveCriticalSection(&g_val_lock);
-        ok = val_run_java(global, src, &diags, &n, &valid);
+        ok = val_run_check(global, src, &diags, &n, &valid);
         if (!ok && !g_val_stop) {
             diags = (ValDiag *) calloc(1, sizeof(ValDiag));
             if (diags != NULL) {
@@ -8403,65 +8365,45 @@ static void virt_saver(GDExtensionClassInstancePtr inst, const GDExtensionConstT
     }
 }
 
+static int path_exists(const char *path) {
+    if (path == NULL || path[0] == 0) {
+        return 0;
+    }
+#if defined(_WIN32)
+    return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
+#else
+    return access(path, 0) == 0;
+#endif
+}
+
+static const char *rose_compiler(void) {
+    const char *env = getenv("ROSEGOLD_RG");
+    if (path_exists(env)) {
+        return env;
+    }
+#ifdef ROSEGOLD_RG_PATH
+    if (path_exists(ROSEGOLD_RG_PATH)) {
+        return ROSEGOLD_RG_PATH;
+    }
+#endif
+    return NULL;
+}
+
 static int compile_script(const char *rg_path, const char *dll_path) {
-    const char *cp = getenv("ROSEGOLD_CP");
-    const char *java = getenv("ROSEGOLD_JAVA");
-    char found[1024];
+    const char *rg = rose_compiler();
     char cmd[4096];
 #if defined(_WIN32)
     STARTUPINFOA si;
     PROCESS_INFORMATION pi;
     DWORD code = 1;
 #endif
-    if (java == NULL || java[0] == 0) {
-        java = "java";
-    }
-    if (cp == NULL || cp[0] == 0) {
-        char dir[1024];
-        size_t n = strlen(rg_path);
-        if (n >= sizeof(dir)) {
-            return 0;
-        }
-        memcpy(dir, rg_path, n + 1);
-        found[0] = 0;
-        while (dir[0] != 0) {
-            char classes[1100];
-            char resources[1100];
-            char *slash;
-            snprintf(classes, sizeof(classes), "%s\\build\\classes\\java\\main", dir);
-            snprintf(resources, sizeof(resources), "%s\\build\\resources\\main", dir);
-#if defined(_WIN32)
-            if (GetFileAttributesA(classes) != INVALID_FILE_ATTRIBUTES) {
-                snprintf(found, sizeof(found), "%s;%s", classes, resources);
-                break;
-            }
-#else
-            snprintf(classes, sizeof(classes), "%s/build/classes/java/main", dir);
-            snprintf(resources, sizeof(resources), "%s/build/resources/main", dir);
-            if (access(classes, 0) == 0) {
-                snprintf(found, sizeof(found), "%s:%s", classes, resources);
-                break;
-            }
-#endif
-            slash = strrchr(dir, '\\');
-            if (slash == NULL) {
-                slash = strrchr(dir, '/');
-            }
-            if (slash == NULL) {
-                break;
-            }
-            *slash = 0;
-        }
-        cp = found;
-    }
-    if (cp == NULL || cp[0] == 0) {
+    if (rg == NULL) {
         if (print_error_fn != NULL) {
-            print_error_fn("ROSEGOLD_CP is unset and build/classes/java/main was not found", "rosegold", __FILE__, __LINE__, 1);
+            print_error_fn("RoseGold compiler not found; set ROSEGOLD_RG to rg", "rosegold", __FILE__, __LINE__, 1);
         }
         return 0;
     }
-    snprintf(cmd, sizeof(cmd), "\"%s\" -cp \"%s\" com.rosegoldc.lang.Main llvm --godot \"%s\" -o \"%s\"",
-            java, cp, rg_path, dll_path);
+    snprintf(cmd, sizeof(cmd), "\"%s\" llvm --godot \"%s\" -o \"%s\"", rg, rg_path, dll_path);
 #if defined(_WIN32)
     memset(&si, 0, sizeof(si));
     si.cb = sizeof(si);

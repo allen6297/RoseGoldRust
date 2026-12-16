@@ -3505,6 +3505,61 @@ fn rose_host_library(script: &Path) -> Result<Option<PathBuf>, String> {
     build_rose_host().map(Some)
 }
 
+fn rose_compiler_exe() -> Option<PathBuf> {
+    if let Ok(env) = std::env::var("ROSEGOLD_RG") {
+        let path = PathBuf::from(env);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let name = exe.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        if name == "rg.exe" || name == "rg" {
+            return Some(exe);
+        }
+        let mut dirs = Vec::new();
+        if let Some(parent) = exe.parent() {
+            if let Some(grand) = parent.parent() {
+                dirs.push(grand.to_path_buf());
+            }
+            dirs.push(parent.to_path_buf());
+        }
+        for dir in dirs {
+            for file in ["rg.exe", "rg"] {
+                let cand = dir.join(file);
+                if cand.is_file() {
+                    return Some(cand);
+                }
+            }
+        }
+    }
+    let root = compiler_root();
+    for rel in [
+        "target/debug/rg.exe",
+        "target/release/rg.exe",
+        "target/debug/rg",
+        "target/release/rg",
+    ] {
+        let cand = root.join(rel);
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+fn c_path_literal(path: &Path) -> String {
+    let mut out = String::new();
+    for ch in path.display().to_string().chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 fn build_rose_host() -> Result<PathBuf, String> {
     let root = compiler_root();
     let src = root.join("godot").join("src").join("rosegold_language.c");
@@ -3515,19 +3570,28 @@ fn build_rose_host() -> Result<PathBuf, String> {
     let Some(clang) = find_clang() else {
         return Err("building the Godot host needs clang on PATH (LLVM 15+)".to_string());
     };
+    let compiler = rose_compiler_exe();
     let cache = run_cache()?;
-    let stamp = host_stamp(&src, &clang);
+    let stamp = host_stamp(&src, &clang, compiler.as_deref());
     let dir = cache.join(format!("godot-host-{stamp}"));
     let out = dir.join(host_library_name());
     if out.is_file() && fs::metadata(&out).map(|m| m.len() > 0).unwrap_or(false) {
         return Ok(out);
     }
     fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+    let header = if let Some(compiler) = &compiler {
+        format!("#define ROSEGOLD_RG_PATH \"{}\"\n", c_path_literal(compiler))
+    } else {
+        "/* RoseGold compiler was not found beside this build */\n".to_string()
+    };
+    fs::write(dir.join("rosegold_rg_path.h"), header).map_err(|err| err.to_string())?;
     let mut cmd = Command::new(&clang);
     cmd.arg("-std=c11")
         .arg("-O0")
         .arg("-g")
         .arg("-shared")
+        .arg("-I")
+        .arg(&dir)
         .arg("-I")
         .arg(&include)
         .arg("-o")
@@ -3554,7 +3618,7 @@ fn build_rose_host() -> Result<PathBuf, String> {
     Ok(out)
 }
 
-fn host_stamp(src: &Path, clang: &Path) -> String {
+fn host_stamp(src: &Path, clang: &Path, compiler: Option<&Path>) -> String {
     let mut hash: u64 = 0xcbf29ce484222325;
     let mix = |hash: &mut u64, bytes: &[u8]| {
         for byte in bytes {
@@ -3572,6 +3636,9 @@ fn host_stamp(src: &Path, clang: &Path) -> String {
         }
     }
     mix(&mut hash, clang.to_string_lossy().as_bytes());
+    if let Some(compiler) = compiler {
+        mix(&mut hash, compiler.to_string_lossy().as_bytes());
+    }
     format!("{hash:016x}")
 }
 
