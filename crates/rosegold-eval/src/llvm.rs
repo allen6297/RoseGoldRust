@@ -47,7 +47,9 @@ declare void @rg_map(ptr, ptr, i32)
 declare void @rg_method(ptr, ptr, i32, i32)
 declare void @rg_struct(ptr, ptr, ptr, i32, ptr, i32)
 declare void @rg_member(ptr, ptr, ptr)
+declare void @rg_member_raw(ptr, ptr, ptr)
 declare void @rg_field_set(ptr, ptr, ptr)
+declare void @rg_field_set_raw(ptr, ptr, ptr)
 declare void @rg_register_method(ptr, ptr, ptr)
 declare void @rg_register_parent(ptr, ptr)
 declare void @rg_call_method(ptr, ptr, i32, ptr)
@@ -774,8 +776,13 @@ fn emit_inst(
             let d = slot(ir, nregs, inst.a, tmp);
             let b = slot(ir, nregs, inst.b, tmp);
             let id = intern(strings, &inst.s);
+            let func = if inst.c != 0 {
+                "rg_member_raw"
+            } else {
+                "rg_member"
+            };
             ir.push_str(&format!(
-                "  call void @rg_member(ptr {d}, ptr {b}, ptr @str{id})\n"
+                "  call void @{func}(ptr {d}, ptr {b}, ptr @str{id})\n"
             ));
             false
         }
@@ -783,8 +790,13 @@ fn emit_inst(
             let d = slot(ir, nregs, inst.a, tmp);
             let b = slot(ir, nregs, inst.b, tmp);
             let id = intern(strings, &inst.s);
+            let func = if inst.c != 0 {
+                "rg_field_set_raw"
+            } else {
+                "rg_field_set"
+            };
             ir.push_str(&format!(
-                "  call void @rg_field_set(ptr {d}, ptr @str{id}, ptr {b})\n"
+                "  call void @{func}(ptr {d}, ptr @str{id}, ptr {b})\n"
             ));
             false
         }
@@ -2227,12 +2239,31 @@ struct GodotMember {
 
 struct GodotModel {
     class_name: String,
+    global_name: String,
     base: String,
     source: String,
     methods: Vec<GodotMember>,
     vars: Vec<GodotMember>,
     signals: Vec<GodotMember>,
     structs: Vec<GodotMember>,
+}
+
+fn global_class_name(checker: &Checker, script: &ClassDecl) -> String {
+    if script.registered {
+        return script.name.clone();
+    }
+    for entry in &checker.program.class_names {
+        let parent = checker
+            .class_parents
+            .borrow()
+            .get(&entry.name)
+            .cloned()
+            .unwrap_or_default();
+        if type_head(&parent) == script.name {
+            return entry.name.clone();
+        }
+    }
+    String::new()
 }
 
 fn godot_model(checker: &Checker) -> Option<GodotModel> {
@@ -2257,6 +2288,7 @@ fn godot_model(checker: &Checker) -> Option<GodotModel> {
     let base = engine_base(checker, &script.name)?;
     let mut model = GodotModel {
         class_name: script.name.clone(),
+        global_name: global_class_name(checker, script),
         base,
         source: checker.file.clone(),
         methods: Vec::new(),
@@ -2510,9 +2542,10 @@ fn extends_type(checker: &Checker, name: &str, ancestor: &str) -> bool {
 
 fn godot_manifest(model: &GodotModel, library: &str) -> String {
     format!(
-        "{{\n  \"source\": {},\n  \"class\": {},\n  \"base\": {},\n  \"library\": {},\n  \"methods\": {},\n  \"vars\": {},\n  \"signals\": {},\n  \"structs\": {}\n}}\n",
+        "{{\n  \"source\": {},\n  \"class\": {},\n  \"global_name\": {},\n  \"base\": {},\n  \"library\": {},\n  \"methods\": {},\n  \"vars\": {},\n  \"signals\": {},\n  \"structs\": {}\n}}\n",
         json_string(&model.source),
         json_string(&model.class_name),
+        json_string(&model.global_name),
         json_string(&model.base),
         json_string(library),
         godot_members(&model.methods, true),

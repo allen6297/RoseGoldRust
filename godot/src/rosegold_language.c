@@ -134,6 +134,7 @@ typedef struct ScriptData {
     char *path;
     char *base;
     char *class_name;
+    char *global_name;
     Member *methods;
     int nmethods;
     Member *vars;
@@ -4038,7 +4039,8 @@ static void virt_script(GDExtensionClassInstancePtr inst, const GDExtensionConst
     } else if (strcmp(name, "_get_source_code") == 0) {
         ret_string(ret, script != NULL && script->source != NULL ? script->source : "");
     } else if (strcmp(name, "_get_global_name") == 0 || strcmp(name, "_get_doc_class_name") == 0) {
-        ret_stringname(ret, "");
+        const char *global = script != NULL && script->global_name != NULL ? script->global_name : "";
+        ret_stringname(ret, global);
     } else if (strcmp(name, "_inherits_script") == 0) {
         ret_bool(ret, 0);
     } else if (strcmp(name, "_placeholder_erased") == 0) {
@@ -5946,6 +5948,7 @@ static void free_instance(void *userdata, GDExtensionClassInstancePtr inst) {
     free(script->path);
     free(script->base);
     free(script->class_name);
+    free(script->global_name);
     free_members(script->methods, script->nmethods);
     free_members(script->vars, script->nvars);
     free_members(script->signals, script->nsignals);
@@ -8643,6 +8646,7 @@ static void read_manifest(ScriptData *script, const char *json_path) {
     long n;
     char *base;
     char *cls;
+    char *global;
     if (script == NULL || json_path == NULL) {
         return;
     }
@@ -8668,10 +8672,13 @@ static void read_manifest(ScriptData *script, const char *json_path) {
     fclose(f);
     base = json_find_string(buf, "base");
     cls = json_find_string(buf, "class");
+    global = json_find_string(buf, "global_name");
     free(script->base);
     free(script->class_name);
+    free(script->global_name);
     script->base = base != NULL ? base : strdup("Node2D");
     script->class_name = cls != NULL ? cls : strdup("");
+    script->global_name = global != NULL ? global : strdup("");
     free_members(script->methods, script->nmethods);
     free_members(script->vars, script->nvars);
     free_members(script->signals, script->nsignals);

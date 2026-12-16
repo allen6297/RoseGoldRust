@@ -150,6 +150,7 @@ impl Printer {
             &p.signals,
             &p.mods,
             &p.singletons,
+            &p.class_names,
             &p.consts,
             &p.trailing_comments,
             false,
@@ -169,6 +170,7 @@ impl Printer {
         signals: &[SignalDecl],
         mods: &[ModDecl],
         singletons: &[String],
+        class_names: &[ClassName],
         consts: &[ConstDecl],
         trailing: &[String],
         in_mod: bool,
@@ -239,6 +241,14 @@ impl Printer {
                         self.write(";\n");
                     }
                 }
+                ItemKind::ClassName => {
+                    if let Some(name) = class_names.get(it.index) {
+                        self.pad();
+                        self.write("class_name ");
+                        self.write(&name.name);
+                        self.write(";\n");
+                    }
+                }
                 ItemKind::Const => {
                     if let Some(c) = consts.get(it.index) {
                         self.const_decl(c);
@@ -302,6 +312,7 @@ impl Printer {
             &m.signals,
             &m.mods,
             &m.singletons,
+            &m.class_names,
             &m.consts,
             &m.trailing_comments,
             true,
@@ -568,7 +579,11 @@ impl Printer {
             self.write("final ");
         }
         self.item_vis(c.is_pub, in_mod);
-        self.write("class ");
+        if c.registered {
+            self.write("class_name ");
+        } else {
+            self.write("class ");
+        }
         self.write(&c.name);
         self.type_params(&c.type_params);
         if !c.parent.is_empty() {
@@ -586,6 +601,9 @@ impl Printer {
         }
         self.write(" {\n");
         self.indent += 1;
+        for nested in &c.classes {
+            self.class_decl(nested, false);
+        }
         for f in &c.fields {
             self.class_field(f);
         }
@@ -697,7 +715,46 @@ impl Printer {
             self.write(" = ");
             self.expr(f.default_value.as_ref(), 0);
         }
+        let set_first = match (&f.setter, &f.getter) {
+            (Some(set), Some(get)) => set.span.offset <= get.span.offset,
+            _ => f.setter.is_some(),
+        };
+        if set_first {
+            self.field_setter(f.setter.as_ref());
+            self.field_getter(f.getter.as_ref());
+        } else {
+            self.field_getter(f.getter.as_ref());
+            self.field_setter(f.setter.as_ref());
+        }
         self.write(";\n");
+    }
+
+    fn field_setter(&mut self, func: Option<&FnDecl>) {
+        let Some(func) = func else {
+            return;
+        };
+        let param = func
+            .params
+            .iter()
+            .find(|name| name.as_str() != "self")
+            .map(String::as_str)
+            .unwrap_or("value");
+        self.write(" set(");
+        self.write(param);
+        self.write(") ");
+        self.block_open();
+        self.stmts(&func.body);
+        self.block_close(false);
+    }
+
+    fn field_getter(&mut self, func: Option<&FnDecl>) {
+        let Some(func) = func else {
+            return;
+        };
+        self.write(" get ");
+        self.block_open();
+        self.stmts(&func.body);
+        self.block_close(false);
     }
 
     fn trait_decl(&mut self, t: &TraitDecl, in_mod: bool) {

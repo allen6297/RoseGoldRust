@@ -8,6 +8,12 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+pub struct PreloadRef {
+    pub res_path: String,
+    pub class_name: String,
+    pub ty: String,
+}
+
 pub type FnRc = Rc<FnDecl>;
 pub type StructRc = Rc<RefCell<StructDecl>>;
 pub type EnumRc = Rc<EnumDecl>;
@@ -150,6 +156,8 @@ impl Checker {
             self.load_module("godot", &self.file.clone(), 1, 1, true);
             self.load_project_scripts();
         }
+        let file = self.file.clone();
+        self.bind_class_names(&self.program, &file);
         let imports = self.program.imports.clone();
         self.load_imports(&imports, &self.file.clone(), None);
         self.apply_inheritance();
@@ -283,6 +291,164 @@ impl Checker {
         path.file_name()
             .map(|name| format!("res://{}", name.to_string_lossy().replace('\\', "/")))
             .unwrap_or_default()
+    }
+
+    /// `class_name Foo;` names the file's script class so other scripts can use `Foo`.
+    fn bind_class_names(&self, program: &Program, at_file: &str) {
+        for entry in &program.class_names {
+            if let Some(existing) = self.class_files.borrow().get(&entry.name).cloned() {
+                if !stdlib::same_rg_file(&existing, at_file) {
+                    self.load_fail(
+                        at_file,
+                        &format!("duplicate class '{}'", entry.name),
+                        entry.span.line,
+                        entry.span.col,
+                    );
+                }
+                continue;
+            }
+            let Some(real) = self.script_leaf(program) else {
+                self.load_fail(
+                    at_file,
+                    &format!("class_name '{}' does not name a script class", entry.name),
+                    entry.span.line,
+                    entry.span.col,
+                );
+                continue;
+            };
+            self.alias_script(&entry.name, &real, at_file);
+        }
+    }
+
+    fn script_leaf(&self, program: &Program) -> Option<String> {
+        let hits: Vec<String> = program
+            .classes
+            .iter()
+            .map(|class| class.name.clone())
+            .filter(|name| !self.is_engine_class(name) && !self.native_base(name).is_empty())
+            .collect();
+        let leaves: Vec<String> = hits
+            .iter()
+            .filter(|name| {
+                !hits
+                    .iter()
+                    .any(|other| other != *name && self.extends_named(other, name))
+            })
+            .cloned()
+            .collect();
+        if leaves.len() == 1 {
+            leaves.into_iter().next()
+        } else {
+            None
+        }
+    }
+
+    fn extends_named(&self, name: &str, ancestor: &str) -> bool {
+        let mut cur = type_head(name);
+        let mut seen = HashSet::new();
+        while !cur.is_empty() && seen.insert(cur.clone()) {
+            let parent = self
+                .class_parents
+                .borrow()
+                .get(&cur)
+                .cloned()
+                .unwrap_or_default();
+            if parent.is_empty() {
+                return false;
+            }
+            cur = type_head(&parent);
+            if cur == ancestor {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn alias_script(&self, alias: &str, real: &str, file: &str) {
+        let Some(rc) = self.all_types.borrow().get(real).cloned() else {
+            return;
+        };
+        self.all_types.borrow_mut().insert(alias.to_string(), rc);
+        self.class_parents
+            .borrow_mut()
+            .insert(alias.to_string(), real.to_string());
+        self.class_files
+            .borrow_mut()
+            .insert(alias.to_string(), file.to_string());
+        self.class_abstract
+            .borrow_mut()
+            .insert(alias.to_string(), false);
+        self.class_final
+            .borrow_mut()
+            .insert(alias.to_string(), false);
+    }
+
+    /// Resolve `preload("res://...")` against the Godot project. A `.rg` file is the script class.
+    pub fn resolve_preload(&self, literal: &str) -> Result<PreloadRef, String> {
+        let Some(root) = godot_project_root(&self.file) else {
+            return Err("preload requires a Godot project".to_string());
+        };
+        if !literal.starts_with("res://") || literal.contains('\\') || literal.contains("..") {
+            return Err("preload path must be a constant res:// path".to_string());
+        }
+        let rel = &literal["res://".len()..];
+        if rel.is_empty() {
+            return Err("preload path must be a constant res:// path".to_string());
+        }
+        let file = root.join(rel);
+        if !file.is_file() {
+            return Err(format!("preload resource not found: {literal}"));
+        }
+        let ext = file
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if ext == "rg" {
+            let Some(class_name) = self.script_class_at(&file) else {
+                return Err(format!("preload script has no class: {literal}"));
+            };
+            return Ok(PreloadRef {
+                res_path: literal.to_string(),
+                class_name: class_name.clone(),
+                ty: format!("Preload[{class_name}]"),
+            });
+        }
+        let ty = if ext == "tscn" {
+            "PackedScene".to_string()
+        } else {
+            "Resource".to_string()
+        };
+        Ok(PreloadRef {
+            res_path: literal.to_string(),
+            class_name: String::new(),
+            ty,
+        })
+    }
+
+    fn script_class_at(&self, file: &Path) -> Option<String> {
+        let wanted = file.to_string_lossy().to_string();
+        let hits: Vec<String> = self
+            .class_files
+            .borrow()
+            .iter()
+            .filter(|(_, path)| stdlib::same_rg_file(path, &wanted))
+            .map(|(name, _)| name.clone())
+            .filter(|name| !self.is_engine_class(name) && !self.native_base(name).is_empty())
+            .collect();
+        let leaves: Vec<String> = hits
+            .iter()
+            .filter(|name| {
+                !hits
+                    .iter()
+                    .any(|other| other != *name && self.extends_named(other, name))
+            })
+            .cloned()
+            .collect();
+        if leaves.len() == 1 {
+            return leaves.into_iter().next();
+        }
+        None
     }
 
     /// Script files that count as this class: its own file and any script that extends it.
@@ -740,6 +906,7 @@ impl Checker {
             self.register_type_signals(&st.name, &st.signals, &at);
         }
         self.ingest_classes(None, &parsed.classes, false, "", &at);
+        self.bind_class_names(&parsed, &at);
         self.ingest_traits(&parsed.traits, &at);
         self.ingest_enums(None, &parsed.enums, false, "", &at, true);
         self.ingest_impls(&parsed.impls, &at);
@@ -1067,6 +1234,52 @@ impl Checker {
         }
     }
 
+    fn install_accessors(
+        &self,
+        class_name: &str,
+        fields: &[ClassField],
+        mod_name: &str,
+        at_file: &str,
+    ) {
+        for field in fields {
+            for func in [field.setter.as_ref(), field.getter.as_ref()]
+                .into_iter()
+                .flatten()
+            {
+                let mut method = func.clone();
+                method.module = mod_name.to_string();
+                stamp(&mut method, at_file);
+                let taken = self
+                    .type_methods
+                    .borrow()
+                    .get(class_name)
+                    .is_some_and(|s| s.contains_key(&method.name))
+                    || self
+                        .static_methods
+                        .borrow()
+                        .get(class_name)
+                        .is_some_and(|s| s.contains_key(&method.name));
+                if taken {
+                    self.load_fail(
+                        at_file,
+                        &format!(
+                            "field accessor '{}' conflicts with a method",
+                            method.name
+                        ),
+                        method.span.line,
+                        method.span.col,
+                    );
+                    continue;
+                }
+                self.type_methods
+                    .borrow_mut()
+                    .entry(class_name.to_string())
+                    .or_default()
+                    .insert(method.name.clone(), Rc::new(method));
+            }
+        }
+    }
+
     fn ingest_classes(
         &self,
         m: Option<&ModRc>,
@@ -1209,6 +1422,7 @@ impl Checker {
                         .insert(method.name.clone(), Rc::new(method));
                 }
             }
+            self.install_accessors(&c.name, &c.fields, mod_name, at_file);
             for t in &c.impl_traits {
                 self.record_trait_impl(
                     &types::self_applied(&c.name, &c.type_params),
@@ -1300,6 +1514,7 @@ impl Checker {
                 }
                 self.structs.borrow_mut().insert(c.name.clone(), rc);
             }
+            self.ingest_classes(m, &c.classes, from_mod, mod_name, at_file);
         }
     }
 

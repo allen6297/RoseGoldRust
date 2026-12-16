@@ -157,6 +157,15 @@ fn bind_self(func: &mut FnDecl) {
     }
 }
 
+/// Runtime `rg_lookup_method` uses these names. `native/runtime.c` builds the same strings.
+fn field_setter_name(field: &str) -> String {
+    format!("rg_field_set__{field}")
+}
+
+fn field_getter_name(field: &str) -> String {
+    format!("rg_field_get__{field}")
+}
+
 impl Parser {
     fn span_of(&self, token: &Token) -> Span {
         token.span
@@ -256,6 +265,7 @@ impl Parser {
             || self.check(Tok::Struct)
             || self.check(Tok::Data)
             || self.check(Tok::Class)
+            || self.at_class_name()
             || self.check(Tok::Trait)
             || self.check(Tok::Enum)
             || self.check(Tok::Implements)
@@ -1909,8 +1919,29 @@ impl Parser {
         Ok(sig)
     }
 
+    fn at_class_name(&mut self) -> bool {
+        self.check(Tok::Identifier) && self.peek().text == "class_name"
+    }
+
+    fn class_name_is_stmt(&mut self) -> bool {
+        if !self.at_class_name() {
+            return false;
+        }
+        let name_at = self.next_significant(self.i + 1);
+        if name_at >= self.tokens.len() || self.tokens[name_at].kind != Tok::Identifier {
+            return false;
+        }
+        let after = self.next_significant(name_at + 1);
+        after < self.tokens.len() && self.tokens[after].kind == Tok::Semi
+    }
+
     fn parse_class(&mut self) -> Result<ClassDecl, ParseError> {
-        let class_tok = self.expect(Tok::Class, "expected 'class'")?;
+        let registered = self.at_class_name();
+        let class_tok = if registered {
+            self.expect(Tok::Identifier, "expected 'class_name'")?
+        } else {
+            self.expect(Tok::Class, "expected 'class'")?
+        };
         let name = self.expect(Tok::Identifier, "expected class name")?;
         let mut decl = ClassDecl {
             name: name.text.clone(),
@@ -1926,6 +1957,8 @@ impl Parser {
             is_pub: true,
             is_abstract: false,
             is_final: false,
+            registered,
+            classes: Vec::new(),
             span: class_tok.span,
         };
         if self.match_tok(Tok::Extends) {
@@ -1957,7 +1990,31 @@ impl Parser {
             decl.shape.field_optional.push(field.optional);
         }
         decl.shape.signals = decl.signals.clone();
+        self.note_nested_conflicts(&decl, &field_names);
         Ok(decl)
+    }
+
+    fn note_nested_conflicts(&mut self, decl: &ClassDecl, field_names: &[String]) {
+        for nested in &decl.classes {
+            let name = &nested.name;
+            if name == &decl.name
+                || decl.classes.iter().filter(|other| other.name == *name).count() > 1
+            {
+                self.error_note(&format!("duplicate class '{name}'"));
+            }
+            if field_names.iter().any(|field| field == name) {
+                self.error_note(&format!("class '{name}' conflicts with field '{name}'"));
+            }
+            if decl.methods.iter().any(|method| &method.name == name) {
+                self.error_note(&format!("class '{name}' conflicts with method '{name}'"));
+            }
+            if decl.consts.iter().any(|constant| &constant.name == name) {
+                self.error_note(&format!("class '{name}' conflicts with const '{name}'"));
+            }
+            if decl.signals.iter().any(|sig| &sig.name == name) {
+                self.error_note(&format!("class '{name}' conflicts with signal '{name}'"));
+            }
+        }
     }
 
     fn install_onready(&mut self, decl: &mut ClassDecl) {
@@ -2137,6 +2194,25 @@ impl Parser {
             decl.signals.push(sig);
             return Ok(());
         }
+        if self.check(Tok::Class) {
+            if prefix.exported {
+                self.error_note("export applies to var");
+            }
+            if prefix.is_static {
+                self.error_note("static applies to fn");
+            }
+            if prefix.attrs.any() {
+                self.error_note("attributes cannot apply to class");
+            }
+            let mut nested = self.parse_class()?;
+            nested.is_abstract = prefix.is_abstract;
+            nested.is_final = prefix.is_final;
+            if prefix.saw_vis {
+                nested.is_pub = prefix.vis != Vis::Private;
+            }
+            decl.classes.push(nested);
+            return Ok(());
+        }
         if !self.check(Tok::Variable) {
             return Err(self.error_here("expected var, const, fn, signal, or impl in class body"));
         }
@@ -2168,6 +2244,8 @@ impl Parser {
             onready: prefix.attrs.is_onready,
             vis: prefix.vis,
             default_value: None,
+            setter: None,
+            getter: None,
             span: field_tok.span,
         };
         if self.match_tok(Tok::Eq) {
@@ -2177,6 +2255,7 @@ impl Parser {
         if field.onready && !field.has_default {
             self.error_note("@onready requires an initializer");
         }
+        self.parse_field_accessors(&mut field)?;
         self.expect(Tok::Semi, "expected ';'")?;
         if field_names.iter().any(|prev| prev == &field.name) {
             self.error_note(&format!("duplicate field '{}'", field.name));
@@ -2208,6 +2287,80 @@ impl Parser {
         }
         field_names.push(field.name.clone());
         decl.fields.push(field);
+        Ok(())
+    }
+
+    fn at_word(&mut self, word: &str) -> bool {
+        self.check(Tok::Identifier) && self.peek().text == word
+    }
+
+    fn word_followed_by(&mut self, word: &str, kind: Tok) -> bool {
+        if !self.at_word(word) {
+            return false;
+        }
+        let next = self.next_significant(self.i + 1);
+        next < self.tokens.len() && self.tokens[next].kind == kind
+    }
+
+    /// `set(param) { ... }` and `get { ... }` after a field initializer, in either order.
+    fn parse_field_accessors(&mut self, field: &mut ClassField) -> Result<(), ParseError> {
+        loop {
+            if self.word_followed_by("set", Tok::LParen) {
+                self.parse_setter(field)?;
+                continue;
+            }
+            if self.word_followed_by("get", Tok::LBrace) {
+                self.parse_getter(field)?;
+                continue;
+            }
+            break;
+        }
+        Ok(())
+    }
+
+    fn parse_setter(&mut self, field: &mut ClassField) -> Result<(), ParseError> {
+        let tok = self.expect(Tok::Identifier, "expected 'set'")?;
+        let duplicate = field.setter.is_some();
+        if duplicate {
+            self.error_note("field already has a setter");
+        }
+        self.expect(Tok::LParen, "expected '('")?;
+        let param = self.expect(Tok::Identifier, "expected setter parameter")?;
+        if param.text == "self" {
+            self.error_note("setter parameter cannot be self");
+        }
+        self.expect(Tok::RParen, "expected ')'")?;
+        let body = self.parse_block()?;
+        if duplicate {
+            return Ok(());
+        }
+        let mut func = FnDecl::new(field_setter_name(&field.name), tok.span);
+        func.params.push(param.text);
+        func.param_types.push(field.ty.clone());
+        func.param_defaults.push(None);
+        func.body = body;
+        func.backing_field = field.name.clone();
+        bind_self(&mut func);
+        field.setter = Some(func);
+        Ok(())
+    }
+
+    fn parse_getter(&mut self, field: &mut ClassField) -> Result<(), ParseError> {
+        let tok = self.expect(Tok::Identifier, "expected 'get'")?;
+        let duplicate = field.getter.is_some();
+        if duplicate {
+            self.error_note("field already has a getter");
+        }
+        let body = self.parse_block()?;
+        if duplicate {
+            return Ok(());
+        }
+        let mut func = FnDecl::new(field_getter_name(&field.name), tok.span);
+        func.return_type = field.ty.clone();
+        func.body = body;
+        func.backing_field = field.name.clone();
+        bind_self(&mut func);
+        field.getter = Some(func);
         Ok(())
     }
 
@@ -2358,12 +2511,35 @@ impl Parser {
             decl.is_pub = is_pub;
             return Ok((Decl::Struct(decl), Vec::new()));
         }
-        if self.check(Tok::Class) {
-            self.reject_item_attrs(attrs, "class");
+        if self.class_name_is_stmt() {
+            self.reject_item_attrs(attrs, "class_name");
+            self.reject_class_mods(is_abstract, is_final, "class_name");
+            self.reject_protected(is_protected, "class_name");
+            let tok = self.expect(Tok::Identifier, "expected 'class_name'")?;
+            let name = self.expect(Tok::Identifier, "expected class name")?;
+            self.expect(Tok::Semi, "expected ';'")?;
+            if in_mod {
+                return Err(self.error_here("class_name belongs on the script"));
+            }
+            return Ok((
+                Decl::ClassName(ClassName {
+                    name: name.text,
+                    span: tok.span,
+                }),
+                Vec::new(),
+            ));
+        }
+        if self.check(Tok::Class) || self.at_class_name() {
+            let kind = if self.at_class_name() {
+                "class_name"
+            } else {
+                "class"
+            };
+            self.reject_item_attrs(attrs, kind);
             if is_abstract && is_final {
                 self.error_note("class cannot be both abstract and final");
             }
-            self.reject_protected(is_protected, "class");
+            self.reject_protected(is_protected, kind);
             let mut decl = self.parse_class()?;
             decl.is_pub = is_pub;
             decl.is_abstract = is_abstract;

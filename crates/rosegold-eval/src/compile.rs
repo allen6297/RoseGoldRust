@@ -129,6 +129,7 @@ struct Compiler<'a> {
     func: &'a FnDecl,
     out: BcFn,
     slots: HashMap<String, i32>,
+    preload_locals: HashMap<String, String>,
     loop_continue: Vec<i32>,
     loop_continue_fix: Vec<Vec<usize>>,
     loop_breaks: Vec<Vec<usize>>,
@@ -155,6 +156,7 @@ impl<'a> Compiler<'a> {
             func,
             out: BcFn::new(&func.name),
             slots: HashMap::new(),
+            preload_locals: HashMap::new(),
             loop_continue: Vec::new(),
             loop_continue_fix: Vec::new(),
             loop_breaks: Vec::new(),
@@ -619,6 +621,11 @@ impl<'a> Compiler<'a> {
             }
             StmtKind::Var | StmtKind::Const => {
                 self.emit(Op::Debug, 0, 0, 0, "", line, col);
+                if let Some(expr) = &stmt.expr {
+                    if let Some(class) = self.preloaded_class(expr) {
+                        self.preload_locals.insert(stmt.name.clone(), class);
+                    }
+                }
                 let rhs = self.compile_expr(need(stmt.expr.as_ref())?)?;
                 let slot = self.alloc_named(&stmt.name, stmt.kind == StmtKind::Const);
                 self.emit(Op::Move, slot, rhs, 0, "", line, col);
@@ -714,13 +721,29 @@ impl<'a> Compiler<'a> {
         let mut rhs = self.compile_expr(need(stmt.expr.as_ref())?)?;
         if op != "=" {
             let cur = self.alloc_temp();
-            self.emit(Op::Member, cur, self_slot, 0, &stmt.name, line, col);
+            self.emit(
+                Op::Member,
+                cur,
+                self_slot,
+                self.backing(&stmt.name),
+                &stmt.name,
+                line,
+                col,
+            );
             let dest = self.alloc_temp();
             let bin = &op[..op.len() - 1];
             self.emit(Op::Bin, dest, cur, rhs, bin, line, col);
             rhs = dest;
         }
-        self.emit(Op::FieldSet, self_slot, rhs, 0, &stmt.name, line, col);
+        self.emit(
+            Op::FieldSet,
+            self_slot,
+            rhs,
+            self.backing(&stmt.name),
+            &stmt.name,
+            line,
+            col,
+        );
         Ok(())
     }
 
@@ -1029,12 +1052,28 @@ impl<'a> Compiler<'a> {
         };
         if op != "=" {
             let cur = self.alloc_temp();
-            self.emit(Op::Member, cur, obj, 0, &stmt.name, line, col);
+            self.emit(
+                Op::Member,
+                cur,
+                obj,
+                self.backing_on(target, &stmt.name),
+                &stmt.name,
+                line,
+                col,
+            );
             let dest = self.alloc_temp();
             self.emit(Op::Bin, dest, cur, rhs, &op[..op.len() - 1], line, col);
             rhs = dest;
         }
-        self.emit(Op::FieldSet, obj, rhs, 0, &stmt.name, line, col);
+        self.emit(
+            Op::FieldSet,
+            obj,
+            rhs,
+            self.backing_on(target, &stmt.name),
+            &stmt.name,
+            line,
+            col,
+        );
         Ok(())
     }
 
@@ -1083,7 +1122,15 @@ impl<'a> Compiler<'a> {
         if let Some(&self_slot) = self.slots.get("self") {
             if self.is_self_field(&e.text) || self.is_self_signal(&e.text) {
                 let dest = self.alloc_temp();
-                self.emit(Op::Member, dest, self_slot, 0, &e.text, line, col);
+                self.emit(
+                    Op::Member,
+                    dest,
+                    self_slot,
+                    self.backing(&e.text),
+                    &e.text,
+                    line,
+                    col,
+                );
                 return Ok(dest);
             }
         }
@@ -1147,6 +1194,9 @@ impl<'a> Compiler<'a> {
         let col = e.span.col;
         if !e.module.is_empty() {
             return Err(Skip);
+        }
+        if e.text == "preload" {
+            return self.compile_preload(e);
         }
         if e.text.is_empty() {
             if e.kids.is_empty() {
@@ -1313,9 +1363,58 @@ impl<'a> Compiler<'a> {
             || is_host_module(name)
     }
 
+    fn compile_preload(&mut self, e: &Expr) -> CResult<i32> {
+        let Some(arg) = e.kids.first() else {
+            return Err(Skip);
+        };
+        if arg.kind != ExprKind::String {
+            return Err(Skip);
+        }
+        let Ok(hit) = self.checker.resolve_preload(&arg.text) else {
+            return Err(Skip);
+        };
+        let line = e.span.line;
+        let col = e.span.col;
+        let loader = self.alloc_temp();
+        self.emit(Op::LoadSingleton, loader, 0, 0, "ResourceLoader", line, col);
+        let path = self.load_const(Const::Str(hit.res_path), line, col);
+        let loaded = self.alloc_temp();
+        let base = self.pack(&[loader, path], line, col);
+        self.emit(Op::Method, loaded, base, 2, "load", line, col);
+        Ok(loaded)
+    }
+
+    fn preloaded_class(&self, e: &Expr) -> Option<String> {
+        if e.kind == ExprKind::Call && e.text == "preload" {
+            let arg = e.kids.first()?;
+            if arg.kind != ExprKind::String {
+                return None;
+            }
+            return self
+                .checker
+                .resolve_preload(&arg.text)
+                .ok()
+                .filter(|hit| !hit.class_name.is_empty())
+                .map(|hit| hit.class_name);
+        }
+        if e.kind == ExprKind::Var {
+            return self.preload_locals.get(&e.text).cloned();
+        }
+        None
+    }
+
     fn compile_method_call(&mut self, e: &Expr) -> CResult<i32> {
         if e.kids.is_empty() {
             return Err(Skip);
+        }
+        if e.text == "new" {
+            if let Some(class) = self.preloaded_class(&e.kids[0]) {
+                let base = self.checker.native_base(&class);
+                let path = self.checker.godot_res_path(&class);
+                if !base.is_empty() && !path.is_empty() {
+                    return self.compile_script_new(&base, &path, e);
+                }
+            }
         }
         let recv = &e.kids[0];
         let line = e.span.line;
@@ -1727,7 +1826,15 @@ impl<'a> Compiler<'a> {
         }
         let obj = self.compile_recv(recv)?;
         let dest = self.alloc_temp();
-        self.emit(Op::Member, dest, obj, 0, &e.text, e.span.line, e.span.col);
+        self.emit(
+            Op::Member,
+            dest,
+            obj,
+            self.backing_on(recv, &e.text),
+            &e.text,
+            e.span.line,
+            e.span.col,
+        );
         Ok(dest)
     }
 
@@ -1874,6 +1981,23 @@ impl<'a> Compiler<'a> {
 
     fn is_fn_name(&self, name: &str) -> bool {
         self.checker.find_local_fn(name).is_some() || self.checker.fns.borrow().contains_key(name)
+    }
+
+    /// `1` when this function is the accessor and should touch the stored field.
+    fn backing(&self, name: &str) -> i32 {
+        if !self.func.backing_field.is_empty() && self.func.backing_field == name {
+            1
+        } else {
+            0
+        }
+    }
+
+    fn backing_on(&self, recv: &Expr, name: &str) -> i32 {
+        if recv.kind == ExprKind::Var && recv.text == "self" {
+            self.backing(name)
+        } else {
+            0
+        }
     }
 
     fn is_self_field(&self, name: &str) -> bool {

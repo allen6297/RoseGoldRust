@@ -1755,6 +1755,61 @@ void rg_object_slot_del(int64_t id) {
     }
 }
 
+static int g_member_raw;
+static int g_field_raw;
+static int g_accessor_depth;
+static RGFn rg_lookup_method(const char *type, const char *method);
+
+static RGFn rg_field_accessor(const char *type, const char *kind, const char *field) {
+    char buf[256];
+    int wrote;
+    if (type == NULL || field == NULL || type[0] == 0 || field[0] == 0 || kind == NULL) {
+        return NULL;
+    }
+    wrote = snprintf(buf, sizeof(buf), "rg_field_%s__%s", kind, field);
+    if (wrote < 0 || (size_t) wrote >= sizeof(buf)) {
+        return NULL;
+    }
+    return rg_lookup_method(type, buf);
+}
+
+static int rg_call_getter(RGValue *dest, const RGValue *obj, const char *type, const char *field) {
+    RGFn fn;
+    RGValue arg;
+    if (g_member_raw || g_accessor_depth >= 8 || dest == NULL || obj == NULL) {
+        return 0;
+    }
+    fn = rg_field_accessor(type, "get", field);
+    if (fn == NULL) {
+        return 0;
+    }
+    rg_copy(&arg, obj);
+    g_accessor_depth++;
+    fn(dest, &arg, 1);
+    g_accessor_depth--;
+    return 1;
+}
+
+static int rg_call_setter(const RGValue *obj, const char *type, const char *field, const RGValue *val) {
+    RGFn fn;
+    RGValue args[2];
+    RGValue ignored;
+    if (g_field_raw || g_accessor_depth >= 8 || obj == NULL || val == NULL) {
+        return 0;
+    }
+    fn = rg_field_accessor(type, "set", field);
+    if (fn == NULL) {
+        return 0;
+    }
+    rg_copy(&args[0], obj);
+    rg_copy(&args[1], val);
+    rg_set_void(&ignored);
+    g_accessor_depth++;
+    fn(&ignored, args, 2);
+    g_accessor_depth--;
+    return 1;
+}
+
 void rg_member(RGValue *dest, const RGValue *obj, const char *name) {
     if (dest == NULL) {
         return;
@@ -1790,6 +1845,9 @@ void rg_member(RGValue *dest, const RGValue *obj, const char *name) {
         rg_prop_read(s->object_id, name, dest);
         return;
     }
+    if (rg_call_getter(dest, obj, s->name, name)) {
+        return;
+    }
     int32_t i = rg_struct_find(s, name);
     if (i >= 0) {
         rg_copy(dest, &s->values[i]);
@@ -1823,6 +1881,9 @@ void rg_field_set(RGValue *obj, const char *name, const RGValue *val) {
         rg_prop_write_value(s->object_id, name, val);
         return;
     }
+    if (rg_call_setter(obj, s->name, name, val)) {
+        return;
+    }
     int32_t i = rg_struct_find(s, name);
     if (i < 0) {
         fprintf(stderr, "struct %s has no field '%s'\n", s->name != NULL ? s->name : "", name);
@@ -1834,6 +1895,20 @@ void rg_field_set(RGValue *obj, const char *name, const RGValue *val) {
     }
     rg_copy(&s->values[i], val);
     rg_prop_write_struct(s);
+}
+
+void rg_member_raw(RGValue *dest, const RGValue *obj, const char *name) {
+    int prev = g_member_raw;
+    g_member_raw = 1;
+    rg_member(dest, obj, name);
+    g_member_raw = prev;
+}
+
+void rg_field_set_raw(RGValue *obj, const char *name, const RGValue *val) {
+    int prev = g_field_raw;
+    g_field_raw = 1;
+    rg_field_set(obj, name, val);
+    g_field_raw = prev;
 }
 
 void rg_register_method(const char *type, const char *method, void (*fn)(RGValue *, RGValue *, int32_t)) {

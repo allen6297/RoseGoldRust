@@ -770,6 +770,9 @@ impl<'a> TypeChecker<'a> {
             "len" | "argv_len" => return "Int".into(),
             "argv" => return "String".into(),
             "print" | "assert" => return "Void".into(),
+            "preload" if crate::checker::godot_project(&self.env.file) => {
+                return self.preload_type(e);
+            }
             _ => {}
         }
         if let Some(fn_) = self.env.find_local_fn(&e.text) {
@@ -983,6 +986,12 @@ impl<'a> TypeChecker<'a> {
             }
         }
         let obj = self.infer(recv);
+        if let Some(class) = preload_class(&obj) {
+            if e.text == "new" {
+                return class;
+            }
+            return String::new();
+        }
         if is_array_ty(&obj) {
             return match e.text.as_str() {
                 "len" => "Int".into(),
@@ -1813,6 +1822,10 @@ impl<'a> TypeChecker<'a> {
             return;
         }
         let n = e.kids.len() as i32;
+        if name == "preload" && crate::checker::godot_project(&self.env.file) {
+            self.check_preload(e);
+            return;
+        }
         match name {
             "print" => return,
             "len" => {
@@ -2506,6 +2519,24 @@ impl<'a> TypeChecker<'a> {
             }
         }
         let obj = self.infer(&e.kids[0]);
+        if let Some(class) = preload_class(&obj) {
+            if e.text == "new" {
+                if n != 0 {
+                    self.fail(
+                        e.span.line,
+                        e.span.col,
+                        &format!("{class}.new takes no arguments"),
+                    );
+                }
+            } else {
+                self.fail(
+                    e.span.line,
+                    e.span.col,
+                    &format!("preloaded script has no method '{}'", e.text),
+                );
+            }
+            return;
+        }
         if is_array_ty(&obj) || is_map_ty(&obj) || is_string(&obj) || is_future_ty(&obj) {
             let shown = if is_string(&obj) {
                 "String".into()
@@ -2609,6 +2640,68 @@ impl<'a> TypeChecker<'a> {
             e.span.col,
             &format!("signal '{signal}' has no method '{}'", e.text),
         );
+    }
+
+    fn check_preload(&mut self, e: &Expr) {
+        if e.kids.len() != 1 {
+            self.fail(e.span.line, e.span.col, "preload takes 1 argument");
+            return;
+        }
+        let arg = &e.kids[0];
+        if arg.kind != ExprKind::String {
+            self.fail(
+                e.span.line,
+                e.span.col,
+                "preload path must be a constant string",
+            );
+            return;
+        }
+        if let Err(msg) = self.env.resolve_preload(&arg.text) {
+            self.fail(e.span.line, e.span.col, &msg);
+        }
+    }
+
+    fn preload_type(&self, e: &Expr) -> String {
+        if e.kids.len() != 1 || e.kids[0].kind != ExprKind::String {
+            return String::new();
+        }
+        self.env
+            .resolve_preload(&e.kids[0].text)
+            .map(|hit| hit.ty)
+            .unwrap_or_default()
+    }
+
+    fn check_class_fields(&mut self, c: &ClassDecl) {
+        let prev = self.generic_params.clone();
+        for p in &c.type_params {
+            self.generic_params.insert(p.name.clone());
+        }
+        for f in &c.fields {
+            self.check_type_name(&f.ty, c.span.line, 1);
+            let head = type_head(&f.ty);
+            if f.has_range && head != "Int" && head != "Float" {
+                self.fail(f.span.line, f.span.col, "range needs Int or Float");
+            }
+            if f.has_enum && head != "Int" {
+                self.fail(f.span.line, f.span.col, "enum needs Int");
+            }
+            if f.has_flags && head != "Int" {
+                self.fail(f.span.line, f.span.col, "flags needs Int");
+            }
+            if f.has_file && head != "String" {
+                self.fail(f.span.line, f.span.col, "file needs String");
+            }
+            if f.has_dir && head != "String" {
+                self.fail(f.span.line, f.span.col, "dir needs String");
+            }
+            if f.has_multiline && head != "String" {
+                self.fail(f.span.line, f.span.col, "multiline needs String");
+            }
+        }
+        for nested in &c.classes {
+            self.check_class_fields(nested);
+        }
+        self.generic_params = prev;
     }
 
     fn check_new(&mut self, e: &Expr) {
@@ -3762,33 +3855,7 @@ impl<'a> TypeChecker<'a> {
             self.generic_params = prev;
         }
         for c in &self.env.program.classes.clone() {
-            let prev = self.generic_params.clone();
-            for p in &c.type_params {
-                self.generic_params.insert(p.name.clone());
-            }
-            for f in &c.fields {
-                self.check_type_name(&f.ty, c.span.line, 1);
-                let head = type_head(&f.ty);
-                if f.has_range && head != "Int" && head != "Float" {
-                    self.fail(f.span.line, f.span.col, "range needs Int or Float");
-                }
-                if f.has_enum && head != "Int" {
-                    self.fail(f.span.line, f.span.col, "enum needs Int");
-                }
-                if f.has_flags && head != "Int" {
-                    self.fail(f.span.line, f.span.col, "flags needs Int");
-                }
-                if f.has_file && head != "String" {
-                    self.fail(f.span.line, f.span.col, "file needs String");
-                }
-                if f.has_dir && head != "String" {
-                    self.fail(f.span.line, f.span.col, "dir needs String");
-                }
-                if f.has_multiline && head != "String" {
-                    self.fail(f.span.line, f.span.col, "multiline needs String");
-                }
-            }
-            self.generic_params = prev;
+            self.check_class_fields(c);
         }
         let crate_name = stdlib::crate_name_of_file(&self.env.file);
         let prev_entry = self.env.current_module();
@@ -3912,6 +3979,15 @@ impl<'a> TypeChecker<'a> {
                 *slot = Rc::new(func.clone());
             }
         }
+    }
+}
+
+fn preload_class(ty: &str) -> Option<String> {
+    let rest = ty.strip_prefix("Preload[")?.strip_suffix(']')?;
+    if rest.is_empty() {
+        None
+    } else {
+        Some(rest.to_string())
     }
 }
 

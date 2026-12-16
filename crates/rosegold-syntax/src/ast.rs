@@ -30,6 +30,7 @@ pub enum ItemKind {
     Mod,
     Singleton,
     Const,
+    ClassName,
 }
 
 #[derive(Clone, Debug)]
@@ -209,6 +210,9 @@ pub struct FnDecl {
     pub vis: Vis,
     pub span: Span,
     pub file: String,
+    /// While this function runs, this field is the stored value. Reads and writes
+    /// do not call its getter or setter.
+    pub backing_field: String,
     /// Continuation used when a suspending loop is lowered to bytecode.
     pub loop_break: Vec<Stmt>,
     pub loop_continue: Vec<Stmt>,
@@ -240,6 +244,7 @@ impl FnDecl {
             vis: Vis::Pub,
             span,
             file: String::new(),
+            backing_field: String::new(),
             loop_break: Vec::new(),
             loop_continue: Vec::new(),
         }
@@ -303,6 +308,10 @@ pub struct ClassField {
     pub onready: bool,
     pub vis: Vis,
     pub default_value: Option<Expr>,
+    /// Runs on assignment. The body sees the stored field, not this setter.
+    pub setter: Option<FnDecl>,
+    /// Runs on read. The body sees the stored field, not this getter.
+    pub getter: Option<FnDecl>,
     pub span: Span,
 }
 
@@ -328,6 +337,16 @@ pub struct ClassDecl {
     pub is_pub: bool,
     pub is_abstract: bool,
     pub is_final: bool,
+    /// Declared with `class_name`, so other scripts in the Godot project can name it.
+    pub registered: bool,
+    /// Classes declared in this class body. The outer script names one with `new Body`.
+    pub classes: Vec<ClassDecl>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct ClassName {
+    pub name: String,
     pub span: Span,
 }
 
@@ -405,6 +424,7 @@ pub struct ModDecl {
     pub mods: Vec<ModDecl>,
     pub items: Vec<OrderedItem>,
     pub singletons: Vec<String>,
+    pub class_names: Vec<ClassName>,
     pub trailing_comments: Vec<String>,
     pub is_pub: bool,
     pub span: Span,
@@ -433,6 +453,7 @@ pub enum Decl {
     Const(ConstDecl),
     Mod(ModDecl),
     Singleton(String),
+    ClassName(ClassName),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -449,6 +470,7 @@ pub struct Program {
     pub consts: Vec<ConstDecl>,
     pub mods: Vec<ModDecl>,
     pub items: Vec<OrderedItem>,
+    pub class_names: Vec<ClassName>,
     pub trailing_comments: Vec<String>,
 }
 
@@ -552,6 +574,15 @@ impl Program {
                     leading,
                 );
             }
+            Decl::ClassName(name) => {
+                self.class_names.push(name);
+                note(
+                    &mut self.items,
+                    ItemKind::ClassName,
+                    self.class_names.len() - 1,
+                    leading,
+                );
+            }
         }
     }
 }
@@ -645,6 +676,15 @@ impl ModDecl {
                     &mut self.items,
                     ItemKind::Singleton,
                     self.singletons.len() - 1,
+                    leading,
+                );
+            }
+            Decl::ClassName(name) => {
+                self.class_names.push(name);
+                note(
+                    &mut self.items,
+                    ItemKind::ClassName,
+                    self.class_names.len() - 1,
                     leading,
                 );
             }
