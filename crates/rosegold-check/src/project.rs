@@ -1,4 +1,6 @@
-use crate::toml::{self, Value};
+use crate::json::{self, Value};
+
+pub const PROJECT_FILE: &str = "project.json";
 use rosegold_syntax::Diagnostic;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -21,11 +23,11 @@ impl Project {
                 1,
                 1,
                 "error",
-                "cannot read project.toml",
+                "cannot read project.json",
                 "error",
             )
         })?;
-        Ok(Some(from_toml(&file, &source)?))
+        Ok(Some(from_json(&file, &source)?))
     }
 
     pub fn module_path(&self, name: &str) -> Option<PathBuf> {
@@ -55,13 +57,13 @@ pub fn locate(start: &Path) -> Option<PathBuf> {
             .join(start)
     };
     if p.is_file() {
-        if p.file_name().and_then(|n| n.to_str()) == Some("project.toml") {
+        if p.file_name().and_then(|n| n.to_str()) == Some(PROJECT_FILE) {
             return Some(lexical_abs(&p));
         }
         p.pop();
     }
     loop {
-        let cand = p.join("project.toml");
+        let cand = p.join(PROJECT_FILE);
         if cand.is_file() {
             return Some(lexical_abs(&cand));
         }
@@ -71,22 +73,24 @@ pub fn locate(start: &Path) -> Option<PathBuf> {
     }
 }
 
-fn from_toml(file: &Path, source: &str) -> Result<Project, Diagnostic> {
+fn from_json(file: &Path, source: &str) -> Result<Project, Diagnostic> {
     let abs = lexical_abs(file);
     let file_s = abs.display().to_string();
-    let root = toml::parse(source, &file_s)?;
-    if !root.is_table() {
-        return fail(&abs, 1, 1, "project.toml root must be a table");
+    let root = json::parse(source, &file_s)?;
+    if !root.is_object() {
+        return fail(&abs, 1, 1, "project.json root must be an object");
     }
     for key in root.keys() {
         if key != "project" && key != "modules" && key != "profile" {
             let v = root.get(key).unwrap();
-            return fail(&abs, v.line, v.col, &format!("unknown table '{key}'"));
+            return fail(&abs, v.line, v.col, &format!("unknown key '{key}'"));
         }
     }
     let project = match root.get("project") {
-        None => return fail(&abs, 1, 1, "missing [project] table"),
-        Some(p) if !p.is_table() => return fail(&abs, p.line, p.col, "[project] must be a table"),
+        None => return fail(&abs, 1, 1, "missing \"project\" object"),
+        Some(p) if !p.is_object() => {
+            return fail(&abs, p.line, p.col, "\"project\" must be an object")
+        }
         Some(p) => p,
     };
     for key in project.keys() {
@@ -109,8 +113,8 @@ fn from_toml(file: &Path, source: &str) -> Result<Project, Diagnostic> {
         .unwrap_or_else(|| lexical_abs(Path::new(".")));
     let mut modules = HashMap::new();
     if let Some(mods) = root.get("modules") {
-        if !mods.is_table() {
-            return fail(&abs, mods.line, mods.col, "[modules] must be a table");
+        if !mods.is_object() {
+            return fail(&abs, mods.line, mods.col, "\"modules\" must be an object");
         }
         for key in mods.keys() {
             let v = mods.get(key).unwrap();
@@ -126,20 +130,20 @@ fn from_toml(file: &Path, source: &str) -> Result<Project, Diagnostic> {
         }
     }
     if let Some(profile) = root.get("profile") {
-        if !profile.is_table() {
-            return fail(&abs, profile.line, profile.col, "[profile] must be a table");
+        if !profile.is_object() {
+            return fail(&abs, profile.line, profile.col, "\"profile\" must be an object");
         }
         for key in profile.keys() {
             let v = profile.get(key).unwrap();
             if key != "debug" && key != "release" && key != "test" {
                 return fail(&abs, v.line, v.col, &format!("unknown profile '{key}'"));
             }
-            if !v.is_table() {
+            if !v.is_object() {
                 return fail(
                     &abs,
                     v.line,
                     v.col,
-                    &format!("[profile.{key}] must be a table"),
+                    &format!("\"profile.{key}\" must be an object"),
                 );
             }
             for inner_key in v.keys() {
@@ -267,11 +271,11 @@ mod tests {
     }
 
     #[test]
-    fn bad_project_toml_names_itself() {
-        let dir = scratch("bad-toml");
-        let toml = dir.join("project.toml");
+    fn bad_project_json_names_itself() {
+        let dir = scratch("bad-json");
+        let manifest = dir.join("project.json");
         let main = dir.join("main.rg");
-        fs::write(&toml, "[project]\nname = \"demo\"\n").unwrap();
+        fs::write(&manifest, "{\n  \"project\": {\n    \"name\": \"demo\"\n  }\n}\n").unwrap();
         fs::write(&main, "import local;\n\nfn main(): Int {\n    return 0;\n}\n").unwrap();
         let diags = check_source(&fs::read_to_string(&main).unwrap(), &main.display().to_string());
         let hits: Vec<_> = diags
@@ -281,24 +285,24 @@ mod tests {
         assert!(!hits.is_empty(), "{diags:?}");
         for d in &hits {
             let file = d.file.replace('\\', "/");
-            assert!(file.ends_with("project.toml"), "{}", d.file);
+            assert!(file.ends_with("project.json"), "{}", d.file);
             assert!(!file.ends_with("main.rg"), "{}", d.file);
         }
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn untitled_path_under_workspace_sees_project_toml() {
+    fn untitled_path_under_workspace_sees_project_json() {
         let dir = scratch("untitled-root");
         fs::write(
-            dir.join("project.toml"),
-            "[project]\nname = \"demo\"\nentry = \"main.rg\"\n",
+            dir.join("project.json"),
+            "{\n  \"project\": {\n    \"name\": \"demo\",\n    \"entry\": \"main.rg\"\n  }\n}\n",
         )
         .unwrap();
         let untitled = dir.join(".rosegold").join("Untitled-1.rg");
         let found = Project::find(&untitled).unwrap().unwrap();
         assert!(
-            found.file.ends_with("project.toml"),
+            found.file.ends_with("project.json"),
             "{}",
             found.file.display()
         );

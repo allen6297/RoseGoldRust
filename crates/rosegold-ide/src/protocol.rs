@@ -8,9 +8,11 @@ use crate::diagnostics;
 use crate::format::{self, Options};
 use crate::goto;
 use crate::hover;
+use crate::inlays::{self, Kind as InlayKind};
 use crate::pos;
 use crate::rename;
 use crate::signatures;
+use crate::tests;
 use crate::usages;
 
 enum Val {
@@ -67,6 +69,8 @@ pub fn handle(line: &str) -> String {
         "usages" => usages_req(id, &req),
         "rename" => rename_req(id, &req),
         "format" => format_req(id, &req),
+        "inlays" => inlays_req(id, &req),
+        "tests" => tests_req(id, &req),
         _ => fail(id, "unknown method"),
     };
     crate::buffers::clear();
@@ -194,6 +198,52 @@ fn goto_req(id: i64, req: &HashMap<String, Val>) -> String {
             loc_json(&loc.path, &loc.name, "", false, loc.line, loc.col, loc.start, loc.end)
         ),
     )
+}
+
+fn inlays_req(id: i64, req: &HashMap<String, Val>) -> String {
+    let hints = inlays::collect(&str_field(req, "source"), &str_field(req, "path"));
+    let mut sb = String::new();
+    sb.push_str("\"hints\":[");
+    for (i, hint) in hints.iter().enumerate() {
+        if i > 0 {
+            sb.push(',');
+        }
+        let kind = match hint.kind {
+            InlayKind::Param => "param",
+            InlayKind::Type => "type",
+        };
+        sb.push_str("{\"kind\":\"");
+        sb.push_str(kind);
+        sb.push_str("\",\"label\":\"");
+        sb.push_str(&esc(&hint.label));
+        sb.push_str("\",\"line\":");
+        sb.push_str(&hint.line.to_string());
+        sb.push_str(",\"col\":");
+        sb.push_str(&hint.col.to_string());
+        sb.push('}');
+    }
+    sb.push(']');
+    ok(id, &sb)
+}
+
+fn tests_req(id: i64, req: &HashMap<String, Val>) -> String {
+    let found = tests::in_file(&str_field(req, "source"), &str_field(req, "path"));
+    let mut sb = String::new();
+    sb.push_str("\"tests\":[");
+    for (i, func) in found.iter().enumerate() {
+        if i > 0 {
+            sb.push(',');
+        }
+        sb.push_str("{\"name\":\"");
+        sb.push_str(&esc(&func.name));
+        sb.push_str("\",\"line\":");
+        sb.push_str(&func.line.to_string());
+        sb.push_str(",\"col\":");
+        sb.push_str(&func.col.to_string());
+        sb.push('}');
+    }
+    sb.push(']');
+    ok(id, &sb)
 }
 
 fn signature(id: i64, req: &HashMap<String, Val>) -> String {

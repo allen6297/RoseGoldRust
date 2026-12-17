@@ -28,24 +28,29 @@ Statements and expressions the parser builds: `var` and `const`, assignment and 
 
 Attributes the parser accepts, and rejects everywhere else: `@test`, `@deprecated`, `@constexpr`, `@ufcs`, `@optional`, `@onready`. `@ufcs` makes a function callable as a method on its first parameter (`(3).doubled()`). `@optional` marks a field that a literal may omit. `@onready` and `export var` exist for the Godot inspector (range, enum, flags, file, dir, multiline hints live on the field).
 
-A project file is `project.toml`:
+A project file is `project.json`:
 
-```toml
-[project]
-name = "RoseGold Examples"
-author = "Kalob"
-version = "1.0.0"
-rosegold = "1.0.0"
-entry = "hello.rg"
-
-[modules]
-calc = "calc"
-
-[profile.test]
-entry = "tests.rg"
+```json
+{
+  "project": {
+    "name": "RoseGold Examples",
+    "author": "Kalob",
+    "version": "1.0.0",
+    "rosegold": "1.0.0",
+    "entry": "hello.rg"
+  },
+  "modules": {
+    "calc": "calc"
+  },
+  "profile": {
+    "test": {
+      "entry": "tests.rg"
+    }
+  }
+}
 ```
 
-`[profile.debug]` and `[profile.release]` are accepted and must be empty. The only profile key the loader reads is `[profile.test] entry`. Unknown tables and unknown keys are errors. `rg new` writes `project.toml`, `main.rg`, and `tests.rg`. `rg new module <name>` adds `<name>/lib.rg` and a `[modules]` line.
+`profile.debug` and `profile.release` are accepted and must be empty objects. The only profile key the loader reads is `profile.test.entry`. Unknown keys are errors. `rg new` writes `project.json`, `main.rg`, and `tests.rg`. `rg new module <name>` adds `<name>/lib.rg` and a `modules` entry.
 
 ## Pipeline
 
@@ -102,7 +107,7 @@ Host calls go through `rg_host_call(module, name, args)` on the native side and 
 
 ## Tools that exist today
 
-The CLI is `com.rosegoldc.lang.Main`. Commands: `check`, `run`, `test`, `fmt`, `new`, `ide`, `ir`, `llvm`, `version`, `help`. A bare `./gradlew rg` opens a REPL. `check --json` prints diagnostics. `fmt` can `--check`, `--write`, `--compact`, and `--no-comments`. `test` runs `@test` functions, a `project.toml` test entry, or the `tests/pass` and `tests/fail` directories. `ir` dumps bytecode. `llvm` prints IR, `--link` / `--run` build a native exe, `--test` builds a `@test` harness, and `--godot` links a script shared library plus a sidecar manifest.
+The CLI is `com.rosegoldc.lang.Main`. Commands: `check`, `run`, `test`, `fmt`, `new`, `ide`, `ir`, `llvm`, `version`, `help`. A bare `./gradlew rg` opens a REPL. `check --json` prints diagnostics. `fmt` can `--check`, `--write`, `--compact`, and `--no-comments`. `test` runs `@test` functions, a `project.json` test entry, or the `tests/pass` and `tests/fail` directories. `ir` dumps bytecode. `llvm` prints IR, `--link` / `--run` build a native exe, `--test` builds a `@test` harness, and `--godot` links a script shared library plus a sidecar manifest.
 
 `ide` is a line-delimited JSON service on stdin. Methods: `ping`, `check`, `hover`, `complete`, `goto`, `signature`, `usages`, `rename`, `format`. The VS Code extension in `vscode/` is a client of that service, plus a TextMate grammar. It needs Java 21. The IntelliJ plugin (`src/main/Java/com/rosegoldc/idea`, 87 files) is a second client: diagnostics, completion, hover, go to definition, usages, rename, format, inlays, signature help, color chips, quick fixes, structure view, and Run / Test / Debug. Native debug is `lldb-dap` with DWARF. Unchecking "Run natively" uses the in-process interpreter.
 
@@ -133,7 +138,7 @@ The mod toolchain is the Java language, embedded in the server, with the game re
 These are the parts a mod needs, and the parts the suite locks down.
 
 - The syntax and type rules above, so existing `.rg` programs and the pass/fail suite still mean the same thing. Diagnostic text in `# expect:` comments is part of that contract. Checked `i64`, string-keyed maps, and `String.len` in UTF-16 code units are part of it too.
-- `project.toml`, `[modules]`, and `mod` / `import` / `from`, so a mod is a folder of sources with an entry file.
+- `project.json`, `modules`, and `mod` / `import` / `from`, so a mod is a folder of sources with an entry file.
 - One embeddable interpreter that walks the AST. That walk is the semantic source. Bytecode and LLVM are optimizations on top of it, and both already give up and return to the walk.
 - A host trait the game implements: call a RoseGold function by name, and let RoseGold call back into Rust (`before_break`, `after_place`, `print`, and later the `__math` / `__io` family). Values that cross the boundary are the runtime kinds above. A thrown string becomes a failed hook, and a failed load still stops the server.
 - Load order: every `*.rg` in a mods directory, sorted by path. An empty or missing directory loads nothing.
@@ -208,7 +213,7 @@ fn call(module: &Module, name: &str, args: &[Value], host: &mut dyn Host) -> Res
 Each step is done when the named slice of the Java suite matches. Run the Java interpreter on the same file when a result looks wrong. The Java tree stays the oracle.
 
 1. **Syntax.** Lexer and parser. Tokens, spans, and the `Program` tree. Parse every file in `tests/pass`, `tests/fail`, and `examples`. Parse errors match the fail files whose `# expect:` text is a parse error.
-2. **Check.** Module loader, `project.toml`, inheritance, generics, traits, visibility, constexpr. The rest of `tests/fail` matches, including line and column.
+2. **Check.** Module loader, `project.json`, inheritance, generics, traits, visibility, constexpr. The rest of `tests/fail` matches, including line and column.
 3. **Eval.** Tree-walk interpreter for functions, control flow, structs, classes, enums, arrays, maps, closures, try/throw, and signals. `tests/pass` programs that do not import `std.ui` run and match stdout and the exit code. Overflow, `div_zero`, and empty `pop` match too.
 4. **Host and std.** Rust implementations of the `__*` modules and the `.rg` sources for every std child except `ui`. `tests/pass/stdlib_*.rg` passes, skipping `stdlib_ui*`.
 5. **CLI.** `rg check`, `rg run`, `rg test`, `rg fmt`, `rg new`. `fmt --check` matches `Format.java` on the suite. `test` understands `@test`, pass directories, fail directories, and `[profile.test]`.

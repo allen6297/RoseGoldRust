@@ -29,10 +29,10 @@ fn new_check_run_test_fmt() {
     let (code, stdout, stderr) = rg(&dir, &["new"]);
     assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
     assert!(
-        stdout.contains("created project.toml, main.rg, tests.rg"),
+        stdout.contains("created project.json, main.rg, tests.rg"),
         "{stdout}"
     );
-    assert!(dir.join("project.toml").is_file());
+    assert!(dir.join("project.json").is_file());
     assert!(dir.join("main.rg").is_file());
     assert!(dir.join("tests.rg").is_file());
 
@@ -58,8 +58,8 @@ fn new_check_run_test_fmt() {
     assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
     assert!(stdout.contains("created module greet"), "{stdout}");
     assert!(dir.join("greet").join("lib.rg").is_file());
-    let toml = fs::read_to_string(dir.join("project.toml")).unwrap();
-    assert!(toml.contains("greet = \"greet\""), "{toml}");
+    let manifest = fs::read_to_string(dir.join("project.json")).unwrap();
+    assert!(manifest.contains("\"greet\": \"greet\""), "{manifest}");
 
     let (code, stdout, stderr) = rg(&dir, &["help"]);
     assert_eq!(code, 0, "{stderr}");
@@ -94,8 +94,8 @@ fn pass_fail_directory() {
 fn project_test_profile_entry() {
     let dir = temp("rg-profile");
     fs::write(
-        dir.join("project.toml"),
-        "[project]\nname = \"app\"\nentry = \"main.rg\"\n\n[profile.test]\nentry = \"suite.rg\"\n",
+        dir.join("project.json"),
+        "{\n  \"project\": {\n    \"name\": \"app\",\n    \"entry\": \"main.rg\"\n  },\n  \"profile\": {\n    \"test\": {\n      \"entry\": \"suite.rg\"\n    }\n  }\n}\n",
     )
     .unwrap();
     fs::write(dir.join("main.rg"), "fn main(): Int { return 0; }\n").unwrap();

@@ -1,4 +1,5 @@
 mod checker;
+mod json;
 mod project;
 mod stdlib;
 mod toml;
@@ -10,7 +11,8 @@ pub use checker::{
     check_interpreted, check_owned, godot_project, Checker, EnumRc, FieldHit, FnRc, LoadedMod,
     ModRc, StructRc, TraitRc,
 };
-pub use project::Project;
+pub use json::{parse as parse_json, stringify as stringify_json, Value as JsonValue};
+pub use project::{Project, PROJECT_FILE};
 pub use stdlib::{
     crate_dir, crate_from_imports, crate_name_of_file, crate_of, export_index, files_for_crate,
     from_bind_crate, from_bind_exported, generic, godot_stub_dir, java_abs, list_rg_files, lookup,
@@ -23,4 +25,53 @@ pub fn check_source(source: &str, path: &str) -> Vec<rosegold_syntax::Diagnostic
     let godot = checker::godot_project(path);
     checker::check(program, source, path, &mut diags, godot);
     diags
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_source;
+
+    fn deprecated(source: &str) -> Vec<String> {
+        check_source(source, "deprecated.rg")
+            .into_iter()
+            .filter(|d| d.kind == "deprecated")
+            .map(|d| format!("{}:{} {}", d.severity, d.line, d.message))
+            .collect()
+    }
+
+    #[test]
+    fn deprecated_call_warns() {
+        let hits = deprecated(
+            "@deprecated\nfn boom(): Int {\n    return 1;\n}\nfn main(): Int {\n    return boom();\n}\n",
+        );
+        assert_eq!(hits, vec!["warning:6 'boom' is deprecated".to_string()]);
+    }
+
+    #[test]
+    fn deprecated_definition_alone_is_quiet() {
+        let hits = deprecated("@deprecated\nfn boom(): Int {\n    return 1;\n}\n");
+        assert!(hits.is_empty(), "{hits:?}");
+    }
+
+    #[test]
+    fn plain_call_is_not_deprecated() {
+        let hits = deprecated("fn boom(): Int {\n    return 1;\n}\nfn main(): Int {\n    return boom();\n}\n");
+        assert!(hits.is_empty(), "{hits:?}");
+    }
+
+    #[test]
+    fn deprecated_method_warns() {
+        let hits = deprecated(
+            "class Cat {\n    @deprecated\n    fn speak(): Int {\n        return 1;\n    }\n}\nfn main(): Int {\n    var c = Cat {};\n    return c.speak();\n}\n",
+        );
+        assert_eq!(hits, vec!["warning:9 'speak' is deprecated".to_string()]);
+    }
+
+    #[test]
+    fn deprecated_ufcs_warns() {
+        let hits = deprecated(
+            "@deprecated\n@ufcs\nfn twice(n: Int): Int {\n    return n + n;\n}\nfn main(): Int {\n    var n = 3;\n    return n.twice();\n}\n",
+        );
+        assert_eq!(hits, vec!["warning:8 'twice' is deprecated".to_string()]);
+    }
 }

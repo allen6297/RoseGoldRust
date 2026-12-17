@@ -1324,6 +1324,24 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
+    fn warn_deprecated(&self, func: &FnDecl, line: u32, col: u32) {
+        if !func.is_deprecated || func.generated || func.name.is_empty() {
+            return;
+        }
+        let file = if self.current_file.is_empty() {
+            self.env.file.as_str()
+        } else {
+            self.current_file.as_str()
+        };
+        self.env.record_warning(
+            "deprecated",
+            file,
+            line,
+            col,
+            &format!("'{}' is deprecated", func.name),
+        );
+    }
+
     fn check_call_arity(
         &self,
         func: &FnDecl,
@@ -1333,6 +1351,7 @@ impl<'a> TypeChecker<'a> {
         line: u32,
         col: u32,
     ) {
+        self.warn_deprecated(func, line, col);
         let min = types::min_arity(&func.params, &func.param_defaults, method);
         let max = types::max_arity(&func.params, method);
         if engine_vararg(func) {

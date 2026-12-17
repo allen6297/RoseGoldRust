@@ -174,12 +174,20 @@ impl Checker {
     }
 
     pub fn record_diag(&self, kind: &str, at_file: &str, line: u32, col: u32, msg: &str) {
+        self.record("error", kind, at_file, line, col, msg);
+    }
+
+    pub fn record_warning(&self, kind: &str, at_file: &str, line: u32, col: u32, msg: &str) {
+        self.record("warning", kind, at_file, line, col, msg);
+    }
+
+    fn record(&self, severity: &str, kind: &str, at_file: &str, line: u32, col: u32, msg: &str) {
         let file = if at_file.is_empty() {
             self.file.clone()
         } else {
             at_file.to_string()
         };
-        let d = Diagnostic::new(&file, line, col, "error", msg, kind);
+        let d = Diagnostic::new(&file, line, col, severity, msg, kind);
         let mut diags = self.diags.borrow_mut();
         if diags.iter().any(|prev| {
             prev.file == d.file

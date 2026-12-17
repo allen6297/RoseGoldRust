@@ -33,9 +33,9 @@ fn project(label: &str) -> PathBuf {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join("util")).unwrap();
     fs::write(
-        dir.join("project.toml"),
+        dir.join("project.json"),
         format!(
-            "[project]\nname = \"{label}\"\nentry = \"main.rg\"\n\n[modules]\nutil = \"util\"\n"
+            "{{\n  \"project\": {{\n    \"name\": \"{label}\",\n    \"entry\": \"main.rg\"\n  }},\n  \"modules\": {{\n    \"util\": \"util\"\n  }}\n}}\n"
         ),
     )
     .unwrap();
@@ -1821,8 +1821,8 @@ fn method_on_imported_class_uses_unsaved_buffer() {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join("shapes")).unwrap();
     fs::write(
-        dir.join("project.toml"),
-        "[project]\nname = \"member\"\nentry = \"main.rg\"\n\n[modules]\nshapes = \"shapes\"\n",
+        dir.join("project.json"),
+        "{\n  \"project\": {\n    \"name\": \"member\",\n    \"entry\": \"main.rg\"\n  },\n  \"modules\": {\n    \"shapes\": \"shapes\"\n  }\n}\n",
     )
     .unwrap();
     let lib = dir.join("shapes").join("lib.rg");

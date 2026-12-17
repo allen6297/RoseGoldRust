@@ -59,9 +59,12 @@ function activate(ctx) {
       diagnostics.delete(doc.uri);
       clearPublished(doc.uri.toString());
     }),
+    vscode.languages.registerCodeLensProvider(selector, { provideCodeLenses }),
+    vscode.languages.registerInlayHintsProvider(selector, { provideInlayHints }),
     vscode.commands.registerCommand("rosegold.restart", restart),
     vscode.commands.registerCommand("rosegold.runFile", () => runCli("run")),
-    vscode.commands.registerCommand("rosegold.testFile", () => runCli("test"))
+    vscode.commands.registerCommand("rosegold.runProject", runProject),
+    vscode.commands.registerCommand("rosegold.testFile", runTest)
   );
 
   for (const doc of vscode.workspace.textDocuments) {
@@ -453,8 +456,52 @@ function toDiagnostic(doc, d) {
   }
   if (d.kind === "unused" && vscode.DiagnosticTag) {
     item.tags = [vscode.DiagnosticTag.Unnecessary];
+  } else if (d.kind === "deprecated" && vscode.DiagnosticTag) {
+    item.tags = [vscode.DiagnosticTag.Deprecated];
   }
   return item;
+}
+
+async function provideInlayHints(doc, range, token) {
+  if (!isRose(doc) || (token && token.isCancellationRequested)) {
+    return [];
+  }
+  let msg;
+  try {
+    msg = await request({ method: "inlays", path: filePath(doc), source: doc.getText(), files: openSources() });
+  } catch (err) {
+    log(String(err.message || err));
+    return [];
+  }
+  if (token && token.isCancellationRequested) {
+    return [];
+  }
+  const hints = [];
+  for (const item of msg.hints || []) {
+    const line = Math.max(0, (item.line || 1) - 1);
+    if (line >= doc.lineCount) {
+      continue;
+    }
+    const text = doc.lineAt(line).text;
+    const col = Math.min(text.length, Math.max(0, (item.col || 1) - 1));
+    const pos = new vscode.Position(line, col);
+    if (range && !range.contains(pos)) {
+      continue;
+    }
+    const typeHint = item.kind === "type";
+    const hint = new vscode.InlayHint(
+      pos,
+      item.label || "",
+      typeHint ? vscode.InlayHintKind.Type : vscode.InlayHintKind.Parameter
+    );
+    if (typeHint) {
+      hint.paddingLeft = true;
+    } else {
+      hint.paddingRight = true;
+    }
+    hints.push(hint);
+  }
+  return hints;
 }
 
 async function provideHover(doc, position) {
@@ -479,7 +526,7 @@ async function provideHover(doc, position) {
     bits.push(info.crate);
   }
   if (info.deprecated) {
-    bits.push("deprecated");
+    bits.push("~~deprecated~~");
   }
   if (bits.length) {
     md.appendMarkdown("\n\n" + bits.join(" · "));
@@ -684,24 +731,214 @@ function activeRose() {
   return doc;
 }
 
+async function provideCodeLenses(doc) {
+  if (!isRose(doc) || doc.uri.scheme !== "file") {
+    return [];
+  }
+  const lenses = [];
+  const project = projectFor(doc.uri.fsPath);
+  if (project && pathEquals(doc.uri.fsPath, project.entryPath)) {
+    const at = findMain(doc.getText());
+    if (at) {
+      lenses.push(
+        new vscode.CodeLens(at.range, {
+          title: "$(play) Run",
+          command: "rosegold.runProject",
+          arguments: [project.file],
+          tooltip: "Run the project entry",
+        })
+      );
+    }
+  }
+  let msg;
+  try {
+    msg = await request({
+      method: "tests",
+      path: filePath(doc),
+      source: doc.getText(),
+      files: openSources(),
+    });
+  } catch (err) {
+    log(String(err.message || err));
+    return lenses;
+  }
+  for (const func of msg.tests || []) {
+    lenses.push(
+      new vscode.CodeLens(testRange(doc, func), {
+        title: "$(play) Test",
+        command: "rosegold.testFile",
+        arguments: [doc.uri.fsPath],
+        tooltip: "Run @test functions in this file",
+      })
+    );
+  }
+  return lenses;
+}
+
+function testRange(doc, func) {
+  const line = Math.max(0, (func.line || 1) - 1);
+  if (line >= doc.lineCount) {
+    return new vscode.Range(0, 0, 0, 0);
+  }
+  const text = doc.lineAt(line).text;
+  const name = String(func.name || "");
+  let col = name ? text.indexOf(name) : -1;
+  if (col < 0) {
+    col = Math.max(0, (func.col || 1) - 1);
+  }
+  const end = Math.min(text.length, col + Math.max(name.length, 1));
+  return new vscode.Range(line, col, line, end);
+}
+
+function projectFor(file) {
+  let dir = path.dirname(file);
+  while (true) {
+    const manifest = path.join(dir, "project.json");
+    if (fs.existsSync(manifest)) {
+      let data;
+      try {
+        data = JSON.parse(fs.readFileSync(manifest, "utf8"));
+      } catch (err) {
+        return null;
+      }
+      const entry = data && data.project && data.project.entry;
+      if (typeof entry !== "string" || !entry.trim()) {
+        return null;
+      }
+      return { file: manifest, entryPath: path.resolve(dir, entry) };
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) {
+      return null;
+    }
+    dir = parent;
+  }
+}
+
+function findMain(text) {
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    const next = text[i + 1] || "";
+    if (ch === "/" && next === "#") {
+      i += 2;
+      while (i < text.length && !(text[i] === "#" && text[i + 1] === "/")) {
+        i += 1;
+      }
+      i = Math.min(text.length, i + 2);
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      while (i < text.length && text[i] !== "\n") {
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === "#") {
+      while (i < text.length && text[i] !== "\n") {
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      i += 1;
+      while (i < text.length && text[i] !== '"' && text[i] !== "\n") {
+        i += text[i] === "\\" ? 2 : 1;
+      }
+      if (text[i] === '"') {
+        i += 1;
+      }
+      continue;
+    }
+    if (isIdentStart(i, text, "fn")) {
+      let j = i + 2;
+      while (text[j] === " " || text[j] === "\t") {
+        j += 1;
+      }
+      if (isIdentStart(j, text, "main")) {
+        const start = positionAt(text, i);
+        const end = positionAt(text, j + 4);
+        return { range: new vscode.Range(start, end) };
+      }
+    }
+    i += 1;
+  }
+  return null;
+}
+
+function isIdentStart(index, text, word) {
+  if (!text.startsWith(word, index)) {
+    return false;
+  }
+  const before = index > 0 ? text[index - 1] : "";
+  const after = text[index + word.length] || "";
+  return !identChar(before) && !identChar(after);
+}
+
+function identChar(ch) {
+  return (ch >= "A" && ch <= "Z") || (ch >= "a" && ch <= "z") || (ch >= "0" && ch <= "9") || ch === "_";
+}
+
+function positionAt(text, index) {
+  let line = 0;
+  let col = 0;
+  for (let i = 0; i < index && i < text.length; i += 1) {
+    if (text[i] === "\n") {
+      line += 1;
+      col = 0;
+    } else {
+      col += 1;
+    }
+  }
+  return new vscode.Position(line, col);
+}
+
+async function runProject(projectFile) {
+  if (typeof projectFile !== "string" || !projectFile) {
+    const doc = activeRose();
+    if (!doc) {
+      return;
+    }
+    const found = projectFor(doc.uri.fsPath);
+    if (!found) {
+      vscode.window.showInformationMessage("No project.json for this file");
+      return;
+    }
+    projectFile = found.file;
+  }
+  await spawnRg(["run", projectFile], path.dirname(projectFile));
+}
+
+async function runTest(file) {
+  if (typeof file === "string" && file) {
+    await spawnRg(["test", file], path.dirname(file));
+    return;
+  }
+  await runCli("test");
+}
+
 async function runCli(command) {
   const doc = activeRose();
   if (!doc) {
     return;
   }
-  const bin = rgBin();
   const folder = vscode.workspace.getWorkspaceFolder(doc.uri);
   const cwd = folder ? folder.uri.fsPath : path.dirname(doc.uri.fsPath);
+  await spawnRg([command, doc.uri.fsPath], cwd);
+}
+
+async function spawnRg(args, cwd) {
+  const bin = rgBin();
   const channel = output;
   try {
     channel.show(true);
     channel.appendLine("");
-    channel.appendLine("> " + command + " " + doc.uri.fsPath);
+    channel.appendLine("> " + args.join(" ") + "  (" + cwd + ")");
   } catch (err) {
     return;
   }
   await new Promise((resolve) => {
-    const child = cp.spawn(bin, [command, doc.uri.fsPath], {
+    const child = cp.spawn(bin, args, {
       cwd,
       windowsHide: true,
     });

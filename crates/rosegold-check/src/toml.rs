@@ -1,3 +1,6 @@
+//! TOML subset parser. The project manifest is `project.json` and does not call this.
+#![allow(dead_code)]
+
 use rosegold_syntax::Diagnostic;
 use std::collections::HashMap;
 

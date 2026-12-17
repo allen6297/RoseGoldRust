@@ -15,9 +15,9 @@ pub fn test_path(path: &Path, native: bool, cwd: &Path) -> Outcome {
     }
     if path.is_dir() {
         let suite = path.join("pass").is_dir() || path.join("fail").is_dir();
-        let toml = path.join("project.toml");
-        if !suite && toml.is_file() {
-            return match project::load(&toml) {
+        let manifest = path.join(rosegold_check::PROJECT_FILE);
+        if !suite && manifest.is_file() {
+            return match project::load(&manifest) {
                 Ok(project) => test_project(&project, native),
                 Err(err) => fail(&err.to_human()),
             };

@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use rosegold_check::{parse_json, PROJECT_FILE};
 use rosegold_syntax::Diagnostic;
 
 #[derive(Clone, Debug)]
@@ -32,7 +33,7 @@ impl Project {
 }
 
 pub fn is_project_file(path: &Path) -> bool {
-    path.file_name().and_then(|n| n.to_str()) == Some("project.toml")
+    path.file_name().and_then(|n| n.to_str()) == Some(PROJECT_FILE)
 }
 
 pub fn locate(start: &Path) -> Option<PathBuf> {
@@ -50,7 +51,7 @@ pub fn locate(start: &Path) -> Option<PathBuf> {
         }
     }
     loop {
-        let cand = p.join("project.toml");
+        let cand = p.join(PROJECT_FILE);
         if cand.is_file() {
             return Some(normalize(&cand));
         }
@@ -68,7 +69,7 @@ pub fn load(path: &Path) -> Result<Project, Diagnostic> {
             1,
             1,
             "error",
-            "cannot read project.toml",
+            "cannot read project.json",
             "error",
         )
     })?;
@@ -77,52 +78,100 @@ pub fn load(path: &Path) -> Result<Project, Diagnostic> {
 
 pub fn parse(file: &Path, source: &str) -> Result<Project, Diagnostic> {
     let file = normalize(file);
-    let rows = scan(source);
-    let mut name = String::new();
-    let mut entry = String::new();
-    let mut saw_project = false;
-    let mut test_entry = String::new();
+    let root = parse_json(source, &file.display().to_string())?;
+    if !root.is_object() {
+        return Err(diag(&file, 1, 1, "project.json root must be an object"));
+    }
+    let Some(project) = root.get("project") else {
+        return Err(diag(&file, 1, 1, "missing \"project\" object"));
+    };
+    if !project.is_object() {
+        return Err(diag(
+            &file,
+            project.line,
+            project.col,
+            "\"project\" must be an object",
+        ));
+    }
+    let entry = match project.get("entry") {
+        Some(v) if v.is_string() && !v.s.is_empty() => v.s.clone(),
+        Some(v) => {
+            return Err(diag(
+                &file,
+                v.line,
+                v.col,
+                "project.entry must be a string",
+            ))
+        }
+        None => {
+            return Err(diag(
+                &file,
+                project.line,
+                project.col,
+                "missing project.entry",
+            ))
+        }
+    };
     let mut modules = BTreeMap::new();
-    for row in &rows {
-        if row.section == "project" {
-            saw_project = true;
-            if row.key == "name" {
-                name = row.value.clone();
-            } else if row.key == "entry" {
-                entry = row.value.clone();
+    if let Some(table) = root.get("modules") {
+        if !table.is_object() {
+            return Err(diag(
+                &file,
+                table.line,
+                table.col,
+                "\"modules\" must be an object",
+            ));
+        }
+        for key in table.keys() {
+            let v = table.get(key).unwrap();
+            if !v.is_string() {
+                return Err(diag(
+                    &file,
+                    v.line,
+                    v.col,
+                    &format!("module '{key}' must be a string path"),
+                ));
             }
-        } else if row.section == "modules" {
-            modules.insert(row.key.clone(), row.value.clone());
-        } else if row.section == "profile.test" && row.key == "entry" {
-            test_entry = row.value.clone();
+            modules.insert(key.clone(), v.s.clone());
         }
     }
-    if !saw_project {
-        return Err(Diagnostic::new(
-            file.display().to_string(),
-            1,
-            1,
-            "error",
-            "missing [project] table",
-            "error",
-        ));
-    }
-    if entry.is_empty() {
-        return Err(Diagnostic::new(
-            file.display().to_string(),
-            1,
-            1,
-            "error",
-            "missing project.entry",
-            "error",
-        ));
+    let mut test_entry = String::new();
+    if let Some(profile) = root.get("profile") {
+        if !profile.is_object() {
+            return Err(diag(
+                &file,
+                profile.line,
+                profile.col,
+                "\"profile\" must be an object",
+            ));
+        }
+        if let Some(test) = profile.get("test") {
+            if !test.is_object() {
+                return Err(diag(
+                    &file,
+                    test.line,
+                    test.col,
+                    "\"profile.test\" must be an object",
+                ));
+            }
+            if let Some(entry) = test.get("entry") {
+                if !entry.is_string() || entry.s.is_empty() {
+                    return Err(diag(
+                        &file,
+                        entry.line,
+                        entry.col,
+                        "profile.test.entry must be a string",
+                    ));
+                }
+                test_entry = entry.s.clone();
+            }
+        }
     }
     let dir = file
         .parent()
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| PathBuf::from("."));
     let entry_file = normalize(&dir.join(&entry));
-    let _ = name;
     Ok(Project {
         file,
         dir,
@@ -133,73 +182,15 @@ pub fn parse(file: &Path, source: &str) -> Result<Project, Diagnostic> {
     })
 }
 
-struct Row {
-    section: String,
-    key: String,
-    value: String,
-}
-
-fn scan(source: &str) -> Vec<Row> {
-    let mut section = String::new();
-    let mut rows = Vec::new();
-    for raw in source.replace("\r\n", "\n").split('\n') {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if line.starts_with('[') && line.ends_with(']') && !line.starts_with("[[") {
-            section = line[1..line.len() - 1].trim().to_string();
-            continue;
-        }
-        let Some((key, rest)) = line.split_once('=') else {
-            continue;
-        };
-        let key = key.trim();
-        if key.is_empty() {
-            continue;
-        }
-        let Some(value) = parse_value(rest.trim()) else {
-            continue;
-        };
-        rows.push(Row {
-            section: section.clone(),
-            key: key.to_string(),
-            value,
-        });
-    }
-    rows
-}
-
-fn parse_value(s: &str) -> Option<String> {
-    let mut chars = s.chars().peekable();
-    let quote = chars.peek().copied()?;
-    if quote != '"' && quote != '\'' {
-        let bare = s.split('#').next().unwrap_or(s).trim();
-        return if bare.is_empty() {
-            None
-        } else {
-            Some(bare.to_string())
-        };
-    }
-    chars.next();
-    let mut out = String::new();
-    while let Some(c) = chars.next() {
-        if c == '\\' && quote == '"' {
-            match chars.next() {
-                Some('n') => out.push('\n'),
-                Some('r') => out.push('\r'),
-                Some('t') => out.push('\t'),
-                Some(other) => out.push(other),
-                None => break,
-            }
-            continue;
-        }
-        if c == quote {
-            return Some(out);
-        }
-        out.push(c);
-    }
-    None
+fn diag(file: &Path, line: u32, col: u32, message: &str) -> Diagnostic {
+    Diagnostic::new(
+        file.display().to_string(),
+        line,
+        col,
+        "error",
+        message,
+        "error",
+    )
 }
 
 pub fn normalize(path: &Path) -> PathBuf {

@@ -1,6 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use rosegold_check::{parse_json, stringify_json, JsonValue, PROJECT_FILE};
+
 use crate::project::{self, Project};
 
 pub struct ScaffoldResult {
@@ -94,12 +96,12 @@ pub fn create(dir: &Path) -> ScaffoldResult {
     if let Err(err) = fs::create_dir_all(&target) {
         return bad(2, err.to_string());
     }
-    let toml = target.join("project.toml");
-    if toml.exists() {
-        return bad(1, "project.toml already exists");
+    let manifest = target.join(PROJECT_FILE);
+    if manifest.exists() {
+        return bad(1, "project.json already exists");
     }
     let name = project_name(&target);
-    if let Err(err) = fs::write(&toml, project_toml(&name)) {
+    if let Err(err) = fs::write(&manifest, project_json(&name)) {
         return bad(2, err.to_string());
     }
     let entry = target.join("main.rg");
@@ -117,7 +119,7 @@ pub fn create(dir: &Path) -> ScaffoldResult {
     ScaffoldResult {
         ok: true,
         exit_code: 0,
-        message: "created project.toml, main.rg, tests.rg".to_string(),
+        message: "created project.json, main.rg, tests.rg".to_string(),
     }
 }
 
@@ -134,10 +136,10 @@ pub fn add_module(start: &Path, name: &str) -> ScaffoldResult {
     } else {
         project::normalize(start)
     };
-    let Some(toml_file) = project::locate(&from) else {
-        return bad(1, "no project.toml here");
+    let Some(manifest) = project::locate(&from) else {
+        return bad(1, "no project.json here");
     };
-    let project = match Project::load_at(&toml_file) {
+    let project = match Project::load_at(&manifest) {
         Ok(p) => p,
         Err(err) => return bad(1, err.to_human()),
     };
@@ -157,11 +159,15 @@ pub fn add_module(start: &Path, name: &str) -> ScaffoldResult {
             return bad(1, err.to_string());
         }
     }
-    let source = match fs::read_to_string(&toml_file) {
+    let source = match fs::read_to_string(&manifest) {
         Ok(s) => s,
         Err(err) => return bad(1, err.to_string()),
     };
-    if let Err(err) = fs::write(&toml_file, insert_module_line(&source, ident, ident)) {
+    let updated = match insert_module_line(&source, ident, ident) {
+        Ok(text) => text,
+        Err(err) => return bad(1, err),
+    };
+    if let Err(err) = fs::write(&manifest, updated) {
         return bad(1, err.to_string());
     }
     ScaffoldResult {
@@ -177,44 +183,22 @@ impl Project {
     }
 }
 
-pub fn insert_module_line(source: &str, name: &str, rel: &str) -> String {
-    let crlf = source.contains("\r\n");
-    let norm = source.replace("\r\n", "\n");
-    let mapping = format!("{name} = {}", toml_string(rel));
-    let mut lines: Vec<String> = norm.split('\n').map(|s| s.to_string()).collect();
-    let mut modules: i32 = -1;
-    let mut next_header: i32 = -1;
-    for (i, line) in lines.iter().enumerate() {
-        let t = line.trim();
-        if t == "[modules]" {
-            modules = i as i32;
-        } else if modules >= 0 && next_header < 0 && t.starts_with('[') && t.ends_with(']') {
-            next_header = i as i32;
-            break;
-        }
+pub fn insert_module_line(source: &str, name: &str, rel: &str) -> Result<String, String> {
+    let mut root = parse_json(source, PROJECT_FILE).map_err(|d| d.message)?;
+    if !root.is_object() {
+        return Err("project.json root must be an object".to_string());
     }
-    if modules < 0 {
-        if !lines.is_empty() && !lines.last().unwrap().is_empty() {
-            lines.push(String::new());
-        }
-        lines.push("[modules]".to_string());
-        lines.push(mapping);
-    } else {
-        let mut insert = if next_header < 0 {
-            lines.len() as i32
-        } else {
-            next_header
-        };
-        while insert > modules + 1 && lines[(insert - 1) as usize].trim().is_empty() {
-            insert -= 1;
-        }
-        lines.insert(insert as usize, mapping);
+    if root.get("modules").is_none() {
+        root.insert("modules".to_string(), JsonValue::object(1, 1));
     }
-    let mut joined = lines.join("\n");
-    if crlf {
-        joined = joined.replace('\n', "\r\n");
+    let modules = root
+        .get_mut("modules")
+        .ok_or_else(|| "missing \"modules\" object".to_string())?;
+    if !modules.is_object() {
+        return Err("\"modules\" must be an object".to_string());
     }
-    joined
+    modules.insert(name.to_string(), JsonValue::string(rel.to_string(), 1, 1));
+    Ok(stringify_json(&root))
 }
 
 fn project_name(dir: &Path) -> String {
@@ -229,15 +213,27 @@ fn project_name(dir: &Path) -> String {
     }
 }
 
-fn project_toml(name: &str) -> String {
-    format!(
-        "[project]\nname = {}\nentry = \"main.rg\"\n\n[modules]\n\n[profile.debug]\n\n[profile.release]\n\n[profile.test]\nentry = \"tests.rg\"\n",
-        toml_string(name)
-    )
-}
-
-fn toml_string(s: &str) -> String {
-    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+fn project_json(name: &str) -> String {
+    let mut root = JsonValue::object(1, 1);
+    let mut project = JsonValue::object(1, 1);
+    project.insert("name".to_string(), JsonValue::string(name.to_string(), 1, 1));
+    project.insert(
+        "entry".to_string(),
+        JsonValue::string("main.rg".to_string(), 1, 1),
+    );
+    root.insert("project".to_string(), project);
+    root.insert("modules".to_string(), JsonValue::object(1, 1));
+    let mut profile = JsonValue::object(1, 1);
+    profile.insert("debug".to_string(), JsonValue::object(1, 1));
+    profile.insert("release".to_string(), JsonValue::object(1, 1));
+    let mut test = JsonValue::object(1, 1);
+    test.insert(
+        "entry".to_string(),
+        JsonValue::string("tests.rg".to_string(), 1, 1),
+    );
+    profile.insert("test".to_string(), test);
+    root.insert("profile".to_string(), profile);
+    stringify_json(&root)
 }
 
 fn is_valid_name(name: &str) -> bool {

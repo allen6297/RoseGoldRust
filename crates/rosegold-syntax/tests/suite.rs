@@ -156,6 +156,25 @@ fn lexer_keywords_and_symbols() {
 }
 
 #[test]
+fn lexer_block_comment_spans_lines() {
+    let src = "/#\n  note\n  # still inside\n#/\nfn main(): Int {\n    return /# mid #/ 0;\n}\n";
+    let (program, diags) = parse_source(src, "t.rg");
+    assert!(diags.is_empty(), "{diags:?}");
+    assert!(program.fns.iter().any(|f| f.name == "main"));
+    let mut errors = Vec::new();
+    let tokens = tokenize(src, "t.rg", &mut errors);
+    assert!(errors.is_empty(), "{errors:?}");
+    let blocks: Vec<_> = tokens
+        .iter()
+        .filter(|t| t.kind == Tok::BlockComment)
+        .collect();
+    assert_eq!(blocks.len(), 2);
+    assert!(blocks[0].text.contains("still inside"), "{}", blocks[0].text);
+    assert!(blocks[0].text.starts_with("/#") && blocks[0].text.ends_with("#/"));
+    assert_eq!(blocks[1].text, "/# mid #/");
+}
+
+#[test]
 fn lexer_formatted_string_is_one_token() {
     let mut errors = Vec::new();
     let tokens = tokenize("f\"mods {n}\"", "t.rg", &mut errors);

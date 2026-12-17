@@ -504,9 +504,9 @@ fn test_program(args: &[String], cwd: &Path) -> i32 {
         }
     }
     let result = if path_arg.is_empty() {
-        let toml = cwd.join("project.toml");
-        if toml.is_file() {
-            match project::load(&toml) {
+        let manifest = cwd.join(rosegold_check::PROJECT_FILE);
+        if manifest.is_file() {
+            match project::load(&manifest) {
                 Ok(project) => suite::test_project(&project, native),
                 Err(err) => fail_outcome(&err.to_human()),
             }
@@ -571,10 +571,10 @@ fn resolve_entry(path: &str, cwd: &Path) -> Result<Option<PathBuf>, Diagnostic> 
         }
         return Ok(None);
     }
-    let Some(toml) = project::locate(cwd) else {
+    let Some(manifest) = project::locate(cwd) else {
         return Ok(None);
     };
-    let project = project::load(&toml)?;
+    let project = project::load(&manifest)?;
     if !project.entry_file.is_file() {
         return Err(missing_entry(&project));
     }
@@ -593,7 +593,7 @@ fn missing_entry(project: &Project) -> Diagnostic {
 }
 
 fn is_project_name(name: &str) -> bool {
-    Path::new(name).file_name().and_then(|n| n.to_str()) == Some("project.toml")
+    Path::new(name).file_name().and_then(|n| n.to_str()) == Some(rosegold_check::PROJECT_FILE)
 }
 
 fn print_run(result: &Outcome) {
