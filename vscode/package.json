@@ -20,7 +20,11 @@
         "id": "rosegold",
         "aliases": ["RoseGold", "rosegold"],
         "extensions": [".rg"],
-        "configuration": "./language-configuration.json"
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/rosegold-light.svg",
+          "dark": "./icons/rosegold-dark.svg"
+        }
       }
     ],
     "grammars": [
