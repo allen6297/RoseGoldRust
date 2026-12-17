@@ -67,6 +67,18 @@ impl<'a> TypeChecker<'a> {
         self.env.record_diag("type error", file, line, col, msg);
     }
 
+    fn note_call(&self, span: Span, func: &Rc<FnDecl>) {
+        let file = if self.current_file.is_empty() {
+            self.env.file.clone()
+        } else {
+            self.current_file.clone()
+        };
+        self.env
+            .resolved_calls
+            .borrow_mut()
+            .insert((file, span.offset), func.clone());
+    }
+
     fn is_local(&self, name: &str) -> bool {
         self.scopes.iter().rev().any(|s| s.contains_key(name))
     }
@@ -2562,6 +2574,7 @@ impl<'a> TypeChecker<'a> {
             };
             let (defined, found) = self.env.lookup_method(&lookup_ty, &e.text);
             if let Some(fn_) = found {
+                self.note_call(e.span, &fn_);
                 self.check_access(
                     fn_.vis,
                     "method",

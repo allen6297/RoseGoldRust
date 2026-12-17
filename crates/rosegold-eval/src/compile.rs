@@ -1471,9 +1471,13 @@ impl<'a> Compiler<'a> {
             return Ok(dest);
         }
         let provided: Vec<Expr> = e.kids.iter().skip(1).cloned().collect();
-        let method = recv_ty
-            .as_ref()
-            .and_then(|ty| self.checker.lookup_method(ty, &e.text).1);
+        let key = (self.func.file.clone(), e.span.offset);
+        let resolved = self.checker.resolved_calls.borrow().get(&key).cloned();
+        let method = resolved.or_else(|| {
+            recv_ty
+                .as_ref()
+                .and_then(|ty| self.checker.lookup_method(ty, &e.text).1)
+        });
         let full = call_args(method.as_deref(), &provided, true);
         let mut packed = vec![self.compile_expr(recv)?];
         for arg in &full {

@@ -80,6 +80,10 @@ pub struct Checker {
     /// Other scripts in the Godot project. Inherited fields are copied from these,
     /// the same way Java keeps `Checker.extras`.
     pub extras: RefCell<Vec<Program>>,
+    /// Method the checker resolved for a call, keyed by file and span offset.
+    /// The compiler uses it to fill default arguments when the receiver is not
+    /// `self` or a field, the same way Java keeps `Expr.callee`.
+    pub resolved_calls: RefCell<HashMap<(String, usize), FnRc>>,
 }
 
 pub fn check(program: Program, source: &str, file: &str, diags: &mut Vec<Diagnostic>, godot: bool) {
@@ -147,6 +151,7 @@ impl Checker {
             project: RefCell::new(None),
             project_loaded: Cell::new(false),
             extras: RefCell::new(Vec::new()),
+            resolved_calls: RefCell::new(HashMap::new()),
         }
     }
 

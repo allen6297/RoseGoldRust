@@ -4064,4 +4064,40 @@ class Probe extends Area2D {
         assert_eq!(arity, Some(1));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn singleton_call_fills_default_argument() {
+        let dir = std::env::temp_dir().join(format!("rg-godot-singleton-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("project.godot"), "config_version=5\n").unwrap();
+        let probe = dir.join("probe.rg");
+        let source = "\
+class Player extends Node2D {
+    fn _ready() {
+        var down = Input.is_action_pressed(\"ui_right\");
+        print(down);
+    }
+}
+";
+        std::fs::write(&probe, source).unwrap();
+        let path = probe.display().to_string();
+        let (program, diags) = rosegold_syntax::parse_source(source, &path);
+        assert!(diags.is_empty(), "{diags:?}");
+        let (checker, diags) = rosegold_check::check_owned(program, source, &path, true);
+        assert!(diags.iter().all(|d| d.severity != "error"), "{diags:?}");
+        let ir = emit_godot(&checker);
+        let at = ir.find("define void @rg_fn_Player__ready").unwrap();
+        let end = ir[at..].find("\n}\n").unwrap();
+        let body = &ir[at..at + end];
+        let call = body.find("call void @rg_call_method(").expect("method call");
+        assert!(
+            body[..call].contains("call void @rg_set_bool("),
+            "missing default bool before {body}"
+        );
+        let line_end = body[call..].find('\n').unwrap();
+        let line = &body[call..call + line_end];
+        assert!(line.contains(", i32 3,"), "{line}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
