@@ -1,4 +1,9 @@
 {
+  "extern": {
+    "prefix": "extern",
+    "body": "extern ${1|rust,c,cpp,lua|} \"${2:lib.dll}\" \"${3:symbol}\" fn ${4:name}(${5}): ${6:Int};",
+    "description": "extern function. Return Int, Float, String, or delete the return type for nothing."
+  },
   "function": {
     "prefix": "fn",
     "body": ["fn ${1:name}(${2})${3:: Int} {", "    $0", "}"],

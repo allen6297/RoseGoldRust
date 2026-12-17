@@ -2,7 +2,6 @@ mod checker;
 mod json;
 mod project;
 mod stdlib;
-mod toml;
 mod typecheck;
 mod types;
 mod unused;
@@ -65,6 +64,40 @@ mod tests {
             "class Cat {\n    @deprecated\n    fn speak(): Int {\n        return 1;\n    }\n}\nfn main(): Int {\n    var c = Cat {};\n    return c.speak();\n}\n",
         );
         assert_eq!(hits, vec!["warning:9 'speak' is deprecated".to_string()]);
+    }
+
+    #[test]
+    fn extern_int_call_checks() {
+        let diags = check_source(
+            "extern rust \"add.dll\" \"add\" fn rust_add(a: Int, b: Int): Int;\nfn main(): Int {\n    return rust_add(2, 3);\n}\n",
+            "ffi.rg",
+        );
+        let errors: Vec<_> = diags.iter().filter(|d| d.severity == "error").collect();
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn extern_allows_string_float_and_void() {
+        let diags = check_source(
+            "extern rust \"a.dll\" \"s\" fn label(s: String): String;\nextern c \"a.dll\" \"h\" fn half(n: Float): Float;\nextern cpp \"a.dll\" \"m\" fn mark();\nextern lua \"a.lua\" \"v\" fn nothing(): Void;\n",
+            "ffi.rg",
+        );
+        let errors: Vec<_> = diags.iter().filter(|d| d.severity == "error").collect();
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn extern_rejects_bool() {
+        let diags = check_source(
+            "extern c \"add.dll\" \"add\" fn c_add(s: Bool): Int;\n",
+            "ffi.rg",
+        );
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.message.contains("Int, Float, or String")),
+            "{diags:?}"
+        );
     }
 
     #[test]

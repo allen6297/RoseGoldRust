@@ -3745,8 +3745,65 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
+    fn check_extern(&mut self, func: &FnDecl) {
+        if !matches!(func.extern_lang.as_str(), "rust" | "c" | "cpp" | "lua") {
+            self.fail(
+                func.span.line,
+                func.span.col,
+                "ffi language must be rust, c, cpp, or lua",
+            );
+        }
+        if func.extern_lib.is_empty() || func.extern_symbol.is_empty() {
+            self.fail(func.span.line, func.span.col, "ffi library and symbol are required");
+        }
+        if !func.type_params.is_empty() {
+            self.fail(
+                func.span.line,
+                func.span.col,
+                "ffi function cannot take type parameters",
+            );
+        }
+        if func.is_vararg {
+            self.fail(func.span.line, func.span.col, "ffi function cannot be vararg");
+        }
+        if func.throws_ex {
+            self.fail(func.span.line, func.span.col, "ffi function cannot throw");
+        }
+        if func.params.len() > 4 {
+            self.fail(
+                func.span.line,
+                func.span.col,
+                "ffi function takes at most 4 arguments",
+            );
+        }
+        if func.param_types.len() != func.params.len()
+            || func
+                .param_types
+                .iter()
+                .any(|ty| !matches!(ty.as_str(), "Int" | "Float" | "String"))
+        {
+            self.fail(
+                func.span.line,
+                func.span.col,
+                "ffi function parameters must be Int, Float, or String",
+            );
+        }
+        if !matches!(func.return_type.as_str(), "" | "Void" | "Int" | "Float" | "String") {
+            self.fail(
+                func.span.line,
+                func.span.col,
+                "ffi function must return Int, Float, String, or nothing",
+            );
+        }
+    }
+
     fn check_fn(&mut self, func: &mut FnDecl, self_type: &str) {
         let prev_file = std::mem::replace(&mut self.current_file, func.file.clone());
+        if func.is_extern() {
+            self.check_extern(func);
+            self.current_file = prev_file;
+            return;
+        }
         if func.is_vararg && !engine_vararg(func) {
             self.fail(func.span.line, 1, "vararg applies to an engine method");
         }

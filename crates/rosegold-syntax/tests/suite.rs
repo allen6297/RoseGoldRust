@@ -156,6 +156,28 @@ fn lexer_keywords_and_symbols() {
 }
 
 #[test]
+fn extern_ffi_declaration_parses() {
+    let src = "\
+extern rust \"rust_add.dll\" \"rust_add\" fn rust_add(a: Int, b: Int): Int;
+extern c \"c_add.dll\" \"c_add\" fn c_add(a: Int, b: Int): Int;
+extern cpp \"cpp_add.dll\" \"cpp_add\" fn cpp_add(a: Int, b: Int): Int;
+extern lua \"add.lua\" \"add\" fn lua_add(a: Int, b: Int): Int;
+fn main(): Int { return rust_add(1, 2); }
+";
+    let (program, diags) = parse_source(src, "ffi.rg");
+    assert!(diags.is_empty(), "{diags:?}");
+    let langs: Vec<_> = program
+        .fns
+        .iter()
+        .filter(|f| f.is_extern())
+        .map(|f| f.extern_lang.as_str())
+        .collect();
+    assert_eq!(langs, vec!["rust", "c", "cpp", "lua"]);
+    assert_eq!(program.fns[0].extern_symbol, "rust_add");
+    assert!(program.fns[0].body.is_empty());
+}
+
+#[test]
 fn lexer_block_comment_spans_lines() {
     let src = "/#\n  note\n  # still inside\n#/\nfn main(): Int {\n    return /# mid #/ 0;\n}\n";
     let (program, diags) = parse_source(src, "t.rg");

@@ -59,7 +59,7 @@ fn compile_one(checker: &Checker, func: &FnDecl, out: &mut HashMap<String, Optio
     if out.contains_key(&key) {
         return;
     }
-    if func.is_abstract {
+    if func.is_abstract || func.is_extern() {
         out.insert(key, None);
         return;
     }

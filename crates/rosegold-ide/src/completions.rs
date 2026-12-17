@@ -39,6 +39,7 @@ const KEYWORDS: &[&str] = &[
     "private",
     "protected",
     "abstract",
+    "extern",
     "final",
     "match",
     "switch",

@@ -319,7 +319,7 @@ impl Rng {
 }
 
 pub struct Interp {
-    file: String,
+    pub(crate) file: String,
     checker: Checker,
     argv: Vec<String>,
     fns: HashMap<String, FnRc>,
@@ -352,6 +352,7 @@ pub struct Interp {
     settings: Vec<SettingOption>,
     host: Option<*mut WorldHost>,
     compiled: HashMap<String, Option<Rc<BcFn>>>,
+    pub(crate) ffi: crate::ffi::Cache,
 }
 
 pub fn run_source(source: &str, path: &str, argv: &[String]) -> Outcome {
@@ -840,6 +841,7 @@ impl Interp {
             settings: Vec::new(),
             host: None,
             compiled,
+            ffi: crate::ffi::Cache::default(),
         }
     }
 
@@ -876,7 +878,7 @@ impl Interp {
         Ok(ret)
     }
 
-    fn runtime(&self, msg: &str, line: u32, col: u32) -> Halt {
+    pub(crate) fn runtime(&self, msg: &str, line: u32, col: u32) -> Halt {
         Halt::Runtime(located("runtime error", &self.file, line, col, msg))
     }
 
@@ -1001,6 +1003,9 @@ impl Interp {
         }
         if func.is_deprecated {
             self.emit(&format!("warning: '{}' is deprecated\n", func.name));
+        }
+        if func.is_extern() {
+            return crate::ffi::call(self, func, &args, line, col);
         }
         self.call_depth += 1;
         let prev_module = self.checker.current_module();

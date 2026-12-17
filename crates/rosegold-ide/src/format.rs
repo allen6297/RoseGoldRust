@@ -364,6 +364,22 @@ impl Printer {
         if func.is_ufcs {
             self.writeln("@ufcs");
         }
+        if func.is_extern() {
+            self.pad();
+            self.fn_vis(func.vis, func.is_pub, in_mod);
+            self.write("extern ");
+            self.write(&func.extern_lang);
+            self.write(" ");
+            self.write(&escape_string(&func.extern_lib));
+            self.write(" ");
+            self.write(&escape_string(&func.extern_symbol));
+            self.write(" fn ");
+            self.write(&func.name);
+            self.type_params(&func.type_params);
+            self.write_sig(func);
+            self.write(";\n");
+            return;
+        }
         self.pad();
         if func.is_abstract {
             self.write("abstract ");

@@ -9,6 +9,7 @@
     { "include": "#annotation" },
     { "include": "#function" },
     { "include": "#type-decl" },
+    { "include": "#extern-decl" },
     { "include": "#keyword" },
     { "include": "#constant" },
     { "include": "#self" },
@@ -90,9 +91,16 @@
         "2": { "name": "entity.name.type.rosegold" }
       }
     },
+    "extern-decl": {
+      "match": "\\b(extern)\\s+(rust|cpp|lua|c)\\b",
+      "captures": {
+        "1": { "name": "keyword.control.rosegold" },
+        "2": { "name": "keyword.control.rosegold" }
+      }
+    },
     "keyword": {
       "name": "keyword.control.rosegold",
-      "match": "\\b(fn|import|from|as|is|pub|abstract|final|static|private|protected|mod|class|trait|extends|for|in|super|enum|match|switch|var|const|export|struct|data|impl|signal|return|pass|break|continue|if|elif|else|while|try|do|throws|throw|catch|async|await|spawn)\\b"
+      "match": "\\b(fn|import|from|as|is|pub|abstract|final|static|private|protected|mod|class|trait|extends|for|in|super|enum|match|switch|var|const|export|struct|data|impl|signal|return|pass|break|continue|if|elif|else|while|try|do|throws|throw|catch|async|await|spawn|extern)\\b"
     },
     "constant": {
       "name": "constant.language.rosegold",

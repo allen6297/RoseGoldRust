@@ -1319,6 +1319,27 @@ impl Parser {
         Ok(decl)
     }
 
+    fn parse_extern(&mut self, is_pub: bool) -> Result<FnDecl, ParseError> {
+        self.expect(Tok::Identifier, "expected 'extern'")?;
+        let lang = self.expect(Tok::Identifier, "expected ffi language")?;
+        if !matches!(lang.text.as_str(), "rust" | "c" | "cpp" | "lua") {
+            self.error_note("ffi language must be rust, c, cpp, or lua");
+        }
+        let lib = self.expect(Tok::String, "expected ffi library path")?;
+        let symbol = self.expect(Tok::String, "expected ffi symbol")?;
+        let fn_tok = self.expect(Tok::Function, "expected 'fn'")?;
+        let name = self.expect(Tok::Identifier, "expected function name")?;
+        let mut func = FnDecl::new(name.text, fn_tok.span);
+        func.is_pub = is_pub;
+        func.extern_lang = lang.text;
+        func.extern_lib = lib.text;
+        func.extern_symbol = symbol.text;
+        func.type_params = self.parse_type_params()?;
+        self.fill_fn_sig(&mut func)?;
+        self.expect(Tok::Semi, "expected ';' after ffi function")?;
+        Ok(func)
+    }
+
     fn parse_fn(
         &mut self,
         attrs: &FnAttrs,
@@ -2592,6 +2613,15 @@ impl Parser {
             }
             let _ = in_mod;
             return Ok((Decl::Const(self.parse_const_decl()?), Vec::new()));
+        }
+        if self.at_word("extern") {
+            if attrs.any() {
+                self.error_note("attributes cannot apply to extern");
+            }
+            self.reject_class_mods(is_abstract, is_final, "extern");
+            self.reject_protected(is_protected, "extern");
+            let func = self.parse_extern(is_pub)?;
+            return Ok((Decl::Fn(func), Vec::new()));
         }
         self.reject_class_mods(is_abstract, is_final, "function");
         self.reject_protected(is_protected, "function");

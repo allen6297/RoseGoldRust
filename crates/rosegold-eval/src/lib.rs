@@ -1,4 +1,5 @@
 mod bytecode;
+mod ffi;
 mod interp;
 mod json;
 mod value;

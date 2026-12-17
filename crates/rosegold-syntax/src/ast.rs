@@ -216,6 +216,12 @@ pub struct FnDecl {
     /// Continuation used when a suspending loop is lowered to bytecode.
     pub loop_break: Vec<Stmt>,
     pub loop_continue: Vec<Stmt>,
+    /// `rust`, `c`, `cpp`, or `lua` when this function is an `extern` declaration.
+    pub extern_lang: String,
+    /// Library or Lua file, relative to the script.
+    pub extern_lib: String,
+    /// Exported symbol, or the Lua global function name.
+    pub extern_symbol: String,
 }
 
 impl FnDecl {
@@ -247,7 +253,14 @@ impl FnDecl {
             backing_field: String::new(),
             loop_break: Vec::new(),
             loop_continue: Vec::new(),
+            extern_lang: String::new(),
+            extern_lib: String::new(),
+            extern_symbol: String::new(),
         }
+    }
+
+    pub fn is_extern(&self) -> bool {
+        !self.extern_lang.is_empty()
     }
 }
 
