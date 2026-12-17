@@ -3505,27 +3505,16 @@ fn compiler_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn rose_host_library(script: &Path) -> Result<Option<PathBuf>, String> {
+fn rose_host_library(_script: &Path) -> Result<Option<PathBuf>, String> {
     let name = host_library_name();
-    let mut roots = Vec::new();
-    if let Some(parent) = script.parent() {
-        roots.push(parent.to_path_buf());
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        roots.push(cwd);
-    }
-    roots.push(compiler_root());
-    for mut dir in roots {
-        loop {
-            for rel in ["godot/demo/bin", "godot/_dbg/bin"] {
-                let cand = dir.join(rel).join(name);
-                if cand.is_file() {
-                    return Ok(Some(cand));
-                }
-            }
-            if !dir.pop() {
-                break;
-            }
+    // Only this compiler's host. A script that lives under another checkout
+    // (RoseGoldJava's godot/_dbg/bin, for example) must not win: that library
+    // calls a different compiler and the scene then starts with no script.
+    let root = compiler_root();
+    for rel in ["godot/demo/bin", "godot/_dbg/bin"] {
+        let cand = root.join(rel).join(name);
+        if cand.is_file() {
+            return Ok(Some(cand));
         }
     }
     let src = compiler_root()
