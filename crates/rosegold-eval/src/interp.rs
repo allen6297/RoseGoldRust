@@ -4992,8 +4992,24 @@ impl Interp {
         Ok(Value::Bool(!v.truthy()))
     }
 
+    fn values_equal(
+        &mut self,
+        left: &Value,
+        right: &Value,
+        line: u32,
+        col: u32,
+    ) -> Result<bool, Halt> {
+        if self.has_method(left, "eq") {
+            return self.call_eq(left, right, line, col);
+        }
+        if self.has_method(right, "eq") {
+            return self.call_eq(right, left, line, col);
+        }
+        Ok(left.equals_value(right))
+    }
+
     fn apply_binop(
-        &self,
+        &mut self,
         op: &str,
         a: Value,
         b: Value,
@@ -5015,11 +5031,9 @@ impl Interp {
                 }
             }
         }
-        if op == "==" {
-            return Ok(Value::Bool(a.equals_value(&b)));
-        }
-        if op == "!=" {
-            return Ok(Value::Bool(!a.equals_value(&b)));
+        if op == "==" || op == "!=" {
+            let same = self.values_equal(&a, &b, line, col)?;
+            return Ok(Value::Bool(if op == "==" { same } else { !same }));
         }
         if !a.is_numeric() || !b.is_numeric() {
             return Err(self.runtime("operands must be numbers", line, col));
@@ -5477,7 +5491,7 @@ impl Interp {
     }
 
     fn apply_assign_op(
-        &self,
+        &mut self,
         op: &str,
         lhs: Value,
         rhs: Value,

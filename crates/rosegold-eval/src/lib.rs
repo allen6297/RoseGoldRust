@@ -98,6 +98,27 @@ mod macro_tests {
     }
 
     #[test]
+    fn equals_operator_uses_eq_when_present() {
+        let outcome = run_source(
+            "@derive(Eq)\nstruct Point { x: Int; y: Int; }\nstruct Bare { n: Int; }\n@derive(Eq)\nclass Flag { var n: Int = 0; }\nfn main(): Int {\n    var p = Point { x: 1, y: 2 };\n    var q = Point { x: 1, y: 2 };\n    var r = Point { x: 9, y: 2 };\n    print(p == q);\n    print(p == r);\n    print(p != r);\n    print(p == 1);\n    var bare = Bare { n: 1 };\n    var bare2 = Bare { n: 1 };\n    var other = Bare { n: 2 };\n    print(bare == bare2);\n    print(bare == other);\n    print(\"a\" == \"a\");\n    print(3 == 3);\n    print(3 != 4);\n    var f = Flag { n: 1 };\n    var g = Flag { n: 1 };\n    print(f == g);\n    g.n = 2;\n    print(f == g);\n    return 0;\n}\n",
+            "derive.rg",
+            &[],
+        );
+        assert!(outcome.ok, "{}", outcome.message);
+        assert_eq!(
+            outcome.out,
+            "true\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\nfalse\n"
+        );
+        let custom = run_source(
+            "macro derive($kind:expr, $name:literal, $($field:literal),*) = true;\n@derive(Eq)\nstruct Point { x: Int; y: Int; }\nfn main(): Int {\n    var p = Point { x: 1, y: 2 };\n    var q = Point { x: 3, y: 4 };\n    print(p == q);\n    print(p != q);\n    print(1 == p);\n    return 0;\n}\n",
+            "derive.rg",
+            &[],
+        );
+        assert!(custom.ok, "{}", custom.message);
+        assert_eq!(custom.out, "true\nfalse\ntrue\n");
+    }
+
+    #[test]
     fn user_derive_macro_replaces_clone_and_eq() {
         let cloned = run_source(
             "macro derive($kind:expr, $name:literal, $($field:literal),*) = self;\n@derive(Clone)\nstruct Point { x: Int; y: Int; }\nfn main(): Int {\n    var p = Point { x: 1, y: 2 };\n    var q = p.clone();\n    q.x = 9;\n    print(p.x);\n    return 0;\n}\n",
