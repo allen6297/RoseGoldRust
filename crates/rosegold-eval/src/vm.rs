@@ -83,14 +83,19 @@ fn step(
             regs[inst.a as usize] = ip.global_signal(&inst.s, inst.line, inst.col)?;
             Ok(Step::Next(next))
         }
-        Op::LoadSingleton => Err(Halt::Runtime(format!(
-            "'{}' is available when the script runs in Godot",
-            inst.s
-        ))),
-        Op::Static => Err(Halt::Runtime(format!(
-            "'{}.{}' is available when the script runs in Godot",
-            inst.module, inst.s
-        ))),
+        Op::LoadSingleton => Err(ip.runtime(
+            &format!("'{}' is available when the script runs in Godot", inst.s),
+            inst.line,
+            inst.col,
+        )),
+        Op::Static => Err(ip.runtime(
+            &format!(
+                "'{}.{}' is available when the script runs in Godot",
+                inst.module, inst.s
+            ),
+            inst.line,
+            inst.col,
+        )),
         Op::Move => {
             regs[inst.a as usize] = regs[inst.b as usize].clone();
             Ok(Step::Next(next))
@@ -258,6 +263,7 @@ fn step(
             value: regs[inst.a as usize].clone(),
             line: inst.line,
             col: inst.col,
+            file: ip.file.clone(),
         }),
         Op::Closure => {
             let cap_vals = take(&regs, inst.b, inst.c);

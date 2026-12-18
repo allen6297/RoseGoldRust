@@ -31,6 +31,7 @@ pub enum ItemKind {
     Singleton,
     Const,
     ClassName,
+    Macro,
 }
 
 #[derive(Clone, Debug)]
@@ -66,6 +67,12 @@ pub enum ExprKind {
     New,
     NodePath,
     Null,
+    /// `name!(...)`, `name![...]`, or `name!{...}` before it is pasted.
+    Macro,
+    /// A `$name` hole in a macro template. `boolean_value` means paste source text.
+    Hole,
+    /// A `$($name),*` hole in a macro template.
+    Repeat,
 }
 
 #[derive(Clone, Debug)]
@@ -408,6 +415,27 @@ pub struct ConstDecl {
 }
 
 #[derive(Clone, Debug)]
+pub struct MacroRule {
+    /// Binders, in order. A repeat is only valid as the last piece.
+    pub parts: Vec<MacroPart>,
+    pub template: Expr,
+}
+
+#[derive(Clone, Debug)]
+pub enum MacroPart {
+    One { name: String, literal: bool },
+    Repeat { name: String, literal: bool },
+}
+
+#[derive(Clone, Debug)]
+pub struct MacroDecl {
+    pub name: String,
+    pub rules: Vec<MacroRule>,
+    pub is_pub: bool,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
 pub struct ImportDecl {
     pub path: Vec<String>,
     pub alias: String,
@@ -435,6 +463,7 @@ pub struct ModDecl {
     pub signals: Vec<SignalDecl>,
     pub consts: Vec<ConstDecl>,
     pub mods: Vec<ModDecl>,
+    pub macros: Vec<MacroDecl>,
     pub items: Vec<OrderedItem>,
     pub singletons: Vec<String>,
     pub class_names: Vec<ClassName>,
@@ -467,6 +496,7 @@ pub enum Decl {
     Mod(ModDecl),
     Singleton(String),
     ClassName(ClassName),
+    Macro(MacroDecl),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -482,6 +512,7 @@ pub struct Program {
     pub signals: Vec<SignalDecl>,
     pub consts: Vec<ConstDecl>,
     pub mods: Vec<ModDecl>,
+    pub macros: Vec<MacroDecl>,
     pub items: Vec<OrderedItem>,
     pub class_names: Vec<ClassName>,
     pub trailing_comments: Vec<String>,
@@ -596,6 +627,15 @@ impl Program {
                     leading,
                 );
             }
+            Decl::Macro(d) => {
+                self.macros.push(d);
+                note(
+                    &mut self.items,
+                    ItemKind::Macro,
+                    self.macros.len() - 1,
+                    leading,
+                );
+            }
         }
     }
 }
@@ -698,6 +738,15 @@ impl ModDecl {
                     &mut self.items,
                     ItemKind::ClassName,
                     self.class_names.len() - 1,
+                    leading,
+                );
+            }
+            Decl::Macro(d) => {
+                self.macros.push(d);
+                note(
+                    &mut self.items,
+                    ItemKind::Macro,
+                    self.macros.len() - 1,
                     leading,
                 );
             }

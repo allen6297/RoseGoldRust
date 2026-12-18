@@ -86,7 +86,8 @@ pub struct Checker {
     pub resolved_calls: RefCell<HashMap<(String, usize), FnRc>>,
 }
 
-pub fn check(program: Program, source: &str, file: &str, diags: &mut Vec<Diagnostic>, godot: bool) {
+pub fn check(mut program: Program, source: &str, file: &str, diags: &mut Vec<Diagnostic>, godot: bool) {
+    diags.extend(crate::expand::expand(&mut program, file));
     let taken = std::mem::take(diags);
     let checker = Checker::new(program, file, taken);
     checker.run(godot);
@@ -97,12 +98,13 @@ pub fn check(program: Program, source: &str, file: &str, diags: &mut Vec<Diagnos
 
 /// Same pass as [`check`], and the checker is returned so `llvm` can lower it.
 pub fn check_owned(
-    program: Program,
+    mut program: Program,
     source: &str,
     file: &str,
     godot: bool,
 ) -> (Checker, Vec<Diagnostic>) {
-    let checker = Checker::new(program, file, Vec::new());
+    let expanded = crate::expand::expand(&mut program, file);
+    let checker = Checker::new(program, file, expanded);
     checker.run(godot);
     let mut owned = checker.diags.borrow().clone();
     crate::unused::check(source, file, &checker.program, &mut owned);
@@ -111,8 +113,9 @@ pub fn check_owned(
 
 /// Checker pass used by the tree-walk interpreter.
 /// Matches Java `Checker.check` (no unused-import pass, not a Godot project load).
-pub fn check_interpreted(program: Program, file: &str) -> (Checker, Vec<Diagnostic>) {
-    let checker = Checker::new(program, file, Vec::new());
+pub fn check_interpreted(mut program: Program, file: &str) -> (Checker, Vec<Diagnostic>) {
+    let expanded = crate::expand::expand(&mut program, file);
+    let checker = Checker::new(program, file, expanded);
     checker.run(false);
     let diags = checker.diags.borrow().clone();
     (checker, diags)
@@ -891,9 +894,12 @@ impl Checker {
         let Ok(text) = std::fs::read_to_string(script) else {
             return;
         };
-        let (parsed, parse_diags) = parse_source(&text, &script.to_string_lossy());
+        let (mut parsed, parse_diags) = parse_source(&text, &script.to_string_lossy());
         if parse_diags.iter().any(|d| d.severity == "error") {
             return;
+        }
+        for diag in crate::expand::expand(&mut parsed, &script.to_string_lossy()) {
+            self.record_diag(&diag.kind, &diag.file, diag.line, diag.col, &diag.message);
         }
         self.extras.borrow_mut().push(parsed.clone());
         let at = script.to_string_lossy().to_string();
@@ -1997,8 +2003,11 @@ impl Checker {
                 self.load_fail(&self.file.clone(), "cannot read module", 1, 1);
                 return;
             };
-            let (kept, errs) = parse_source(&text, &path);
+            let (mut kept, errs) = parse_source(&text, &path);
             for d in errs {
+                self.record_diag(&d.kind, &d.file, d.line, d.col, &d.message);
+            }
+            for d in crate::expand::expand(&mut kept, &path) {
                 self.record_diag(&d.kind, &d.file, d.line, d.col, &d.message);
             }
             self.ingest_module(&kept, crate_name, &m, &path, true);
@@ -2091,8 +2100,11 @@ impl Checker {
                 self.load_fail(from_file, "cannot read module", line, col);
                 return;
             };
-            let (kept, errs) = parse_source(&text, path);
+            let (mut kept, errs) = parse_source(&text, path);
             for d in errs {
+                self.record_diag(&d.kind, &d.file, d.line, d.col, &d.message);
+            }
+            for d in crate::expand::expand(&mut kept, path) {
                 self.record_diag(&d.kind, &d.file, d.line, d.col, &d.message);
             }
             self.ingest_module(&kept, &name, &m, path, publish_global);

@@ -1,4 +1,5 @@
 mod checker;
+mod expand;
 mod json;
 mod project;
 mod stdlib;
@@ -87,15 +88,65 @@ mod tests {
     }
 
     #[test]
-    fn extern_rejects_bool() {
+    fn extern_allows_struct_ptr_and_callback() {
         let diags = check_source(
-            "extern c \"add.dll\" \"add\" fn c_add(s: Bool): Int;\n",
+            "struct Point { x: Int; y: Float; }\nextern c \"a.dll\" \"move\" fn move_point(p: Point, dx: Int): Ptr;\nextern c \"a.dll\" \"apply\" fn apply(f: fn(Int, Int): Int, a: Int, b: Int): Int;\nextern rust \"a.dll\" \"take\" fn take(p: Ptr);\n",
+            "ffi.rg",
+        );
+        let errors: Vec<_> = diags.iter().filter(|d| d.severity == "error").collect();
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn extern_allows_bool_field_and_wide_callback() {
+        let diags = check_source(
+            "struct Flag { on: Bool; n: Int; }\nextern c \"a.dll\" \"flip\" fn flip(f: Flag);\nextern c \"a.dll\" \"apply3\" fn apply3(f: fn(Int, Int, Int): Int, a: Int, b: Int, c: Int): Int;\nextern c \"a.dll\" \"apply4\" fn apply4(f: fn(Int, Float, String, Ptr): Int, a: Int): Int;\n",
+            "ffi.rg",
+        );
+        let errors: Vec<_> = diags.iter().filter(|d| d.severity == "error").collect();
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn extern_allows_bool_wide_array_class_and_returns() {
+        let diags = check_source(
+            "struct Point { x: Int; y: Int; }\nstruct Point3 { p: Point; z: Int; }\nclass Widget { var id: Int = 0; }\nclass Button extends Widget { var on: Bool = false; }\nextern c \"a.dll\" \"sum5\" fn sum5(a: Int, b: Int, c: Int, d: Int, e: Int): Int;\nextern c \"a.dll\" \"when\" fn when(on: Bool, n: Int): Bool;\nextern c \"a.dll\" \"bump\" fn bump(ps: Array[Point], n: Int);\nextern c \"a.dll\" \"lift\" fn lift(p: Point3, dz: Int);\nextern c \"a.dll\" \"make\" fn make(x: Int, y: Int): Point;\nextern c \"a.dll\" \"bin\" fn bin(): fn(Int, Int): Int;\nextern c \"a.dll\" \"press\" fn press(b: Button);\n",
+            "ffi.rg",
+        );
+        let errors: Vec<_> = diags.iter().filter(|d| d.severity == "error").collect();
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn macro_print_checks_the_format_string() {
+        let diags = check_source(
+            "fn main(): Int {\n    var name = \"Ada\";\n    print!(\"{} {}\", name);\n    return 0;\n}\n",
+            "macro.rg",
+        );
+        assert!(
+            diags.iter().any(|d| d.message.contains("expects 2 values")),
+            "{diags:?}"
+        );
+    }
+
+    #[test]
+    fn macro_vec_print_and_assert_check() {
+        let diags = check_source(
+            "macro twice($n:expr) = $n + $n;\nfn main(): Int {\n    var xs = vec![1, 2, 3];\n    print!(\"{} {}\", \"Ada\", 3);\n    assert!(twice!(1) > 0);\n    return len(xs);\n}\n",
+            "macro.rg",
+        );
+        let errors: Vec<_> = diags.iter().filter(|d| d.severity == "error").collect();
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn extern_rejects_seventh_argument() {
+        let diags = check_source(
+            "extern c \"a.dll\" \"sum\" fn sum(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int): Int;\n",
             "ffi.rg",
         );
         assert!(
-            diags
-                .iter()
-                .any(|d| d.message.contains("Int, Float, or String")),
+            diags.iter().any(|d| d.message.contains("at most 6")),
             "{diags:?}"
         );
     }

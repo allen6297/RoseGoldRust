@@ -61,9 +61,11 @@ impl Default for Vis {
 
 struct Parser {
     tokens: Vec<Token>,
+    source: String,
     file: String,
     errors: Vec<Diagnostic>,
     i: usize,
+    in_template: bool,
 }
 
 pub fn parse_source(source: &str, file: &str) -> (Program, Vec<Diagnostic>) {
@@ -71,9 +73,11 @@ pub fn parse_source(source: &str, file: &str) -> (Program, Vec<Diagnostic>) {
     let tokens = tokenize(source, file, &mut errors);
     let mut parser = Parser {
         tokens,
+        source: source.to_string(),
         file: file.to_string(),
         errors,
         i: 0,
+        in_template: false,
     };
     let program = parser.parse();
     (program, parser.errors)
@@ -452,6 +456,9 @@ impl Parser {
 
     fn parse_primary(&mut self) -> Result<Expr, ParseError> {
         let token = self.peek();
+        if self.in_template && self.check(Tok::Dollar) {
+            return self.parse_template_hole();
+        }
         if self.match_tok(Tok::Integer) {
             let mut expr = Expr::new(ExprKind::Int, token.span);
             expr.number = token.number;
@@ -740,6 +747,8 @@ impl Parser {
                 } else {
                     return Err(self.error_here("expected '(' or '{' after type arguments"));
                 }
+            } else if expr.kind == ExprKind::Var && self.macro_call_ahead() {
+                expr = self.parse_macro_call(expr)?;
             } else if self.match_tok(Tok::LParen) {
                 let mut call = Expr::new(ExprKind::Call, expr.span);
                 if expr.kind == ExprKind::Var {
@@ -2311,6 +2320,181 @@ impl Parser {
         Ok(())
     }
 
+    fn macro_call_ahead(&mut self) -> bool {
+        if !self.check(Tok::Bang) {
+            return false;
+        }
+        let next = self.next_significant(self.i + 1);
+        next < self.tokens.len()
+            && matches!(
+                self.tokens[next].kind,
+                Tok::LParen | Tok::LBracket | Tok::LBrace
+            )
+    }
+
+    fn parse_macro_call(&mut self, name: Expr) -> Result<Expr, ParseError> {
+        self.expect(Tok::Bang, "expected '!'")?;
+        let open = self.peek();
+        let close = match open.kind {
+            Tok::LParen => Tok::RParen,
+            Tok::LBracket => Tok::RBracket,
+            Tok::LBrace => Tok::RBrace,
+            _ => return Err(self.error_here("expected '(', '[', or '{' after '!'")),
+        };
+        self.advance();
+        let mut expr = Expr::new(ExprKind::Macro, name.span);
+        expr.text = name.text;
+        expr.module = open.text;
+        if !self.check(close) {
+            loop {
+                let start = self.peek().span.offset;
+                expr.kids.push(self.parse_expr()?);
+                let end = self.peek().span.offset;
+                expr.names.push(self.source_between(start, end));
+                if !self.match_tok(Tok::Comma) || self.check(close) {
+                    break;
+                }
+            }
+        }
+        self.expect(close, "expected the end of the macro call")?;
+        Ok(expr)
+    }
+
+    fn source_between(&self, start: usize, end: usize) -> String {
+        let start = start.min(self.source.len());
+        let end = end.min(self.source.len()).max(start);
+        self.source[start..end].trim().to_string()
+    }
+
+    fn parse_macro_decl(&mut self) -> Result<MacroDecl, ParseError> {
+        let kw = self.expect(Tok::Identifier, "expected 'macro'")?;
+        let name = self.expect(Tok::Identifier, "expected macro name")?;
+        let mut decl = MacroDecl {
+            name: name.text,
+            rules: Vec::new(),
+            is_pub: true,
+            span: kw.span,
+        };
+        if self.match_tok(Tok::LBrace) {
+            while !self.check(Tok::RBrace) && !self.check(Tok::Eof) {
+                decl.rules.push(self.parse_macro_rule()?);
+            }
+            self.expect(Tok::RBrace, "expected '}' after macro")?;
+        } else {
+            decl.rules.push(self.parse_macro_rule()?);
+        }
+        if decl.rules.is_empty() {
+            self.error_note("macro needs a pattern");
+        }
+        Ok(decl)
+    }
+
+    fn parse_macro_rule(&mut self) -> Result<MacroRule, ParseError> {
+        self.expect(Tok::LParen, "expected '(' before macro pattern")?;
+        let parts = self.parse_macro_parts()?;
+        self.expect(Tok::RParen, "expected ')' after macro pattern")?;
+        self.expect(Tok::Eq, "expected '=' before macro template")?;
+        self.in_template = true;
+        let template = self.parse_expr();
+        self.in_template = false;
+        let template = template?;
+        self.expect(Tok::Semi, "expected ';' after macro template")?;
+        Ok(MacroRule { parts, template })
+    }
+
+    fn parse_macro_parts(&mut self) -> Result<Vec<MacroPart>, ParseError> {
+        let mut parts = Vec::new();
+        if self.check(Tok::RParen) {
+            return Ok(parts);
+        }
+        loop {
+            if self.check(Tok::Dollar) && self.token_after(1) == Some(Tok::LParen) {
+                self.advance();
+                self.advance();
+                let (name, literal) = self.parse_macro_binder()?;
+                self.expect(Tok::RParen, "expected ')' after repeated binder")?;
+                if self.check(Tok::Comma) {
+                    self.advance();
+                }
+                if !self.match_tok(Tok::Star) {
+                    return Err(self.error_here("expected '*' after a repeated binder"));
+                }
+                parts.push(MacroPart::Repeat { name, literal });
+                if self.match_tok(Tok::Comma) && !self.check(Tok::RParen) {
+                    return Err(self.error_here("a repeated binder must be the last piece"));
+                }
+                break;
+            }
+            let (name, literal) = self.parse_macro_binder()?;
+            parts.push(MacroPart::One { name, literal });
+            if !self.match_tok(Tok::Comma) || self.check(Tok::RParen) {
+                break;
+            }
+        }
+        Ok(parts)
+    }
+
+    fn parse_macro_binder(&mut self) -> Result<(String, bool), ParseError> {
+        self.expect(Tok::Dollar, "expected '$' before a binder")?;
+        let name = self.expect(Tok::Identifier, "expected binder name")?;
+        self.expect(Tok::Colon, "expected ':' after binder name")?;
+        let kind = self.expect(Tok::Identifier, "expected 'expr' or 'literal'")?;
+        let literal = match kind.text.as_str() {
+            "expr" => false,
+            "literal" => true,
+            _ => {
+                return Err(self.error_here("macro binder must be expr or literal"));
+            }
+        };
+        Ok((name.text, literal))
+    }
+
+    fn parse_template_hole(&mut self) -> Result<Expr, ParseError> {
+        let dollar = self.advance();
+        if self.match_tok(Tok::LParen) {
+            self.expect(Tok::Dollar, "expected '$' in a repeated hole")?;
+            let name = self.expect(Tok::Identifier, "expected hole name")?;
+            self.expect(Tok::RParen, "expected ')' after a repeated hole")?;
+            if self.check(Tok::Comma) {
+                self.advance();
+            }
+            if !self.match_tok(Tok::Star) {
+                return Err(self.error_here("expected '*' after a repeated hole"));
+            }
+            let mut hole = Expr::new(ExprKind::Hole, dollar.span);
+            hole.text = name.text.clone();
+            let mut rep = Expr::new(ExprKind::Repeat, dollar.span);
+            rep.text = name.text;
+            rep.kids.push(hole);
+            return Ok(rep);
+        }
+        let name = self.expect(Tok::Identifier, "expected hole name")?;
+        let mut hole = Expr::new(ExprKind::Hole, dollar.span);
+        hole.text = name.text;
+        if self.match_tok(Tok::Colon) && self.at_word("text") {
+            self.advance();
+            hole.boolean_value = true;
+        }
+        Ok(hole)
+    }
+
+    fn token_after(&self, n: usize) -> Option<Tok> {
+        let mut left = n;
+        let mut i = self.i;
+        while i < self.tokens.len() {
+            if is_comment(self.tokens[i].kind) {
+                i += 1;
+                continue;
+            }
+            if left == 0 {
+                return Some(self.tokens[i].kind);
+            }
+            left -= 1;
+            i += 1;
+        }
+        None
+    }
+
     fn at_word(&mut self, word: &str) -> bool {
         self.check(Tok::Identifier) && self.peek().text == word
     }
@@ -2613,6 +2797,16 @@ impl Parser {
             }
             let _ = in_mod;
             return Ok((Decl::Const(self.parse_const_decl()?), Vec::new()));
+        }
+        if self.at_word("macro") {
+            if attrs.any() {
+                self.error_note("attributes cannot apply to macro");
+            }
+            self.reject_class_mods(is_abstract, is_final, "macro");
+            self.reject_protected(is_protected, "macro");
+            let mut decl = self.parse_macro_decl()?;
+            decl.is_pub = is_pub;
+            return Ok((Decl::Macro(decl), Vec::new()));
         }
         if self.at_word("extern") {
             if attrs.any() {

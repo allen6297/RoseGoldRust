@@ -967,6 +967,7 @@ impl Interp {
             value: Value::String(msg.to_string()),
             line,
             col,
+            file: String::new(),
         }
     }
 }

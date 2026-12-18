@@ -89,13 +89,9 @@ fn run_entry(interp: &mut Interp, path: &str, name: &str) -> Result<(), String> 
         Ok(Value::Int(code)) if code != 0 => Err(format!("{path}: {name} returned {code}")),
         Ok(_) => Ok(()),
         Err(Halt::Runtime(message)) => Err(message),
-        Err(Halt::Throw { value, line, col }) => Err(located(
-            "runtime error",
-            path,
-            line,
-            col,
-            &format!("uncaught throw: {}", value.to_print()),
-        )),
+        Err(Halt::Throw { value, line, col, file }) => {
+            Err(located_throw(path, &file, line, col, &value))
+        }
     }
 }
 
@@ -228,13 +224,9 @@ impl Session {
             .call_value(func, args)
             .map_err(|err| match err {
                 Halt::Runtime(message) => message,
-                Halt::Throw { value, line, col } => located(
-                    "runtime error",
-                    &self.interp.file,
-                    line,
-                    col,
-                    &format!("uncaught throw: {}", value.to_print()),
-                ),
+                Halt::Throw { value, line, col, file } => {
+                    located_throw(&self.interp.file, &file, line, col, &value)
+                }
             })?;
         let printed = self.interp.out[start..].to_string();
         Ok((value, printed))
@@ -258,7 +250,12 @@ pub type Task = Box<dyn FnOnce(&mut Interp) -> Result<(), Halt>>;
 
 pub enum Halt {
     Runtime(String),
-    Throw { value: Value, line: u32, col: u32 },
+    Throw {
+        value: Value,
+        line: u32,
+        col: u32,
+        file: String,
+    },
 }
 
 enum Flow {
@@ -266,7 +263,14 @@ enum Flow {
     Return(Value),
     Break,
     Continue,
-    Throw(Value),
+    Throw(Value, u32, u32),
+}
+
+struct RgFrame {
+    name: String,
+    file: String,
+    call_line: u32,
+    call_col: u32,
 }
 
 struct DeferredEmit {
@@ -353,6 +357,7 @@ pub struct Interp {
     host: Option<*mut WorldHost>,
     compiled: HashMap<String, Option<Rc<BcFn>>>,
     pub(crate) ffi: crate::ffi::Cache,
+    calls: Vec<RgFrame>,
 }
 
 pub fn run_source(source: &str, path: &str, argv: &[String]) -> Outcome {
@@ -405,14 +410,35 @@ pub fn run_source(source: &str, path: &str, argv: &[String]) -> Outcome {
             }
         }
         Err(Halt::Runtime(message)) => fail(&message),
-        Err(Halt::Throw { value, line, col }) => fail(&located(
-            "runtime error",
-            &interp.file,
-            line,
-            col,
-            &format!("uncaught throw: {}", value.to_print()),
-        )),
+        Err(Halt::Throw { value, line, col, file }) => {
+            fail(&located_throw(&interp.file, &file, line, col, &value))
+        }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn load_for_test(source: &str, path: &str) -> Result<Interp, String> {
+    let (program, parse_diags) = rosegold_syntax::parse_source(source, path);
+    if let Some(d) = first_error(&parse_diags) {
+        let kind = if d.kind.is_empty() {
+            "parse error"
+        } else {
+            d.kind.as_str()
+        };
+        let file = if d.file.is_empty() { path } else { d.file.as_str() };
+        return Err(located(kind, file, d.line, d.col, &d.message));
+    }
+    let (checker, diags) = rosegold_check::check_interpreted(program, path);
+    if let Some(d) = first_error(&diags) {
+        let kind = if d.kind.is_empty() {
+            "error"
+        } else {
+            d.kind.as_str()
+        };
+        let file = if d.file.is_empty() { path } else { d.file.as_str() };
+        return Err(located(kind, file, d.line, d.col, &d.message));
+    }
+    Ok(Interp::new(checker, &[]))
 }
 
 pub fn test_source(source: &str, path: &str) -> Outcome {
@@ -467,13 +493,9 @@ pub fn test_source(source: &str, path: &str) -> Outcome {
                 failed += 1;
                 let msg = match err {
                     Halt::Runtime(msg) => msg,
-                    Halt::Throw { value, line, col } => located(
-                        "runtime error",
-                        &interp.file,
-                        line,
-                        col,
-                        &format!("uncaught throw: {}", value.to_print()),
-                    ),
+                    Halt::Throw { value, line, col, file } => {
+                        located_throw(&interp.file, &file, line, col, &value)
+                    }
                 };
                 interp.emit(&format!("FAIL {name}: {msg}\n"));
             }
@@ -535,6 +557,17 @@ fn fail_code(message: &str) -> Outcome {
 
 fn first_error(diags: &[rosegold_syntax::Diagnostic]) -> Option<&rosegold_syntax::Diagnostic> {
     diags.iter().find(|d| d.severity == "error")
+}
+
+fn located_throw(fallback: &str, file: &str, line: u32, col: u32, value: &Value) -> String {
+    let at = if file.is_empty() { fallback } else { file };
+    located(
+        "runtime error",
+        at,
+        line,
+        col,
+        &format!("uncaught throw: {}", value.to_print()),
+    )
 }
 
 fn located(kind: &str, file: &str, line: u32, col: u32, msg: &str) -> String {
@@ -771,7 +804,7 @@ fn is_host(name: &str) -> bool {
 fn skip_capture(name: &str) -> bool {
     matches!(
         name,
-        "print" | "len" | "assert" | "argv" | "argv_len" | "super"
+        "print" | "len" | "assert" | "__fmt" | "__assert" | "argv" | "argv_len" | "super"
     )
 }
 
@@ -797,6 +830,40 @@ fn max_arity(func: &FnDecl, method: bool) -> usize {
 
 fn fut_key(fut: &Rc<RefCell<FutureData>>) -> usize {
     Rc::as_ptr(fut) as usize
+}
+
+fn format_with(fmt: &str, args: &[Value]) -> Result<String, String> {
+    let chars: Vec<char> = fmt.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    let mut n = 0usize;
+    while i < chars.len() {
+        if chars[i] == '{' && chars.get(i + 1) == Some(&'{') {
+            out.push('{');
+            i += 2;
+            continue;
+        }
+        if chars[i] == '}' && chars.get(i + 1) == Some(&'}') {
+            out.push('}');
+            i += 2;
+            continue;
+        }
+        if chars[i] == '{' && chars.get(i + 1) == Some(&'}') {
+            let Some(arg) = args.get(n) else {
+                return Err("print! format is missing a value".to_string());
+            };
+            out.push_str(&arg.to_print());
+            n += 1;
+            i += 2;
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    if n != args.len() {
+        return Err("print! format has too many values".to_string());
+    }
+    Ok(out)
 }
 
 impl Interp {
@@ -842,18 +909,17 @@ impl Interp {
             host: None,
             compiled,
             ffi: crate::ffi::Cache::default(),
+            calls: Vec::new(),
         }
     }
 
     fn call_value(&mut self, func: Value, args: Vec<Value>) -> Result<Value, Halt> {
         let ret = match self.call_fn_value(func, args, 1, 1) {
             Ok(v) => v,
-            Err(Halt::Throw { value, line, col }) => {
-                return Err(self.runtime(
-                    &format!("uncaught throw: {}", value.to_print()),
-                    line,
-                    col,
-                ));
+            Err(Halt::Throw { value, line, col, file }) => {
+                return Err(Halt::Runtime(located_throw(
+                    &self.file, &file, line, col, &value,
+                )));
             }
             Err(err) => return Err(err),
         };
@@ -861,12 +927,10 @@ impl Interp {
             let fut = fut.clone();
             match self.await_future(&fut, 1, 1) {
                 Ok(v) => v,
-                Err(Halt::Throw { value, line, col }) => {
-                    return Err(self.runtime(
-                        &format!("uncaught throw: {}", value.to_print()),
-                        line,
-                        col,
-                    ));
+                Err(Halt::Throw { value, line, col, file }) => {
+                    return Err(Halt::Runtime(located_throw(
+                        &self.file, &file, line, col, &value,
+                    )));
                 }
                 Err(err) => return Err(err),
             }
@@ -878,8 +942,58 @@ impl Interp {
         Ok(ret)
     }
 
+    pub(crate) fn ffi_struct_fields(&self, name: &str) -> Option<(Vec<String>, Vec<String>)> {
+        let st = self.checker.find_struct(name)?;
+        let st = st.borrow();
+        Some((st.fields.clone(), st.field_types.clone()))
+    }
+
     pub(crate) fn runtime(&self, msg: &str, line: u32, col: u32) -> Halt {
-        Halt::Runtime(located("runtime error", &self.file, line, col, msg))
+        Halt::Runtime(self.explain(line, col, msg))
+    }
+
+    fn explain(&self, line: u32, col: u32, msg: &str) -> String {
+        let mut text = located("runtime error", &self.file, line, col, msg);
+        if self.calls.is_empty() {
+            return text;
+        }
+        text.push('\n');
+        let last = self.calls.len() - 1;
+        for (i, frame) in self.calls.iter().enumerate().rev() {
+            if i == last {
+                text.push_str(&format!(
+                    "    at {} ({}:{}:{})\n",
+                    frame.name, self.file, line, col
+                ));
+            } else {
+                let site = &self.calls[i + 1];
+                text.push_str(&format!(
+                    "    at {} ({}:{}:{})\n",
+                    frame.name, frame.file, site.call_line, site.call_col
+                ));
+            }
+        }
+        text
+    }
+
+    fn enter_fn(&mut self, func: &FnDecl, line: u32, col: u32) -> String {
+        let file = if func.file.is_empty() {
+            self.file.clone()
+        } else {
+            func.file.clone()
+        };
+        self.calls.push(RgFrame {
+            name: func.name.clone(),
+            file: file.clone(),
+            call_line: line,
+            call_col: col,
+        });
+        std::mem::replace(&mut self.file, file)
+    }
+
+    fn leave_fn(&mut self, prev_file: String) {
+        self.calls.pop();
+        self.file = prev_file;
     }
 
     fn emit(&mut self, text: &str) {
@@ -900,12 +1014,10 @@ impl Interp {
         let line = func.span.line;
         let ret = match self.call_user(&func, Vec::new(), line, 1, None, None) {
             Ok(v) => v,
-            Err(Halt::Throw { value, line, col }) => {
-                return Err(self.runtime(
-                    &format!("uncaught throw: {}", value.to_print()),
-                    line,
-                    col,
-                ));
+            Err(Halt::Throw { value, line, col, file }) => {
+                return Err(Halt::Runtime(located_throw(
+                    &self.file, &file, line, col, &value,
+                )));
             }
             Err(err) => return Err(err),
         };
@@ -913,12 +1025,10 @@ impl Interp {
             let fut = fut.clone();
             match self.await_future(&fut, line, 1) {
                 Ok(v) => v,
-                Err(Halt::Throw { value, line, col }) => {
-                    return Err(self.runtime(
-                        &format!("uncaught throw: {}", value.to_print()),
-                        line,
-                        col,
-                    ));
+                Err(Halt::Throw { value, line, col, file }) => {
+                    return Err(Halt::Runtime(located_throw(
+                        &self.file, &file, line, col, &value,
+                    )));
                 }
                 Err(err) => return Err(err),
             }
@@ -962,7 +1072,7 @@ impl Interp {
                         ip.settle(&fut_task, v);
                         Ok(())
                     }
-                    Err(Halt::Throw { value, line, col }) => {
+                    Err(Halt::Throw { value, line, col, file: _ }) => {
                         ip.fail_future(&fut_task, value, line, col);
                         Ok(())
                     }
@@ -1039,29 +1149,31 @@ impl Interp {
                 .get(&compile::fn_key(func))
                 .and_then(|c| c.clone())
         });
-        if let Some(code) = code {
-            let result = vm::exec(self, &code, &args, vm_caps.as_ref());
-            self.env.pop();
-            *self.checker.current_module.borrow_mut() = prev_module;
-            self.call_depth -= 1;
-            return match result {
-                Ok(v) => Ok(v),
-                Err(Halt::Throw { value, .. }) => Err(Halt::Throw { value, line, col }),
+        let prev_file = self.enter_fn(func, line, col);
+        let result = if let Some(code) = code {
+            vm::exec(self, &code, &args, vm_caps.as_ref())
+        } else {
+            match self.exec_block(&func.body) {
+                Ok(Flow::Throw(value, tline, tcol)) => Err(Halt::Throw {
+                    value,
+                    line: tline,
+                    col: tcol,
+                    file: self.file.clone(),
+                }),
+                Ok(Flow::Return(value)) => Ok(value),
+                Ok(Flow::Break) => Err(self.runtime("break outside loop", func.span.line, 1)),
+                Ok(Flow::Continue) => {
+                    Err(self.runtime("continue outside loop", func.span.line, 1))
+                }
+                Ok(Flow::Next) => Ok(Value::Void),
                 Err(err) => Err(err),
-            };
-        }
-        let flow = self.exec_block(&func.body);
+            }
+        };
+        self.leave_fn(prev_file);
         self.env.pop();
         *self.checker.current_module.borrow_mut() = prev_module;
         self.call_depth -= 1;
-        match flow {
-            Ok(Flow::Throw(value)) => Err(Halt::Throw { value, line, col }),
-            Ok(Flow::Return(value)) => Ok(value),
-            Ok(Flow::Break) => Err(self.runtime("break outside loop", func.span.line, 1)),
-            Ok(Flow::Continue) => Err(self.runtime("continue outside loop", func.span.line, 1)),
-            Ok(Flow::Next) => Ok(Value::Void),
-            Err(err) => Err(err),
-        }
+        result
     }
 
     fn exec_block(&mut self, stmts: &[Stmt]) -> Result<Flow, Halt> {
@@ -1225,7 +1337,11 @@ impl Interp {
                 }
                 Ok(Flow::Continue)
             }
-            StmtKind::Throw => Ok(Flow::Throw(self.eval_opt(stmt.expr.as_ref(), line, col)?)),
+            StmtKind::Throw => Ok(Flow::Throw(
+                self.eval_opt(stmt.expr.as_ref(), line, col)?,
+                line,
+                col,
+            )),
             StmtKind::Do => self.exec_do(stmt),
             StmtKind::FieldAssign => {
                 let target = stmt
@@ -1277,16 +1393,16 @@ impl Interp {
 
     fn exec_do(&mut self, stmt: &Stmt) -> Result<Flow, Halt> {
         match self.exec_block(&stmt.body) {
-            Ok(Flow::Throw(value)) => {
+            Ok(Flow::Throw(value, line, col)) => {
                 if stmt.else_body.is_empty() {
-                    return Ok(Flow::Throw(value));
+                    return Ok(Flow::Throw(value, line, col));
                 }
                 self.bind_catch(&stmt.name, value);
                 self.exec_block(&stmt.else_body)
             }
-            Err(Halt::Throw { value, line, col }) => {
+            Err(Halt::Throw { value, line, col, file }) => {
                 if stmt.else_body.is_empty() {
-                    return Err(Halt::Throw { value, line, col });
+                    return Err(Halt::Throw { value, line, col, file });
                 }
                 self.bind_catch(&stmt.name, value);
                 self.exec_block(&stmt.else_body)
@@ -1652,6 +1768,9 @@ impl Interp {
                     return Err(self.runtime("can only await a Future", line, col));
                 };
                 self.await_future(&fut, line, col)
+            }
+            ExprKind::Macro | ExprKind::Hole | ExprKind::Repeat => {
+                Err(self.runtime("macro was not expanded", line, col))
             }
         }
     }
@@ -2135,7 +2254,7 @@ impl Interp {
         self.call_user(&func, args, line, col, None, None)
     }
 
-    fn call_fn_value(
+    pub(crate) fn call_fn_value(
         &mut self,
         func: Value,
         args: Vec<Value>,
@@ -2145,6 +2264,9 @@ impl Interp {
         let Value::FnRef { name, clo } = func else {
             return Err(self.runtime("can only call a function", line, col));
         };
+        if name.starts_with("#ffi#") || name.starts_with("#lua#") {
+            return crate::ffi::call_value(self, &name, &args, line, col);
+        }
         if let Some(clo) = clo {
             return self.call_user(
                 &clo.func,
@@ -2179,6 +2301,32 @@ impl Interp {
             }
             parts.push('\n');
             self.emit(&parts);
+            return Ok(Value::Void);
+        }
+        if module.is_empty() && name == "__fmt" {
+            if args.is_empty() {
+                return Err(self.runtime("print! needs a format string", line, col));
+            }
+            let Value::String(fmt) = &args[0] else {
+                return Err(self.runtime("print! format string must be a literal", line, col));
+            };
+            let text = match format_with(fmt, &args[1..]) {
+                Ok(text) => text,
+                Err(msg) => return Err(self.runtime(&msg, line, col)),
+            };
+            self.emit(&format!("{text}\n"));
+            return Ok(Value::Void);
+        }
+        if module.is_empty() && name == "__assert" {
+            if args.len() != 2 {
+                return Err(self.runtime("assert! takes a condition", line, col));
+            }
+            if !args[0].truthy() {
+                let Value::String(source) = &args[1] else {
+                    return Err(self.runtime("assertion failed", line, col));
+                };
+                return Err(self.runtime(&format!("assertion failed: {source}"), line, col));
+            }
             return Ok(Value::Void);
         }
         if module.is_empty() && name == "assert" {
@@ -2613,6 +2761,7 @@ impl Interp {
                 value: error,
                 line: el,
                 col: ec,
+                file: self.file.clone(),
             });
         }
         Ok(result)
@@ -3721,14 +3870,14 @@ impl Interp {
                 if args.len() != 1 {
                     return Err(self.runtime("io.exists takes 1 argument", line, col));
                 }
-                let path = self.sandbox_path(&need_string(args, 0, "__io.exists")?, line, col)?;
+                let path = self.sandbox_path(&need_string(self, args, 0, "__io.exists", line, col)?, line, col)?;
                 Ok(Value::Bool(path.exists()))
             }
             "remove" => {
                 if args.len() != 1 {
                     return Err(self.runtime("io.remove takes 1 argument", line, col));
                 }
-                let path = self.sandbox_path(&need_string(args, 0, "__io.remove")?, line, col)?;
+                let path = self.sandbox_path(&need_string(self, args, 0, "__io.remove", line, col)?, line, col)?;
                 Ok(Value::Bool(remove_path(&path)))
             }
             "read_text" => {
@@ -3736,7 +3885,7 @@ impl Interp {
                     return Err(self.runtime("io.read_text takes 1 argument", line, col));
                 }
                 let path =
-                    self.sandbox_path(&need_string(args, 0, "__io.read_text")?, line, col)?;
+                    self.sandbox_path(&need_string(self, args, 0, "__io.read_text", line, col)?, line, col)?;
                 match fs::read_to_string(&path) {
                     Ok(text) => Ok(Value::String(text)),
                     Err(_) => Err(self.io_throw(
@@ -3751,7 +3900,7 @@ impl Interp {
                     return Err(self.runtime("io.read_lines takes 1 argument", line, col));
                 }
                 let path =
-                    self.sandbox_path(&need_string(args, 0, "__io.read_lines")?, line, col)?;
+                    self.sandbox_path(&need_string(self, args, 0, "__io.read_lines", line, col)?, line, col)?;
                 let text = match fs::read_to_string(&path) {
                     Ok(text) => text,
                     Err(_) => {
@@ -3772,7 +3921,7 @@ impl Interp {
                     return Err(self.runtime("io.write_text expects String", line, col));
                 };
                 let path =
-                    self.sandbox_path(&need_string(args, 0, "__io.write_text")?, line, col)?;
+                    self.sandbox_path(&need_string(self, args, 0, "__io.write_text", line, col)?, line, col)?;
                 if let Some(parent) = path.parent() {
                     if !parent.as_os_str().is_empty() && fs::create_dir_all(parent).is_err() {
                         return Err(self.io_throw(
@@ -3835,6 +3984,7 @@ impl Interp {
                     value: Value::String("invalid UUID".into()),
                     line,
                     col,
+                    file: self.file.clone(),
                 });
             };
             if name == "valid" {
@@ -3892,8 +4042,8 @@ impl Interp {
             if args.len() != 2 {
                 return Err(self.runtime("__path.join takes 2 arguments", line, col));
             }
-            let a = need_string(args, 0, "__path.join")?;
-            let b = need_string(args, 1, "__path.join")?;
+            let a = need_string(self, args, 0, "__path.join", line, col)?;
+            let b = need_string(self, args, 1, "__path.join", line, col)?;
             let joined = Path::new(&a).join(b);
             return Ok(Value::String(generic_path(&joined)));
         }
@@ -3901,7 +4051,7 @@ impl Interp {
             if args.len() != 1 {
                 return Err(self.runtime("__path.parent takes 1 argument", line, col));
             }
-            let raw = need_string(args, 0, "__path.parent")?;
+            let raw = need_string(self, args, 0, "__path.parent", line, col)?;
             let parent = Path::new(&raw).parent();
             let text = match parent {
                 Some(p) if !p.as_os_str().is_empty() => generic_path(p),
@@ -3913,7 +4063,7 @@ impl Interp {
             if args.len() != 1 {
                 return Err(self.runtime("__path.stem takes 1 argument", line, col));
             }
-            let raw = need_string(args, 0, "__path.stem")?;
+            let raw = need_string(self, args, 0, "__path.stem", line, col)?;
             let leaf = Path::new(&raw)
                 .file_name()
                 .and_then(|s| s.to_str())
@@ -3942,6 +4092,7 @@ impl Interp {
                     value: Value::String(msg),
                     line,
                     col,
+                    file: self.file.clone(),
                 }),
             };
         }
@@ -4100,6 +4251,7 @@ impl Interp {
             value: Value::String(msg.to_string()),
             line,
             col,
+            file: self.file.clone(),
         }
     }
 
@@ -5225,10 +5377,17 @@ fn java_trunc_i64(n: f64) -> i64 {
     n as i64
 }
 
-fn need_string(args: &[Value], i: usize, what: &str) -> Result<String, Halt> {
+fn need_string(
+    ip: &Interp,
+    args: &[Value],
+    i: usize,
+    what: &str,
+    line: u32,
+    col: u32,
+) -> Result<String, Halt> {
     match args.get(i) {
         Some(Value::String(s)) => Ok(s.clone()),
-        _ => Err(Halt::Runtime(format!("{what} expects String"))),
+        _ => Err(ip.runtime(&format!("{what} expects String"), line, col)),
     }
 }
 
@@ -5548,5 +5707,58 @@ fn path_key(path: &Path) -> String {
         s.to_lowercase()
     } else {
         s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run_div(path: &str, tree: bool) -> Outcome {
+        let source = "fn boom(): Int {\n    return 1 / 0;\n}\nfn main(): Int {\n    return boom();\n}\n";
+        let (program, _) = rosegold_syntax::parse_source(source, path);
+        let (checker, diags) = rosegold_check::check_interpreted(program, path);
+        assert!(diags.iter().all(|d| d.severity != "error"), "{diags:?}");
+        let mut interp = Interp::new(checker, &[path.to_string()]);
+        if tree {
+            for code in interp.compiled.values_mut() {
+                *code = None;
+            }
+        }
+        match interp.call_named("main") {
+            Ok(_) => fail("expected division by zero"),
+            Err(Halt::Runtime(message)) => fail(&message),
+            Err(Halt::Throw { value, line, col, file }) => {
+                fail(&located_throw(path, &file, line, col, &value))
+            }
+        }
+    }
+
+    #[test]
+    fn bytecode_error_names_file_and_line() {
+        let path = "C:\\games\\boom.rg";
+        let outcome = run_div(path, false);
+        assert!(outcome.message.contains(path), "{}", outcome.message);
+        assert!(outcome.message.contains("at 2:"), "{}", outcome.message);
+        assert!(
+            outcome.message.contains("division by zero"),
+            "{}",
+            outcome.message
+        );
+        assert!(outcome.message.contains("at boom"), "{}", outcome.message);
+        assert!(outcome.message.contains("at main"), "{}", outcome.message);
+    }
+
+    #[test]
+    fn tree_walk_error_names_file_and_line() {
+        let path = "C:\\games\\tree.rg";
+        let outcome = run_div(path, true);
+        assert!(outcome.message.contains(path), "{}", outcome.message);
+        assert!(outcome.message.contains("at 2:"), "{}", outcome.message);
+        assert!(
+            outcome.message.contains("division by zero"),
+            "{}",
+            outcome.message
+        );
     }
 }

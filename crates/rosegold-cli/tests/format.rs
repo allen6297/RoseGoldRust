@@ -158,6 +158,18 @@ fn keeps_line_comments_between_items() {
 }
 
 #[test]
+fn keeps_multiline_block_comments_and_extern() {
+    let src = "/#\n  keep\n  this\n#/\nextern c \"a.dll\" \"move\" fn move_point(p: Point, f: fn(Int, Int):Int);\n\nfn main():Int{\n    /#\n      inside\n    #/\n    return 0;\n}\n";
+    let out = round_trip(src, "fmt_extern.rg");
+    assert!(out.contains("/#\n  keep\n  this\n#/"), "{out}");
+    assert!(
+        out.contains("extern c \"a.dll\" \"move\" fn move_point(p: Point, f: fn(Int, Int): Int);"),
+        "{out}"
+    );
+    assert!(out.contains("/#\n      inside\n    #/"), "{out}");
+    assert!(out.contains("fn main(): Int {"), "{out}");
+}
+
 fn keeps_block_comments() {
     let out = round_trip(
         "/# block note #/\nfn main(): Int {\n  return 0;\n}\n",

@@ -69,6 +69,8 @@ pub enum Value {
     Int(i64),
     Float(f64),
     String(String),
+    /// Address returned or accepted by `extern`. Zero is a null pointer.
+    Ptr(usize),
     FnRef {
         name: String,
         clo: Option<Rc<ClosureData>>,
@@ -141,6 +143,7 @@ impl Value {
         match self {
             Value::Bool(b) => *b,
             Value::Int(n) => *n != 0,
+            Value::Ptr(p) => *p != 0,
             Value::Float(n) => *n != 0.0,
             Value::String(s) => !s.is_empty(),
             Value::FnRef { .. }
@@ -165,6 +168,7 @@ impl Value {
             Value::String(_) => "String".to_string(),
             Value::Future(_) => "Future".to_string(),
             Value::Int(_) => "Int".to_string(),
+            Value::Ptr(_) => "Ptr".to_string(),
             Value::Float(_) => "Float".to_string(),
             Value::Bool(_) => "Bool".to_string(),
             _ => String::new(),
@@ -191,6 +195,7 @@ impl Value {
             (Value::Void, Value::Void) => true,
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Int(a), Value::Int(b)) => a == b,
+            (Value::Ptr(a), Value::Ptr(b)) => a == b,
             (Value::Float(a), Value::Float(b)) => numeric_eq(*a, *b),
             (Value::String(a), Value::String(b)) | (Value::EnumType(a), Value::EnumType(b)) => {
                 a == b
@@ -331,10 +336,15 @@ impl Value {
             Value::Void => String::new(),
             Value::Bool(b) => b.to_string(),
             Value::Int(n) => n.to_string(),
+            Value::Ptr(p) => p.to_string(),
             Value::Float(n) => format_float_print(*n),
             Value::String(s) => s.clone(),
             Value::FnRef { name, clo } => {
-                if clo.is_some() || name.is_empty() {
+                if clo.is_some()
+                    || name.is_empty()
+                    || name.starts_with("#ffi#")
+                    || name.starts_with("#lua#")
+                {
                     "<fn>".to_string()
                 } else {
                     name.clone()
@@ -584,6 +594,7 @@ pub fn zero_of_type(ty: &str) -> Value {
     };
     match head {
         "Int" => Value::Int(0),
+        "Ptr" => Value::Ptr(0),
         "Float" => Value::Float(0.0),
         "String" | "Str" => Value::String(String::new()),
         "Bool" => Value::Bool(false),

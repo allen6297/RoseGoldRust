@@ -656,6 +656,7 @@ impl<'a> TypeChecker<'a> {
                 }
             }
             ExprKind::NodePath => "Node".into(),
+            ExprKind::Macro | ExprKind::Hole | ExprKind::Repeat => String::new(),
         }
     }
 
@@ -781,7 +782,7 @@ impl<'a> TypeChecker<'a> {
         match e.text.as_str() {
             "len" | "argv_len" => return "Int".into(),
             "argv" => return "String".into(),
-            "print" | "assert" => return "Void".into(),
+            "print" | "assert" | "__fmt" | "__assert" => return "Void".into(),
             "preload" if crate::checker::godot_project(&self.env.file) => {
                 return self.preload_type(e);
             }
@@ -801,7 +802,7 @@ impl<'a> TypeChecker<'a> {
         match name {
             "len" | "argv_len" => return "Int".into(),
             "argv" => return "String".into(),
-            "print" | "assert" => return "Void".into(),
+            "print" | "assert" | "__fmt" | "__assert" => return "Void".into(),
             _ => {}
         }
         if let Some(fn_) = self.env.find_local_fn(name) {
@@ -1780,6 +1781,37 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
+    fn check_fmt(&mut self, e: &Expr) {
+        let Some(fmt) = e.kids.first() else {
+            self.fail(e.span.line, e.span.col, "print! needs a format string");
+            return;
+        };
+        if fmt.kind != ExprKind::String {
+            self.fail(
+                e.span.line,
+                e.span.col,
+                "print! format string must be a literal",
+            );
+            return;
+        }
+        for kid in e.kids.iter().skip(1) {
+            self.infer(kid);
+        }
+        match format_holes(&fmt.text) {
+            Ok(holes) => {
+                let got = e.kids.len().saturating_sub(1);
+                if holes != got {
+                    self.fail(
+                        e.span.line,
+                        e.span.col,
+                        &format!("print! format expects {holes} values, got {got}"),
+                    );
+                }
+            }
+            Err(msg) => self.fail(e.span.line, e.span.col, &msg),
+        }
+    }
+
     fn check_call(&mut self, e: &Expr) {
         let name = e.text.as_str();
         if e.text.is_empty() {
@@ -1859,6 +1891,14 @@ impl<'a> TypeChecker<'a> {
         }
         match name {
             "print" => return,
+            "__fmt" => {
+                self.check_fmt(e);
+                return;
+            }
+            "__assert" => {
+                self.check_arity("__assert", 2, n, e.span.line, e.span.col);
+                return;
+            }
             "len" => {
                 self.check_arity("len", 1, n, e.span.line, e.span.col);
                 if n == 1 {
@@ -3769,32 +3809,70 @@ impl<'a> TypeChecker<'a> {
         if func.throws_ex {
             self.fail(func.span.line, func.span.col, "ffi function cannot throw");
         }
-        if func.params.len() > 4 {
+        if func.params.len() > 6 {
             self.fail(
                 func.span.line,
                 func.span.col,
-                "ffi function takes at most 4 arguments",
+                "ffi function takes at most 6 arguments",
             );
         }
         if func.param_types.len() != func.params.len()
-            || func
-                .param_types
-                .iter()
-                .any(|ty| !matches!(ty.as_str(), "Int" | "Float" | "String"))
+            || func.param_types.iter().any(|ty| !self.ffi_param_type(ty))
         {
             self.fail(
                 func.span.line,
                 func.span.col,
-                "ffi function parameters must be Int, Float, or String",
+                "ffi function parameters must be Int, Float, String, Ptr, Bool, an Array of those, a struct or class of those, or a function",
             );
         }
-        if !matches!(func.return_type.as_str(), "" | "Void" | "Int" | "Float" | "String") {
+        if !self.ffi_return_type(&func.return_type) {
             self.fail(
                 func.span.line,
                 func.span.col,
-                "ffi function must return Int, Float, String, or nothing",
+                "ffi function must return Int, Float, String, Ptr, Bool, a struct or class of those, a function, or nothing",
             );
         }
+    }
+
+    fn ffi_param_type(&self, ty: &str) -> bool {
+        ffi_direct(ty) || ffi_callback_type(ty) || self.ffi_aggregate(ty, &mut Vec::new(), true)
+    }
+
+    fn ffi_return_type(&self, ty: &str) -> bool {
+        ty.is_empty()
+            || ty == "Void"
+            || ffi_direct(ty)
+            || ffi_callback_type(ty)
+            || self.ffi_aggregate(ty, &mut Vec::new(), false)
+    }
+
+    fn ffi_aggregate(&self, ty: &str, stack: &mut Vec<String>, allow_array: bool) -> bool {
+        if is_array_ty(ty) && ty != "Array" {
+            if !allow_array {
+                return false;
+            }
+            let elem = array_elem(ty);
+            return ffi_direct(&elem) || self.ffi_aggregate(&elem, stack, true);
+        }
+        if ty.is_empty() || ty.contains('[') || ty.contains('(') {
+            return false;
+        }
+        if stack.iter().any(|name| name == ty) {
+            return false;
+        }
+        let Some(st) = self.env.find_struct(ty) else {
+            return false;
+        };
+        let fields = st.borrow().field_types.clone();
+        if fields.is_empty() {
+            return false;
+        }
+        stack.push(ty.to_string());
+        let ok = fields.iter().all(|field| {
+            ffi_direct(field) || self.ffi_aggregate(field, stack, allow_array)
+        });
+        stack.pop();
+        ok
     }
 
     fn check_fn(&mut self, func: &mut FnDecl, self_type: &str) {
@@ -4080,6 +4158,55 @@ fn preload_class(ty: &str) -> Option<String> {
     }
 }
 
+fn format_holes(fmt: &str) -> Result<usize, String> {
+    let chars: Vec<char> = fmt.chars().collect();
+    let mut i = 0;
+    let mut holes = 0usize;
+    while i < chars.len() {
+        if chars[i] == '{' {
+            if chars.get(i + 1) == Some(&'{') {
+                i += 2;
+                continue;
+            }
+            if chars.get(i + 1) == Some(&'}') {
+                holes += 1;
+                i += 2;
+                continue;
+            }
+            return Err("print! placeholder must be {}".to_string());
+        }
+        if chars[i] == '}' {
+            if chars.get(i + 1) == Some(&'}') {
+                i += 2;
+                continue;
+            }
+            return Err("print! has an unmatched '}'".to_string());
+        }
+        i += 1;
+    }
+    Ok(holes)
+}
+
+fn ffi_scalar(ty: &str) -> bool {
+    matches!(ty, "Int" | "Float" | "String" | "Ptr")
+}
+
+fn ffi_direct(ty: &str) -> bool {
+    ffi_scalar(ty) || ty == "Bool"
+}
+
+fn ffi_callback_type(ty: &str) -> bool {
+    if !is_fn_type(ty) {
+        return false;
+    }
+    let Some((params, ret)) = parse_fn_type(ty) else {
+        return false;
+    };
+    params.len() <= 4
+        && params.iter().all(|param| ffi_scalar(param))
+        && (ret.is_empty() || ret == "Void" || ffi_scalar(&ret))
+}
+
 fn known(ty: &str) -> bool {
     !ty.is_empty() && ty != "None" && ty != "Self" && ty != "Void"
 }
@@ -4091,6 +4218,7 @@ fn builtin_head(head: &str) -> bool {
             | "Float"
             | "String"
             | "Str"
+            | "Ptr"
             | "Bool"
             | "Void"
             | "Array"

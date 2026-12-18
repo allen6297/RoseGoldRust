@@ -152,6 +152,7 @@ impl Printer {
             &p.singletons,
             &p.class_names,
             &p.consts,
+            &p.macros,
             &p.trailing_comments,
             false,
         );
@@ -172,6 +173,7 @@ impl Printer {
         singletons: &[String],
         class_names: &[ClassName],
         consts: &[ConstDecl],
+        macros: &[MacroDecl],
         trailing: &[String],
         in_mod: bool,
     ) {
@@ -254,6 +256,11 @@ impl Printer {
                         self.const_decl(c);
                     }
                 }
+                ItemKind::Macro => {
+                    if let Some(m) = macros.get(it.index) {
+                        self.macro_decl(m);
+                    }
+                }
             }
         }
         if self.opts.keep_comments && !trailing.is_empty() {
@@ -314,6 +321,7 @@ impl Printer {
             &m.singletons,
             &m.class_names,
             &m.consts,
+            &m.macros,
             &m.trailing_comments,
             true,
         );
@@ -420,7 +428,7 @@ impl Printer {
         }
         if !func.return_type.is_empty() {
             self.write(": ");
-            self.write(&func.return_type);
+            self.write(&pretty_ty(&func.return_type));
         }
         self.write(" ");
         self.block_open();
@@ -437,7 +445,7 @@ impl Printer {
         }
         if !func.return_type.is_empty() {
             self.write(": ");
-            self.write(&func.return_type);
+            self.write(&pretty_ty(&func.return_type));
         }
     }
 
@@ -450,7 +458,7 @@ impl Printer {
             if let Some(ty) = func.param_types.get(i) {
                 if !ty.is_empty() {
                     self.write(": ");
-                    self.write(ty);
+                    self.write(&pretty_ty(ty));
                 }
             }
             if let Some(Some(def)) = func.param_defaults.get(i) {
@@ -522,6 +530,41 @@ impl Printer {
             }
         }
         self.write(");\n");
+    }
+
+    fn macro_decl(&mut self, m: &MacroDecl) {
+        self.pad();
+        self.write("macro ");
+        self.write(&m.name);
+        self.write(" {\n");
+        self.indent += 1;
+        for rule in &m.rules {
+            self.pad();
+            self.write("(");
+            for (i, part) in rule.parts.iter().enumerate() {
+                if i > 0 {
+                    self.write(", ");
+                }
+                match part {
+                    MacroPart::One { name, literal } => {
+                        self.write("$");
+                        self.write(name);
+                        self.write(if *literal { ":literal" } else { ":expr" });
+                    }
+                    MacroPart::Repeat { name, literal } => {
+                        self.write("$($");
+                        self.write(name);
+                        self.write(if *literal { ":literal" } else { ":expr" });
+                        self.write("),*");
+                    }
+                }
+            }
+            self.write(") = ");
+            self.expr(Some(&rule.template), 0);
+            self.write(";\n");
+        }
+        self.indent -= 1;
+        self.writeln("}");
     }
 
     fn const_decl(&mut self, c: &ConstDecl) {
@@ -1358,6 +1401,35 @@ impl Printer {
                 }
             }
             ExprKind::Null => self.write("null"),
+            ExprKind::Macro => {
+                self.write(&e.text);
+                self.write("!");
+                let (open, close) = match e.module.as_str() {
+                    "[" => ("[", "]"),
+                    "{" => ("{", "}"),
+                    _ => ("(", ")"),
+                };
+                self.write(open);
+                for (i, kid) in e.kids.iter().enumerate() {
+                    if i > 0 {
+                        self.write(", ");
+                    }
+                    self.expr(Some(kid), 0);
+                }
+                self.write(close);
+            }
+            ExprKind::Hole => {
+                self.write("$");
+                self.write(&e.text);
+                if e.boolean_value {
+                    self.write(":text");
+                }
+            }
+            ExprKind::Repeat => {
+                self.write("$($");
+                self.write(&e.text);
+                self.write("),*");
+            }
             ExprKind::Lambda => {
                 if let Some(func) = e.lambda.as_ref() {
                     self.fn_inline(func);
@@ -1484,6 +1556,27 @@ fn push_escaped(o: &mut String, s: &str, braces: bool) {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_a_macro_and_its_calls() {
+        let source = "macro twice($n:expr) = $n + $n;\nfn main(): Int {\n    var xs = vec![1, 2, 3];\n    print!(\"{} {}\", \"Ada\", 3);\n    assert!(1 > 0);\n    return twice!(len(xs));\n}\n";
+        let formatted = format_source(source, "macro.rg", &Options::default());
+        assert!(formatted.ok, "{}", formatted.message);
+        assert!(formatted.out.contains("macro twice {"));
+        assert!(formatted.out.contains("($n:expr) = $n + $n;"));
+        assert!(formatted.out.contains("twice!(len(xs))"));
+        assert!(formatted.out.contains("vec![1, 2, 3]"));
+        assert!(formatted.out.contains("print!(\"{} {}\", \"Ada\", 3)"));
+        assert!(formatted.out.contains("assert!(1 > 0)"));
+        let again = format_source(&formatted.out, "macro.rg", &Options::default());
+        assert!(again.ok, "{}", again.message);
+        assert_eq!(again.out, formatted.out);
+    }
+}
+
 fn float_fallback(n: f64) -> String {
     if n.is_nan() {
         return "NaN".to_string();
@@ -1501,4 +1594,23 @@ fn float_fallback(n: f64) -> String {
     } else {
         s
     }
+}
+
+fn pretty_ty(ty: &str) -> String {
+    let mut out = String::new();
+    let chars: Vec<char> = ty.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == ')' && i + 1 < chars.len() && chars[i + 1] == ':' {
+            out.push_str("):");
+            i += 2;
+            if i >= chars.len() || chars[i] != ' ' {
+                out.push(' ');
+            }
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
 }
