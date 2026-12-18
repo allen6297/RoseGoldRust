@@ -140,6 +140,52 @@ mod tests {
     }
 
     #[test]
+    fn derive_debug_on_struct_data_and_class() {
+        let diags = check_source(
+            "@derive(Debug)\nstruct Point { x: Int; y: Int; }\n@derive(Debug)\ndata Vec2 { x: Int; y: Int; }\n@derive(Debug)\nclass Flag { var on: Bool = false; var n: Int = 0; }\nfn main(): Int {\n    var p = Point { x: 1, y: 2 };\n    var v = Vec2 { x: 3, y: 4 };\n    var f = Flag { on: true, n: 5 };\n    print(p.debug());\n    print(v.debug());\n    print(f.debug());\n    return 0;\n}\n",
+            "derive.rg",
+        );
+        let errors: Vec<_> = diags.iter().filter(|d| d.severity == "error").collect();
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn derive_debug_covers_enum_parent_and_nested() {
+        let diags = check_source(
+            "@derive(Debug)\nstruct Point { x: Int; y: Int; }\n@derive(Debug)\nenum Move { Stay, Go(x: Int, y: Int), Note(String) }\n@derive(Debug)\nclass Widget { var id: Int = 0; }\n@derive(Debug)\nclass Button extends Widget { var on: Bool = false; }\nstruct Plain { label: String; }\n@derive(Debug)\nstruct Wrap { inner: Plain; at: Point; name: String; }\nfn main(): Int {\n    print(Move.Stay.debug());\n    print(Move.Go(3, 4).debug());\n    var b = Button { id: 7, on: true };\n    print(b.debug());\n    var p = Point { x: 1, y: 2 };\n    var w = Wrap { inner: Plain { label: \"x\" }, at: p, name: \"Ada\" };\n    print(w.debug());\n    print(p);\n    return 0;\n}\n",
+            "derive.rg",
+        );
+        let errors: Vec<_> = diags.iter().filter(|d| d.severity == "error").collect();
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn derive_rejects_unknown_and_misplaced() {
+        let unknown = check_source("@derive(Clone)\nstruct Point { x: Int; }\n", "derive.rg");
+        assert!(
+            unknown.iter().any(|d| d.message.contains("unknown derive 'Clone'")),
+            "{unknown:?}"
+        );
+        let placed = check_source("@derive(Debug)\nfn main(): Int { return 0; }\n", "derive.rg");
+        assert!(
+            placed
+                .iter()
+                .any(|d| d.message.contains("@derive applies to a struct, data, or class")),
+            "{placed:?}"
+        );
+    }
+
+    #[test]
+    fn user_derive_macro_overrides_the_builtin() {
+        let diags = check_source(
+            "macro derive($kind:expr, $name:literal, $($field:literal),*) = \"plain\";\n@derive(Debug)\nstruct Point { x: Int; y: Int; }\nfn main(): Int {\n    var p = Point { x: 1, y: 2 };\n    print(p.debug());\n    return 0;\n}\n",
+            "derive.rg",
+        );
+        let errors: Vec<_> = diags.iter().filter(|d| d.severity == "error").collect();
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
     fn extern_rejects_seventh_argument() {
         let diags = check_source(
             "extern c \"a.dll\" \"sum\" fn sum(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int): Int;\n",

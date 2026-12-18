@@ -293,6 +293,8 @@ pub struct StructDecl {
     pub signals: Vec<SignalDecl>,
     pub is_pub: bool,
     pub is_data: bool,
+    /// Names from `@derive(...)`, in order. `Debug` pastes a `debug` method.
+    pub derives: Vec<String>,
     pub span: Span,
 }
 
@@ -357,6 +359,8 @@ pub struct ClassDecl {
     pub is_pub: bool,
     pub is_abstract: bool,
     pub is_final: bool,
+    /// Names from `@derive(...)`, in order. `Debug` pastes a `debug` method.
+    pub derives: Vec<String>,
     /// Declared with `class_name`, so other scripts in the Godot project can name it.
     pub registered: bool,
     /// Classes declared in this class body. The outer script names one with `new Body`.
@@ -403,6 +407,9 @@ pub struct EnumDecl {
     pub name: String,
     pub variants: Vec<EnumVariant>,
     pub is_pub: bool,
+    /// Names from `@derive(...)`. `Debug` pastes a `debug` method.
+    pub derives: Vec<String>,
+    pub methods: Vec<FnDecl>,
     pub span: Span,
 }
 

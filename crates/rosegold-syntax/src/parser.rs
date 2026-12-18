@@ -12,10 +12,15 @@ struct FnAttrs {
     is_ufcs: bool,
     is_optional: bool,
     is_onready: bool,
+    derives: Vec<String>,
 }
 
 impl FnAttrs {
     fn any(&self) -> bool {
+        self.other() || !self.derives.is_empty()
+    }
+
+    fn other(&self) -> bool {
         self.is_test
             || self.is_deprecated
             || self.is_constexpr
@@ -149,6 +154,7 @@ fn blank_struct(name: &str, span: Span) -> StructDecl {
         signals: Vec::new(),
         is_pub: true,
         is_data: false,
+        derives: Vec::new(),
         span,
     }
 }
@@ -1267,6 +1273,8 @@ impl Parser {
             name: name.text,
             variants: Vec::new(),
             is_pub: true,
+            derives: Vec::new(),
+            methods: Vec::new(),
             span: enum_tok.span,
         };
         if self.match_tok(Tok::LArrow) {
@@ -1355,6 +1363,7 @@ impl Parser {
         is_pub: bool,
         abstract_method: bool,
     ) -> Result<FnDecl, ParseError> {
+        self.forbid_derives(attrs);
         let is_async = self.match_tok(Tok::Async);
         let fn_tok = self.expect(Tok::Function, "expected 'fn'")?;
         let name = self.expect(Tok::Identifier, "expected function name")?;
@@ -1463,9 +1472,36 @@ impl Parser {
             "ufcs" => attrs.is_ufcs = true,
             "optional" => attrs.is_optional = true,
             "onready" => attrs.is_onready = true,
+            "derive" => self.parse_derive(attrs)?,
             other => self.error_note(&format!("unknown attribute @{other}")),
         }
         Ok(true)
+    }
+
+    fn parse_derive(&mut self, attrs: &mut FnAttrs) -> Result<(), ParseError> {
+        self.expect(Tok::LParen, "expected '(' after @derive")?;
+        if self.check(Tok::RParen) {
+            self.error_note("@derive needs a name");
+        }
+        while !self.check(Tok::RParen) && !self.check(Tok::Eof) {
+            let name = self.expect(Tok::Identifier, "expected derive name")?;
+            if attrs.derives.iter().any(|prev| prev == &name.text) {
+                self.error_note(&format!("duplicate derive '{}'", name.text));
+            } else {
+                attrs.derives.push(name.text);
+            }
+            if !self.match_tok(Tok::Comma) {
+                break;
+            }
+        }
+        self.expect(Tok::RParen, "expected ')' after @derive")?;
+        Ok(())
+    }
+
+    fn forbid_derives(&mut self, attrs: &FnAttrs) {
+        if !attrs.derives.is_empty() {
+            self.error_note("@derive applies to a struct, data, or class");
+        }
     }
 
     fn reject_method_attrs(&mut self, attrs: &FnAttrs) {
@@ -1771,6 +1807,7 @@ impl Parser {
         if prefix.attrs.is_onready {
             self.error_note("@onready applies to a class var");
         }
+        self.forbid_derives(&prefix.attrs);
         let field = self.expect(Tok::Identifier, "expected field name")?;
         let ty = self.parse_optional_type()?;
         self.expect(Tok::Semi, "expected ';'")?;
@@ -1987,6 +2024,7 @@ impl Parser {
             is_pub: true,
             is_abstract: false,
             is_final: false,
+            derives: Vec::new(),
             registered,
             classes: Vec::new(),
             span: class_tok.span,
@@ -2231,10 +2269,11 @@ impl Parser {
             if prefix.is_static {
                 self.error_note("static applies to fn");
             }
-            if prefix.attrs.any() {
+            if prefix.attrs.other() {
                 self.error_note("attributes cannot apply to class");
             }
             let mut nested = self.parse_class()?;
+            nested.derives = prefix.attrs.derives.clone();
             nested.is_abstract = prefix.is_abstract;
             nested.is_final = prefix.is_final;
             if prefix.saw_vis {
@@ -2250,6 +2289,7 @@ impl Parser {
         if prefix.attrs.fn_like() {
             self.error_note("attributes cannot apply to field");
         }
+        self.forbid_derives(&prefix.attrs);
         self.expect(Tok::Variable, "expected 'var'")?;
         let field_tok = self.expect(Tok::Identifier, "expected field name")?;
         let mut field = ClassField {
@@ -2714,10 +2754,12 @@ impl Parser {
             self.reject_protected(is_protected, kind);
             let mut decl = self.parse_struct(is_data)?;
             decl.is_pub = is_pub;
+            decl.derives = attrs.derives.clone();
             return Ok((Decl::Struct(decl), Vec::new()));
         }
         if self.class_name_is_stmt() {
             self.reject_item_attrs(attrs, "class_name");
+            self.forbid_derives(attrs);
             self.reject_class_mods(is_abstract, is_final, "class_name");
             self.reject_protected(is_protected, "class_name");
             let tok = self.expect(Tok::Identifier, "expected 'class_name'")?;
@@ -2749,11 +2791,13 @@ impl Parser {
             decl.is_pub = is_pub;
             decl.is_abstract = is_abstract;
             decl.is_final = is_final;
+            decl.derives = attrs.derives.clone();
             decl.shape.is_pub = is_pub;
             return Ok((Decl::Class(decl), Vec::new()));
         }
         if self.check(Tok::Trait) {
             self.reject_item_attrs(attrs, "trait");
+            self.forbid_derives(attrs);
             self.reject_class_mods(is_abstract, is_final, "trait");
             self.reject_protected(is_protected, "trait");
             let mut decl = self.parse_trait()?;
@@ -2766,6 +2810,7 @@ impl Parser {
             self.reject_protected(is_protected, "enum");
             let mut decl = self.parse_enum()?;
             decl.is_pub = is_pub;
+            decl.derives = attrs.derives.clone();
             return Ok((Decl::Enum(decl), Vec::new()));
         }
         if self.check(Tok::Implements) {

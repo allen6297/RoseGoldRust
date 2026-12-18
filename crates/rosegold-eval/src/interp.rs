@@ -358,6 +358,8 @@ pub struct Interp {
     compiled: HashMap<String, Option<Rc<BcFn>>>,
     pub(crate) ffi: crate::ffi::Cache,
     calls: Vec<RgFrame>,
+    /// Struct and array pointers already being printed by `debug`.
+    debug_stack: Vec<usize>,
 }
 
 pub fn run_source(source: &str, path: &str, argv: &[String]) -> Outcome {
@@ -804,7 +806,7 @@ fn is_host(name: &str) -> bool {
 fn skip_capture(name: &str) -> bool {
     matches!(
         name,
-        "print" | "len" | "assert" | "__fmt" | "__assert" | "argv" | "argv_len" | "super"
+        "print" | "len" | "assert" | "__fmt" | "__assert" | "__debug" | "argv" | "argv_len" | "super"
     )
 }
 
@@ -832,7 +834,41 @@ fn fut_key(fut: &Rc<RefCell<FutureData>>) -> usize {
     Rc::as_ptr(fut) as usize
 }
 
-fn format_with(fmt: &str, args: &[Value]) -> Result<String, String> {
+fn quote_debug(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn debug_ptr(value: &Value) -> Option<usize> {
+    match value {
+        Value::Struct(rec) => Some(Rc::as_ptr(rec) as usize),
+        Value::Array(items) => Some(Rc::as_ptr(items) as usize),
+        Value::Map(dict) => Some(Rc::as_ptr(dict) as usize),
+        _ => None,
+    }
+}
+
+fn debug_cycle(value: &Value) -> String {
+    match value {
+        Value::Struct(rec) => format!("{} {{ ... }}", rec.borrow().name),
+        Value::Array(_) => "[...]".to_string(),
+        Value::Map(_) => "{...}".to_string(),
+        _ => "...".to_string(),
+    }
+}
+
+fn format_with(fmt: &str, args: &[String]) -> Result<String, String> {
     let chars: Vec<char> = fmt.chars().collect();
     let mut out = String::new();
     let mut i = 0;
@@ -852,7 +888,7 @@ fn format_with(fmt: &str, args: &[Value]) -> Result<String, String> {
             let Some(arg) = args.get(n) else {
                 return Err("print! format is missing a value".to_string());
             };
-            out.push_str(&arg.to_print());
+            out.push_str(arg);
             n += 1;
             i += 2;
             continue;
@@ -910,6 +946,7 @@ impl Interp {
             compiled,
             ffi: crate::ffi::Cache::default(),
             calls: Vec::new(),
+            debug_stack: Vec::new(),
         }
     }
 
@@ -1939,6 +1976,12 @@ impl Interp {
             let ty = rec.borrow().name.clone();
             return self.invoke_type_method(obj, &ty, name, args, line, col);
         }
+        if let Value::Enum { ty, .. } = &obj {
+            let ty = ty.clone();
+            if self.checker.lookup_method(&ty, name).1.is_some() {
+                return self.invoke_type_method(obj, &ty, name, args, line, col);
+            }
+        }
         if matches!(
             obj,
             Value::Array(_) | Value::String(_) | Value::Map(_) | Value::Future(_)
@@ -2283,6 +2326,178 @@ impl Interp {
         self.call_user(&decl, args, line, col, None, None)
     }
 
+    fn has_debug(&self, value: &Value) -> bool {
+        let ty = value.type_name();
+        !ty.is_empty() && self.checker.lookup_method(&ty, "debug").1.is_some()
+    }
+
+    fn call_debug(&mut self, value: &Value, line: u32, col: u32) -> Result<String, Halt> {
+        let ty = value.type_name();
+        let Some(func) = self.checker.lookup_method(&ty, "debug").1 else {
+            return Ok(value.to_print());
+        };
+        match self.call_user(&func, vec![value.clone()], line, col, None, None)? {
+            Value::String(text) => Ok(text),
+            other => Ok(other.to_print()),
+        }
+    }
+
+    fn debug_text(&mut self, value: &Value, line: u32, col: u32) -> Result<String, Halt> {
+        if let Some(key) = debug_ptr(value) {
+            if self.debug_stack.contains(&key) {
+                return Ok(debug_cycle(value));
+            }
+        }
+        if self.has_debug(value) {
+            return self.call_debug(value, line, col);
+        }
+        self.debug_plain(value, line, col)
+    }
+
+    fn debug_plain(&mut self, value: &Value, line: u32, col: u32) -> Result<String, Halt> {
+        match value {
+            Value::String(text) => Ok(quote_debug(text)),
+            Value::Array(items) => {
+                let key = Rc::as_ptr(items) as usize;
+                if self.debug_stack.contains(&key) {
+                    return Ok("[...]".to_string());
+                }
+                self.debug_stack.push(key);
+                let items = items.borrow().clone();
+                let mut parts = String::new();
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        parts.push_str(", ");
+                    }
+                    match self.debug_text(item, line, col) {
+                        Ok(shown) => parts.push_str(&shown),
+                        Err(err) => {
+                            self.debug_stack.pop();
+                            return Err(err);
+                        }
+                    }
+                }
+                self.debug_stack.pop();
+                Ok(format!("[{parts}]"))
+            }
+            Value::Struct(rec) => {
+                let key = Rc::as_ptr(rec) as usize;
+                if self.debug_stack.contains(&key) {
+                    return Ok(format!("{} {{ ... }}", rec.borrow().name));
+                }
+                self.debug_stack.push(key);
+                let name = rec.borrow().name.clone();
+                let pairs: Vec<(String, Value)> = {
+                    let rec = rec.borrow();
+                    rec.order
+                        .iter()
+                        .filter_map(|field| {
+                            rec.fields.get(field).map(|v| (field.clone(), v.clone()))
+                        })
+                        .collect()
+                };
+                let mut parts = String::new();
+                for (field, field_value) in pairs {
+                    let shown = match self.debug_text(&field_value, line, col) {
+                        Ok(shown) => shown,
+                        Err(err) => {
+                            self.debug_stack.pop();
+                            return Err(err);
+                        }
+                    };
+                    if !parts.is_empty() {
+                        parts.push_str(", ");
+                    }
+                    parts.push_str(&field);
+                    parts.push_str(": ");
+                    parts.push_str(&shown);
+                }
+                self.debug_stack.pop();
+                if parts.is_empty() {
+                    Ok(format!("{name} {{}}"))
+                } else {
+                    Ok(format!("{name} {{ {parts} }}"))
+                }
+            }
+            Value::Enum { ty, variant, payload } => {
+                self.format_enum(ty, variant, payload, line, col)
+            }
+            Value::Map(dict) => {
+                let key = Rc::as_ptr(dict) as usize;
+                if self.debug_stack.contains(&key) {
+                    return Ok("{...}".to_string());
+                }
+                self.debug_stack.push(key);
+                let pairs: Vec<(String, Value)> = {
+                    let dict = dict.borrow();
+                    dict.order
+                        .iter()
+                        .filter_map(|name| {
+                            dict.fields.get(name).map(|v| (name.clone(), v.clone()))
+                        })
+                        .collect()
+                };
+                let mut parts = String::new();
+                for (name, field_value) in pairs {
+                    let shown = match self.debug_text(&field_value, line, col) {
+                        Ok(shown) => shown,
+                        Err(err) => {
+                            self.debug_stack.pop();
+                            return Err(err);
+                        }
+                    };
+                    if !parts.is_empty() {
+                        parts.push_str(", ");
+                    }
+                    parts.push('"');
+                    parts.push_str(&name);
+                    parts.push_str("\": ");
+                    parts.push_str(&shown);
+                }
+                self.debug_stack.pop();
+                Ok(format!("{{{parts}}}"))
+            }
+            _ => Ok(value.to_print()),
+        }
+    }
+
+    fn format_enum(
+        &mut self,
+        ty: &str,
+        variant: &str,
+        payload: &[Value],
+        line: u32,
+        col: u32,
+    ) -> Result<String, Halt> {
+        let field_names = self
+            .checker
+            .find_enum(ty)
+            .and_then(|en| {
+                en.variants
+                    .iter()
+                    .find(|v| v.name == variant)
+                    .map(|v| v.field_names.clone())
+            })
+            .unwrap_or_default();
+        if payload.is_empty() {
+            return Ok(format!("{ty}.{variant}"));
+        }
+        let mut parts = String::new();
+        for (i, item) in payload.iter().enumerate() {
+            if i > 0 {
+                parts.push_str(", ");
+            }
+            let shown = self.debug_text(item, line, col)?;
+            let name = field_names.get(i).map(String::as_str).unwrap_or("");
+            if !name.is_empty() {
+                parts.push_str(name);
+                parts.push_str(": ");
+            }
+            parts.push_str(&shown);
+        }
+        Ok(format!("{ty}.{variant}({parts})"))
+    }
+
     fn call_builtin(
         &mut self,
         module: &str,
@@ -2297,7 +2512,12 @@ impl Interp {
                 if i > 0 {
                     parts.push(' ');
                 }
-                parts.push_str(&arg.to_print());
+                let shown = if self.has_debug(arg) {
+                    self.call_debug(arg, line, col)?
+                } else {
+                    arg.to_print()
+                };
+                parts.push_str(&shown);
             }
             parts.push('\n');
             self.emit(&parts);
@@ -2310,12 +2530,94 @@ impl Interp {
             let Value::String(fmt) = &args[0] else {
                 return Err(self.runtime("print! format string must be a literal", line, col));
             };
-            let text = match format_with(fmt, &args[1..]) {
+            let fmt = fmt.clone();
+            let mut shown = Vec::with_capacity(args.len().saturating_sub(1));
+            for arg in args.iter().skip(1) {
+                let text = if self.has_debug(arg) {
+                    self.call_debug(arg, line, col)?
+                } else {
+                    arg.to_print()
+                };
+                shown.push(text);
+            }
+            let text = match format_with(&fmt, &shown) {
                 Ok(text) => text,
                 Err(msg) => return Err(self.runtime(&msg, line, col)),
             };
             self.emit(&format!("{text}\n"));
             return Ok(Value::Void);
+        }
+        if module.is_empty() && name == "__debug" {
+            if args.len() < 2 {
+                return Err(self.runtime("debug needs a value and a type name", line, col));
+            }
+            let Value::String(ty) = &args[1] else {
+                return Err(self.runtime("debug type name must be a string", line, col));
+            };
+            let ty = ty.clone();
+            let value = args[0].clone();
+            let text = match &value {
+                Value::Struct(rec) => {
+                    let key = Rc::as_ptr(rec) as usize;
+                    if self.debug_stack.contains(&key) {
+                        format!("{ty} {{ ... }}")
+                    } else {
+                        self.debug_stack.push(key);
+                        let mut pairs = Vec::new();
+                        for arg in args.iter().skip(2) {
+                            let Value::String(field) = arg else {
+                                self.debug_stack.pop();
+                                return Err(self.runtime(
+                                    "debug field name must be a string",
+                                    line,
+                                    col,
+                                ));
+                            };
+                            let rec = rec.borrow();
+                            let Some(field_value) = rec.fields.get(field).cloned() else {
+                                continue;
+                            };
+                            drop(rec);
+                            pairs.push((field.clone(), field_value));
+                        }
+                        let mut parts = String::new();
+                        for (field, field_value) in pairs {
+                            let shown = match self.debug_text(&field_value, line, col) {
+                                Ok(shown) => shown,
+                                Err(err) => {
+                                    self.debug_stack.pop();
+                                    return Err(err);
+                                }
+                            };
+                            if !parts.is_empty() {
+                                parts.push_str(", ");
+                            }
+                            parts.push_str(&field);
+                            parts.push_str(": ");
+                            parts.push_str(&shown);
+                        }
+                        self.debug_stack.pop();
+                        if parts.is_empty() {
+                            format!("{ty} {{}}")
+                        } else {
+                            format!("{ty} {{ {parts} }}")
+                        }
+                    }
+                }
+                Value::Enum { variant, payload, .. } => {
+                    let variant = variant.clone();
+                    let payload = payload.clone();
+                    self.format_enum(&ty, &variant, &payload, line, col)?
+                }
+                _ => {
+                    return Err(self.runtime(
+                        "debug needs a struct, data, class, or enum",
+                        line,
+                        col,
+                    ));
+                }
+            };
+            return Ok(Value::String(text));
         }
         if module.is_empty() && name == "__assert" {
             if args.len() != 2 {

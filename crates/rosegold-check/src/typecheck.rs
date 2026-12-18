@@ -783,6 +783,7 @@ impl<'a> TypeChecker<'a> {
             "len" | "argv_len" => return "Int".into(),
             "argv" => return "String".into(),
             "print" | "assert" | "__fmt" | "__assert" => return "Void".into(),
+            "__debug" => return "String".into(),
             "preload" if crate::checker::godot_project(&self.env.file) => {
                 return self.preload_type(e);
             }
@@ -803,6 +804,7 @@ impl<'a> TypeChecker<'a> {
             "len" | "argv_len" => return "Int".into(),
             "argv" => return "String".into(),
             "print" | "assert" | "__fmt" | "__assert" => return "Void".into(),
+            "__debug" => return "String".into(),
             _ => {}
         }
         if let Some(fn_) = self.env.find_local_fn(name) {
@@ -1899,6 +1901,7 @@ impl<'a> TypeChecker<'a> {
                 self.check_arity("__assert", 2, n, e.span.line, e.span.col);
                 return;
             }
+            "__debug" => return,
             "len" => {
                 self.check_arity("len", 1, n, e.span.line, e.span.col);
                 if n == 1 {

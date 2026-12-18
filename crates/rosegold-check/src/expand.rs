@@ -2,13 +2,20 @@
 //!
 //! A rule is `($name:expr, $($item:expr),*) = template;`. `$name` pastes the
 //! expression, `$name:text` pastes its source as a string, and `$($name),*`
-//! repeats. `vec`, `print`, and `assert` are built in with that same form.
+//! repeats. `vec`, `print`, `assert`, and `derive` are built in with that same
+//! form. A user macro of the same name replaces the builtin.
+//!
+//! `@derive(Debug)` on a struct, data, class, or enum is a `derive!` call whose
+//! arguments are the trait, the type name, and the field or variant names:
+//! `($kind:expr, $name:literal, $($field:literal),*)`. The builtin pastes
+//! `debug(): String`. A class includes fields inherited from its parents.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use crate::types::type_head;
 use rosegold_syntax::{
-    ClassDecl, ConstDecl, Diagnostic, Expr, ExprKind, FnDecl, ImplDecl, MacroDecl, MacroPart,
-    MacroRule, ModDecl, Program, Stmt, StructDecl,
+    ClassDecl, ConstDecl, Diagnostic, EnumDecl, Expr, ExprKind, FnDecl, ImplDecl, MacroDecl,
+    MacroPart, MacroRule, ModDecl, Program, Span, Stmt, StmtKind, StructDecl,
 };
 
 #[derive(Clone)]
@@ -26,6 +33,7 @@ pub fn expand(program: &mut Program, file: &str) -> Vec<Diagnostic> {
         &mut program.classes,
         &mut program.impls,
         &mut program.consts,
+        &mut program.enums,
         &mut program.mods,
         file,
         &mut diags,
@@ -40,6 +48,7 @@ fn expand_items(
     classes: &mut [ClassDecl],
     impls: &mut [ImplDecl],
     consts: &mut [ConstDecl],
+    enums: &mut [EnumDecl],
     mods: &mut [ModDecl],
     file: &str,
     diags: &mut Vec<Diagnostic>,
@@ -51,9 +60,31 @@ fn expand_items(
         for func in &mut st.methods {
             expand_fn(func, macros, file, diags);
         }
+        let fields = st.fields.clone();
+        let derives = st.derives.clone();
+        let name = st.name.clone();
+        let span = st.span;
+        apply_derives(&name, &fields, &derives, span, &mut st.methods, macros, file, diags);
     }
+    let shapes = class_shapes(classes);
     for class in classes.iter_mut() {
-        expand_class(class, macros, file, diags);
+        expand_class(class, &shapes, macros, file, diags);
+    }
+    for en in enums.iter_mut() {
+        let variants: Vec<String> = en.variants.iter().map(|v| v.name.clone()).collect();
+        let derives = en.derives.clone();
+        let name = en.name.clone();
+        let span = en.span;
+        apply_derives(
+            &name,
+            &variants,
+            &derives,
+            span,
+            &mut en.methods,
+            macros,
+            file,
+            diags,
+        );
     }
     for im in impls.iter_mut() {
         for func in &mut im.methods {
@@ -75,6 +106,7 @@ fn expand_items(
             &mut module.classes,
             &mut module.impls,
             &mut module.consts,
+            &mut module.enums,
             &mut module.mods,
             file,
             diags,
@@ -82,7 +114,65 @@ fn expand_items(
     }
 }
 
-fn expand_class(class: &mut ClassDecl, macros: &[MacroDecl], file: &str, diags: &mut Vec<Diagnostic>) {
+struct ClassFields {
+    parent: String,
+    fields: Vec<String>,
+}
+
+fn class_shapes(classes: &[ClassDecl]) -> HashMap<String, ClassFields> {
+    let mut map = HashMap::new();
+    collect_class_shapes(classes, &mut map);
+    map
+}
+
+fn collect_class_shapes(classes: &[ClassDecl], map: &mut HashMap<String, ClassFields>) {
+    for class in classes {
+        map.insert(
+            class.name.clone(),
+            ClassFields {
+                parent: type_head(&class.parent),
+                fields: class.fields.iter().map(|field| field.name.clone()).collect(),
+            },
+        );
+        collect_class_shapes(&class.classes, map);
+    }
+}
+
+fn fields_with_parents(name: &str, shapes: &HashMap<String, ClassFields>) -> Vec<String> {
+    let mut chain = Vec::new();
+    let mut seen = HashSet::new();
+    let mut current = name.to_string();
+    while seen.insert(current.clone()) {
+        let Some(shape) = shapes.get(&current) else {
+            break;
+        };
+        chain.push(current.clone());
+        if shape.parent.is_empty() {
+            break;
+        }
+        current = shape.parent.clone();
+    }
+    let mut fields = Vec::new();
+    for ty in chain.iter().rev() {
+        let Some(shape) = shapes.get(ty) else {
+            continue;
+        };
+        for field in &shape.fields {
+            if !fields.iter().any(|name| name == field) {
+                fields.push(field.clone());
+            }
+        }
+    }
+    fields
+}
+
+fn expand_class(
+    class: &mut ClassDecl,
+    shapes: &HashMap<String, ClassFields>,
+    macros: &[MacroDecl],
+    file: &str,
+    diags: &mut Vec<Diagnostic>,
+) {
     for field in &mut class.fields {
         if let Some(value) = &mut field.default_value {
             expand_expr(value, macros, file, diags, 0);
@@ -108,11 +198,16 @@ fn expand_class(class: &mut ClassDecl, macros: &[MacroDecl], file: &str, diags: 
         }
     }
     for child in &mut class.classes {
-        expand_class(child, macros, file, diags);
+        expand_class(child, shapes, macros, file, diags);
     }
     for func in &mut class.shape.methods {
         expand_fn(func, macros, file, diags);
     }
+    let fields = fields_with_parents(&class.name, shapes);
+    let derives = class.derives.clone();
+    let name = class.name.clone();
+    let span = class.span;
+    apply_derives(&name, &fields, &derives, span, &mut class.methods, macros, file, diags);
 }
 
 fn expand_fn(func: &mut FnDecl, macros: &[MacroDecl], file: &str, diags: &mut Vec<Diagnostic>) {
@@ -346,6 +441,23 @@ fn builtin_rules(name: &str) -> Option<Vec<MacroRule>> {
             }],
             assert_template(),
         )]),
+        "derive" => Some(vec![rule(
+            vec![
+                MacroPart::One {
+                    name: "kind".into(),
+                    literal: false,
+                },
+                MacroPart::One {
+                    name: "name".into(),
+                    literal: true,
+                },
+                MacroPart::Repeat {
+                    name: "field".into(),
+                    literal: true,
+                },
+            ],
+            debug_template(),
+        )]),
         _ => None,
     }
 }
@@ -382,6 +494,97 @@ fn call_repeat(func: &str, first: &str, rest: &str) -> Expr {
     expr
 }
 
+fn apply_derives(
+    type_name: &str,
+    fields: &[String],
+    derives: &[String],
+    span: Span,
+    methods: &mut Vec<FnDecl>,
+    macros: &[MacroDecl],
+    file: &str,
+    diags: &mut Vec<Diagnostic>,
+) {
+    if derives.is_empty() {
+        return;
+    }
+    let user = macros.iter().any(|decl| decl.name == "derive");
+    for trait_name in derives {
+        if !user && trait_name != "Debug" {
+            diags.push(error_at(
+                file,
+                span,
+                format!("unknown derive '{trait_name}'"),
+            ));
+            continue;
+        }
+        if methods.iter().any(|method| method.name == "debug") {
+            diags.push(error_at(
+                file,
+                span,
+                format!("{type_name} already has a method 'debug'"),
+            ));
+            continue;
+        }
+        let call = derive_call(trait_name, type_name, fields, span);
+        match paste(&call, macros) {
+            Ok(expr) => {
+                let mut func = FnDecl::new("debug", span);
+                func.generated = true;
+                func.return_type = "String".to_string();
+                func.params.push("self".to_string());
+                func.param_types.push(String::new());
+                func.param_defaults.push(None);
+                let mut stmt = Stmt::new(StmtKind::Return, span);
+                stmt.expr = Some(expr);
+                stmt.has_expr = true;
+                func.body.push(stmt);
+                expand_fn(&mut func, macros, file, diags);
+                methods.push(func);
+            }
+            Err(msg) => {
+                let msg = if msg.contains("no matching pattern") {
+                    format!("@derive({trait_name}) does not match macro derive")
+                } else {
+                    msg
+                };
+                diags.push(error_at(file, span, msg));
+            }
+        }
+    }
+}
+
+fn derive_call(trait_name: &str, type_name: &str, fields: &[String], span: Span) -> Expr {
+    let mut call = Expr::new(ExprKind::Macro, span);
+    call.text = "derive".to_string();
+    call.module = "(".to_string();
+    let mut trait_expr = Expr::new(ExprKind::Var, span);
+    trait_expr.text = trait_name.to_string();
+    call.kids.push(trait_expr);
+    call.names.push(trait_name.to_string());
+    let mut name = Expr::new(ExprKind::String, span);
+    name.text = type_name.to_string();
+    call.kids.push(name);
+    call.names.push(format!("\"{type_name}\""));
+    for field in fields {
+        let mut lit = Expr::new(ExprKind::String, span);
+        lit.text = field.clone();
+        call.kids.push(lit);
+        call.names.push(format!("\"{field}\""));
+    }
+    call
+}
+
+fn debug_template() -> Expr {
+    let mut expr = Expr::new(ExprKind::Call, Span::default());
+    expr.text = "__debug".to_string();
+    let mut self_var = Expr::new(ExprKind::Var, Span::default());
+    self_var.text = "self".to_string();
+    expr.kids.push(self_var);
+    expr.kids.push(hole("name", false));
+    expr.kids.push(repeat("field"));
+    expr
+}
+
 fn assert_template() -> Expr {
     let mut expr = Expr::new(ExprKind::Call, rosegold_syntax::Span::default());
     expr.text = "__assert".to_string();
@@ -395,5 +598,9 @@ fn dummy(expr: &Expr) -> Expr {
 }
 
 fn error(file: &str, expr: &Expr, msg: impl Into<String>) -> Diagnostic {
-    Diagnostic::new(file, expr.span.line, expr.span.col, "error", msg, "")
+    error_at(file, expr.span, msg)
+}
+
+fn error_at(file: &str, span: Span, msg: impl Into<String>) -> Diagnostic {
+    Diagnostic::new(file, span.line, span.col, "error", msg, "")
 }

@@ -1157,6 +1157,16 @@ impl Checker {
                     1,
                 );
             }
+            for method in &e.methods {
+                let mut method = method.clone();
+                method.module = mod_name.to_string();
+                stamp(&mut method, at_file);
+                self.type_methods
+                    .borrow_mut()
+                    .entry(e.name.clone())
+                    .or_default()
+                    .insert(method.name.clone(), Rc::new(method));
+            }
             if m.is_none() || !from_mod || e.is_pub {
                 if let Some(m) = m {
                     m.borrow_mut()
@@ -2429,6 +2439,34 @@ impl Checker {
         done.insert(name.to_string());
     }
 
+    fn refresh_derived_fields(&self) {
+        let types: Vec<(String, Vec<String>)> = self
+            .all_types
+            .borrow()
+            .iter()
+            .map(|(name, st)| (name.clone(), st.borrow().fields.clone()))
+            .collect();
+        for (name, fields) in types {
+            let current = self
+                .type_methods
+                .borrow()
+                .get(&name)
+                .and_then(|methods| methods.get("debug"))
+                .cloned();
+            let Some(current) = current else {
+                continue;
+            };
+            let Some(next) = widen_debug(&current, &fields) else {
+                continue;
+            };
+            self.type_methods
+                .borrow_mut()
+                .entry(name)
+                .or_default()
+                .insert("debug".to_string(), Rc::new(next));
+        }
+    }
+
     fn apply_inheritance(&self) {
         let mut done = HashSet::new();
         let mut stack = Vec::new();
@@ -2437,6 +2475,7 @@ impl Checker {
         for name in names {
             self.flatten_type(&name, &mut stack, &mut done);
         }
+        self.refresh_derived_fields();
     }
 
     fn check_trait_impls(&self) {
@@ -2984,6 +3023,39 @@ fn fold_int(e: &Expr) -> Option<i64> {
         }
         _ => None,
     }
+}
+
+fn widen_debug(func: &FnDecl, fields: &[String]) -> Option<FnDecl> {
+    if !func.generated || func.name != "debug" {
+        return None;
+    }
+    let stmt = func.body.first()?;
+    if stmt.kind != StmtKind::Return {
+        return None;
+    }
+    let expr = stmt.expr.as_ref()?;
+    if expr.kind != ExprKind::Call || expr.text != "__debug" || expr.kids.len() < 2 {
+        return None;
+    }
+    let mut names = Vec::new();
+    for kid in expr.kids.iter().skip(2) {
+        if kid.kind != ExprKind::String {
+            return None;
+        }
+        names.push(kid.text.clone());
+    }
+    if fields.len() <= names.len() || !fields.ends_with(names.as_slice()) {
+        return None;
+    }
+    let mut next = func.clone();
+    let call = next.body[0].expr.as_mut()?;
+    call.kids.truncate(2);
+    for field in fields {
+        let mut lit = Expr::new(ExprKind::String, call.span);
+        lit.text = field.clone();
+        call.kids.push(lit);
+    }
+    Some(next)
 }
 
 fn shape_of(c: &ClassDecl) -> StructDecl {

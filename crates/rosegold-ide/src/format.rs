@@ -580,7 +580,23 @@ impl Printer {
         self.write(";\n");
     }
 
+    fn derives(&mut self, names: &[String]) {
+        if names.is_empty() {
+            return;
+        }
+        self.pad();
+        self.write("@derive(");
+        for (i, name) in names.iter().enumerate() {
+            if i > 0 {
+                self.write(", ");
+            }
+            self.write(name);
+        }
+        self.write(")\n");
+    }
+
     fn struct_decl(&mut self, s: &StructDecl, in_mod: bool) {
+        self.derives(&s.derives);
         self.pad();
         self.item_vis(s.is_pub, in_mod);
         self.write(if s.is_data { "data " } else { "struct " });
@@ -622,6 +638,9 @@ impl Printer {
             self.signal(sig, false);
         }
         for m in &s.methods {
+            if m.generated {
+                continue;
+            }
             self.line();
             self.fn_item(m, false);
         }
@@ -630,6 +649,7 @@ impl Printer {
     }
 
     fn class_decl(&mut self, c: &ClassDecl, in_mod: bool) {
+        self.derives(&c.derives);
         self.pad();
         if c.is_abstract {
             self.write("abstract ");
@@ -859,6 +879,7 @@ impl Printer {
     }
 
     fn enum_decl(&mut self, e: &EnumDecl, in_mod: bool) {
+        self.derives(&e.derives);
         self.pad();
         self.item_vis(e.is_pub, in_mod);
         self.write("enum ");
@@ -1572,6 +1593,26 @@ mod tests {
         assert!(formatted.out.contains("print!(\"{} {}\", \"Ada\", 3)"));
         assert!(formatted.out.contains("assert!(1 > 0)"));
         let again = format_source(&formatted.out, "macro.rg", &Options::default());
+        assert!(again.ok, "{}", again.message);
+        assert_eq!(again.out, formatted.out);
+    }
+}
+
+#[cfg(test)]
+mod derive_tests {
+    use super::*;
+
+    #[test]
+    fn formats_derive_on_struct_data_and_class() {
+        let source = "@derive(Debug)\nstruct Point { x: Int; y: Int; }\n@derive(Debug)\ndata Vec2 { x: Int; y: Int; }\n@derive(Debug)\nclass Flag {\n    var on: Bool = false;\n    var n: Int = 0;\n}\n@derive(Debug)\nenum Move {\n    Stay,\n    Go(x: Int, y: Int),\n    Note(String)\n}\n";
+        let formatted = format_source(source, "derive.rg", &Options::default());
+        assert!(formatted.ok, "{}", formatted.message);
+        assert!(formatted.out.contains("@derive(Debug)\nstruct Point"));
+        assert!(formatted.out.contains("@derive(Debug)\ndata Vec2"));
+        assert!(formatted.out.contains("@derive(Debug)\nclass Flag"));
+        assert!(formatted.out.contains("@derive(Debug)\nenum Move"));
+        assert!(!formatted.out.contains("fn debug"));
+        let again = format_source(&formatted.out, "derive.rg", &Options::default());
         assert!(again.ok, "{}", again.message);
         assert_eq!(again.out, formatted.out);
     }
