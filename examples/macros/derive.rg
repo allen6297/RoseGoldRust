@@ -1,6 +1,7 @@
 // @derive(Debug) pastes debug(): String from the type's fields.
 // @derive(Clone) pastes clone(): T. @derive(Eq) pastes eq(other: T): Bool.
 // Both use the fields, including fields inherited by a class.
+// clone() also copies a nested struct, data, class, or enum that has no clone().
 @derive(Debug, Clone, Eq)
 struct Point { x: Int; y: Int; }
 
@@ -24,6 +25,9 @@ class Widget { var id: Int = 0; }
 class Button extends Widget { var on: Bool = false; }
 
 struct Plain { label: String; }
+
+@derive(Clone)
+struct Bag { plain: Plain; at: Point; }
 
 @derive(Debug)
 struct Wrap { inner: Plain; at: Point; name: String; }
@@ -63,5 +67,14 @@ fn main(): Int {
     var m = Move.Go(3, 4);
     print(m.eq(m.clone()));
     print(m.eq(Move.Stay));
+    var plain = Plain { label: "x" };
+    var bag = Bag { plain: plain, at: p };
+    var bag2 = bag.clone();
+    plain.label = "y";
+    p.x = 4;
+    print(bag.plain.label);
+    print(bag2.plain.label);
+    print(bag.at.x);
+    print(bag2.at.x);
     return 0;
 }

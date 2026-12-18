@@ -98,6 +98,38 @@ mod macro_tests {
     }
 
     #[test]
+    fn clone_copies_nested_values_without_clone() {
+        let outcome = run_source(
+            "class Cell { var n: Int = 0; }\nstruct Plain { label: String; }\ndata Pack { cell: Cell; }\nenum Slot { Held(Cell) }\n@derive(Clone)\nstruct Point { x: Int; y: Int; }\n@derive(Debug, Clone)\nstruct Tray { pack: Pack; slot: Slot; plain: Plain; at: Point; }\nstruct Node { kids: Array; }\n@derive(Clone)\nstruct Box { node: Node; }\nfn main(): Int {\n    var cell = Cell { n: 1 };\n    var plain = Plain { label: \"x\" };\n    var p = Point { x: 1, y: 2 };\n    var tray = Tray { pack: Pack { cell: cell }, slot: Slot.Held(cell), plain: plain, at: p };\n    var tray2 = tray.clone();\n    cell.n = 9;\n    plain.label = \"y\";\n    p.x = 4;\n    print(tray.pack.cell.n);\n    print(tray2.pack.cell.n);\n    print(tray.plain.label);\n    print(tray2.plain.label);\n    print(tray.at.x);\n    print(tray2.at.x);\n    print(tray2.debug());\n    var node = Node { kids: [] };\n    node.kids.push(node);\n    var box = Box { node: node };\n    var box2 = box.clone();\n    node.kids.push(1);\n    print(box.node.kids.len());\n    print(box2.node.kids.len());\n    return 0;\n}\n",
+            "derive.rg",
+            &[],
+        );
+        assert!(outcome.ok, "{}", outcome.message);
+        assert_eq!(
+            outcome.out,
+            "9\n1\ny\nx\n4\n1\nTray { pack: Pack { cell: Cell { n: 1 } }, slot: Slot.Held(Cell { n: 1 }), plain: Plain { label: \"x\" }, at: Point { x: 1, y: 2 } }\n2\n1\n"
+        );
+    }
+
+    #[test]
+    fn clone_copies_listeners() {
+        let outcome = run_source(
+            "@derive(Clone)\nclass Bell {\n    signal ring();\n}\nclass Counter { var n: Int = 0; }\nfn main(): Int {\n    var c = Counter {};\n    var a = Bell {};\n    a.ring.connect(fn() { c.n = c.n + 1; });\n    var b = a.clone();\n    a.ring.emit();\n    b.ring.emit();\n    print(c.n);\n    b.ring.connect(fn() { c.n = c.n + 10; });\n    a.ring.emit();\n    b.ring.emit();\n    print(c.n);\n    return 0;\n}\n",
+            "derive.rg",
+            &[],
+        );
+        assert!(outcome.ok, "{}", outcome.message);
+        assert_eq!(outcome.out, "2\n14\n");
+        let shared = run_source(
+            "macro derive($kind:expr, $name:literal, $($field:literal),*) = self;\n@derive(Clone)\nclass Bell {\n    signal ring();\n}\nclass Counter { var n: Int = 0; }\nfn main(): Int {\n    var c = Counter {};\n    var a = Bell {};\n    a.ring.connect(fn() { c.n = c.n + 1; });\n    var b = a.clone();\n    b.ring.connect(fn() { c.n = c.n + 10; });\n    a.ring.emit();\n    print(c.n);\n    return 0;\n}\n",
+            "derive.rg",
+            &[],
+        );
+        assert!(shared.ok, "{}", shared.message);
+        assert_eq!(shared.out, "11\n");
+    }
+
+    #[test]
     fn equals_operator_uses_eq_when_present() {
         let outcome = run_source(
             "@derive(Eq)\nstruct Point { x: Int; y: Int; }\nstruct Bare { n: Int; }\n@derive(Eq)\nclass Flag { var n: Int = 0; }\nfn main(): Int {\n    var p = Point { x: 1, y: 2 };\n    var q = Point { x: 1, y: 2 };\n    var r = Point { x: 9, y: 2 };\n    print(p == q);\n    print(p == r);\n    print(p != r);\n    print(p == 1);\n    var bare = Bare { n: 1 };\n    var bare2 = Bare { n: 1 };\n    var other = Bare { n: 2 };\n    print(bare == bare2);\n    print(bare == other);\n    print(\"a\" == \"a\");\n    print(3 == 3);\n    print(3 != 4);\n    var f = Flag { n: 1 };\n    var g = Flag { n: 1 };\n    print(f == g);\n    g.n = 2;\n    print(f == g);\n    return 0;\n}\n",

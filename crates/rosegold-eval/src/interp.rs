@@ -2617,18 +2617,70 @@ impl Interp {
                 Ok(made)
             }
             Value::Enum { ty, variant, payload } => {
-                let mut next = Vec::with_capacity(payload.len());
-                for item in payload {
-                    next.push(self.clone_field(item, line, col)?);
-                }
-                Ok(Value::Enum {
-                    ty: ty.clone(),
-                    variant: variant.clone(),
-                    payload: next,
-                })
+                self.copy_enum(ty, variant, payload, line, col)
+            }
+            Value::Struct(rec) => {
+                let names = rec.borrow().order.clone();
+                self.copy_struct(rec, &names, line, col)
             }
             _ => Ok(value.clone()),
         }
+    }
+
+    fn copy_struct(
+        &mut self,
+        rec: &Rc<RefCell<StructData>>,
+        fields: &[String],
+        line: u32,
+        col: u32,
+    ) -> Result<Value, Halt> {
+        let key = Rc::as_ptr(rec) as usize;
+        if let Some(hit) = self.clone_map.get(&key) {
+            return Ok(hit.clone());
+        }
+        let (name, listeners, pairs) = {
+            let rec = rec.borrow();
+            let pairs: Vec<(String, Value)> = fields
+                .iter()
+                .filter_map(|field| rec.fields.get(field).map(|v| (field.clone(), v.clone())))
+                .collect();
+            (rec.name.clone(), rec.listeners.clone(), pairs)
+        };
+        let order: Vec<String> = pairs.iter().map(|(field, _)| field.clone()).collect();
+        let made = Value::struc(StructData {
+            name,
+            order,
+            fields: HashMap::new(),
+            listeners,
+        });
+        self.clone_map.insert(key, made.clone());
+        if let Value::Struct(slot) = &made {
+            self.init_instance_signals(&mut slot.borrow_mut());
+            for (field, field_value) in pairs {
+                let copied = self.clone_field(&field_value, line, col)?;
+                slot.borrow_mut().fields.insert(field, copied);
+            }
+        }
+        Ok(made)
+    }
+
+    fn copy_enum(
+        &mut self,
+        ty: &str,
+        variant: &str,
+        payload: &[Value],
+        line: u32,
+        col: u32,
+    ) -> Result<Value, Halt> {
+        let mut next = Vec::with_capacity(payload.len());
+        for item in payload {
+            next.push(self.clone_field(item, line, col)?);
+        }
+        Ok(Value::Enum {
+            ty: ty.to_string(),
+            variant: variant.to_string(),
+            payload: next,
+        })
     }
 
     fn clone_derived(
@@ -2639,49 +2691,8 @@ impl Interp {
         col: u32,
     ) -> Result<Value, Halt> {
         match value {
-            Value::Struct(rec) => {
-                let key = Rc::as_ptr(rec) as usize;
-                if let Some(hit) = self.clone_map.get(&key) {
-                    return Ok(hit.clone());
-                }
-                let name = rec.borrow().name.clone();
-                let pairs: Vec<(String, Value)> = {
-                    let rec = rec.borrow();
-                    fields
-                        .iter()
-                        .filter_map(|field| {
-                            rec.fields.get(field).map(|v| (field.clone(), v.clone()))
-                        })
-                        .collect()
-                };
-                let order: Vec<String> = pairs.iter().map(|(field, _)| field.clone()).collect();
-                let made = Value::struc(StructData {
-                    name,
-                    order,
-                    fields: HashMap::new(),
-                    listeners: HashMap::new(),
-                });
-                self.clone_map.insert(key, made.clone());
-                if let Value::Struct(slot) = &made {
-                    self.init_instance_signals(&mut slot.borrow_mut());
-                    for (field, field_value) in pairs {
-                        let copied = self.clone_field(&field_value, line, col)?;
-                        slot.borrow_mut().fields.insert(field, copied);
-                    }
-                }
-                Ok(made)
-            }
-            Value::Enum { ty, variant, payload } => {
-                let mut next = Vec::with_capacity(payload.len());
-                for item in payload {
-                    next.push(self.clone_field(item, line, col)?);
-                }
-                Ok(Value::Enum {
-                    ty: ty.clone(),
-                    variant: variant.clone(),
-                    payload: next,
-                })
-            }
+            Value::Struct(rec) => self.copy_struct(rec, fields, line, col),
+            Value::Enum { ty, variant, payload } => self.copy_enum(ty, variant, payload, line, col),
             _ => Err(self.runtime(
                 "clone needs a struct, data, class, or enum",
                 line,
