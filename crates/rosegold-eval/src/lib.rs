@@ -84,6 +84,38 @@ mod macro_tests {
     }
 
     #[test]
+    fn derive_clone_and_eq_copy_and_compare_fields() {
+        let outcome = run_source(
+            "@derive(Clone, Eq)\nstruct Point { x: Int; y: Int; }\n@derive(Clone, Eq)\ndata Vec2 { x: Int; y: Int; }\n@derive(Clone, Eq)\nclass Flag { var on: Bool = false; var n: Int = 0; }\n@derive(Clone, Eq)\nenum Move { Stay, Go(x: Int, y: Int), Note(String) }\n@derive(Clone, Eq)\nclass Widget { var id: Int = 0; }\n@derive(Clone, Eq)\nclass Button extends Widget { var on: Bool = false; }\n@derive(Clone, Eq)\nstruct Wrap { at: Point; name: String; }\n@derive(Clone, Eq)\nstruct Node { kids: Array; }\nfn main(): Int {\n    var p = Point { x: 1, y: 2 };\n    var q = p.clone();\n    print(p.eq(q));\n    q.x = 9;\n    print(p.eq(q));\n    print(p.x);\n    print(q.x);\n    var v = Vec2 { x: 3, y: 4 };\n    print(v.eq(v.clone()));\n    var f = Flag { on: true, n: 5 };\n    var f2 = f.clone();\n    print(f.eq(f2));\n    f2.n = 1;\n    print(f.eq(f2));\n    print(f.n);\n    var b = Button { id: 7, on: true };\n    var b2 = b.clone();\n    print(b.eq(b2));\n    b2.id = 1;\n    print(b.eq(b2));\n    print(b.id);\n    var m = Move.Go(3, 4);\n    print(m.eq(m.clone()));\n    print(m.eq(Move.Stay));\n    print(Move.Note(\"hi\").eq(Move.Note(\"hi\").clone()));\n    var w = Wrap { at: p, name: \"Ada\" };\n    var w2 = w.clone();\n    print(w.eq(w2));\n    w2.at.x = 8;\n    print(w.eq(w2));\n    print(w.at.x);\n    var n = Node { kids: [] };\n    n.kids.push(n);\n    var c = n.clone();\n    print(c.eq(n));\n    c.kids.push(0);\n    print(n.kids.len());\n    print(c.kids.len());\n    return 0;\n}\n",
+            "derive.rg",
+            &[],
+        );
+        assert!(outcome.ok, "{}", outcome.message);
+        assert_eq!(
+            outcome.out,
+            "true\nfalse\n1\n9\ntrue\ntrue\nfalse\n5\ntrue\nfalse\n7\ntrue\nfalse\ntrue\ntrue\nfalse\n1\ntrue\n1\n2\n"
+        );
+    }
+
+    #[test]
+    fn user_derive_macro_replaces_clone_and_eq() {
+        let cloned = run_source(
+            "macro derive($kind:expr, $name:literal, $($field:literal),*) = self;\n@derive(Clone)\nstruct Point { x: Int; y: Int; }\nfn main(): Int {\n    var p = Point { x: 1, y: 2 };\n    var q = p.clone();\n    q.x = 9;\n    print(p.x);\n    return 0;\n}\n",
+            "derive.rg",
+            &[],
+        );
+        assert!(cloned.ok, "{}", cloned.message);
+        assert_eq!(cloned.out, "9\n");
+        let same = run_source(
+            "macro derive($kind:expr, $name:literal, $($field:literal),*) = true;\n@derive(Eq)\nstruct Point { x: Int; y: Int; }\nfn main(): Int {\n    var p = Point { x: 1, y: 2 };\n    var q = Point { x: 3, y: 4 };\n    print(p.eq(q));\n    return 0;\n}\n",
+            "derive.rg",
+            &[],
+        );
+        assert!(same.ok, "{}", same.message);
+        assert_eq!(same.out, "true\n");
+    }
+
+    #[test]
     fn user_derive_macro_replaces_debug() {
         let outcome = run_source(
             "macro derive($kind:expr, $name:literal, $($field:literal),*) = \"plain \" + $name;\n@derive(Debug)\nstruct Point { x: Int; y: Int; }\nfn main(): Int {\n    var p = Point { x: 1, y: 2 };\n    print(p.debug());\n    return 0;\n}\n",

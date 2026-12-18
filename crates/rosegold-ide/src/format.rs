@@ -1604,10 +1604,10 @@ mod derive_tests {
 
     #[test]
     fn formats_derive_on_struct_data_and_class() {
-        let source = "@derive(Debug)\nstruct Point { x: Int; y: Int; }\n@derive(Debug)\ndata Vec2 { x: Int; y: Int; }\n@derive(Debug)\nclass Flag {\n    var on: Bool = false;\n    var n: Int = 0;\n}\n@derive(Debug)\nenum Move {\n    Stay,\n    Go(x: Int, y: Int),\n    Note(String)\n}\n";
+        let source = "@derive(Debug, Clone, Eq)\nstruct Point { x: Int; y: Int; }\n@derive(Debug)\ndata Vec2 { x: Int; y: Int; }\n@derive(Debug)\nclass Flag {\n    var on: Bool = false;\n    var n: Int = 0;\n}\n@derive(Debug)\nenum Move {\n    Stay,\n    Go(x: Int, y: Int),\n    Note(String)\n}\n";
         let formatted = format_source(source, "derive.rg", &Options::default());
         assert!(formatted.ok, "{}", formatted.message);
-        assert!(formatted.out.contains("@derive(Debug)\nstruct Point"));
+        assert!(formatted.out.contains("@derive(Debug, Clone, Eq)\nstruct Point"));
         assert!(formatted.out.contains("@derive(Debug)\ndata Vec2"));
         assert!(formatted.out.contains("@derive(Debug)\nclass Flag"));
         assert!(formatted.out.contains("@derive(Debug)\nenum Move"));

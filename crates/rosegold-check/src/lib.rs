@@ -161,9 +161,9 @@ mod tests {
 
     #[test]
     fn derive_rejects_unknown_and_misplaced() {
-        let unknown = check_source("@derive(Clone)\nstruct Point { x: Int; }\n", "derive.rg");
+        let unknown = check_source("@derive(Copy)\nstruct Point { x: Int; }\n", "derive.rg");
         assert!(
-            unknown.iter().any(|d| d.message.contains("unknown derive 'Clone'")),
+            unknown.iter().any(|d| d.message.contains("unknown derive 'Copy'")),
             "{unknown:?}"
         );
         let placed = check_source("@derive(Debug)\nfn main(): Int { return 0; }\n", "derive.rg");
@@ -173,6 +173,16 @@ mod tests {
                 .any(|d| d.message.contains("@derive applies to a struct, data, or class")),
             "{placed:?}"
         );
+    }
+
+    #[test]
+    fn derive_clone_and_eq_cover_struct_data_class_and_enum() {
+        let diags = check_source(
+            "@derive(Clone, Eq)\nstruct Point { x: Int; y: Int; }\n@derive(Clone, Eq)\ndata Vec2 { x: Int; y: Int; }\n@derive(Clone, Eq)\nclass Flag { var on: Bool = false; var n: Int = 0; }\n@derive(Clone, Eq)\nenum Move { Stay, Go(x: Int, y: Int) }\n@derive(Clone, Eq)\nclass Widget { var id: Int = 0; }\n@derive(Clone, Eq)\nclass Button extends Widget { var on: Bool = false; }\nfn main(): Int {\n    var p = Point { x: 1, y: 2 };\n    print(p.eq(p.clone()));\n    var b = Button { id: 7, on: true };\n    print(b.eq(b.clone()));\n    print(Move.Go(1, 2).eq(Move.Stay.clone()));\n    return 0;\n}\n",
+            "derive.rg",
+        );
+        let errors: Vec<_> = diags.iter().filter(|d| d.severity == "error").collect();
+        assert!(errors.is_empty(), "{errors:?}");
     }
 
     #[test]

@@ -5,10 +5,13 @@
 //! repeats. `vec`, `print`, `assert`, and `derive` are built in with that same
 //! form. A user macro of the same name replaces the builtin.
 //!
-//! `@derive(Debug)` on a struct, data, class, or enum is a `derive!` call whose
-//! arguments are the trait, the type name, and the field or variant names:
+//! `@derive(Debug)`, `@derive(Clone)`, and `@derive(Eq)` on a struct, data,
+//! class, or enum are a `derive!` call whose arguments are the trait, the type
+//! name, and the field or variant names:
 //! `($kind:expr, $name:literal, $($field:literal),*)`. The builtin pastes
-//! `debug(): String`. A class includes fields inherited from its parents.
+//! `debug(): String`, `clone(): T`, or `eq(other: T): Bool`. A class includes
+//! fields inherited from its parents. A user macro named `derive` replaces
+//! that paste.
 
 use std::collections::{HashMap, HashSet};
 
@@ -494,6 +497,37 @@ fn call_repeat(func: &str, first: &str, rest: &str) -> Expr {
     expr
 }
 
+struct DerivedMethod {
+    name: &'static str,
+    returns: &'static str,
+    builtin: &'static str,
+    takes_other: bool,
+}
+
+fn derived_method(trait_name: &str) -> Option<DerivedMethod> {
+    match trait_name {
+        "Debug" => Some(DerivedMethod {
+            name: "debug",
+            returns: "String",
+            builtin: "__debug",
+            takes_other: false,
+        }),
+        "Clone" => Some(DerivedMethod {
+            name: "clone",
+            returns: "",
+            builtin: "__clone",
+            takes_other: false,
+        }),
+        "Eq" => Some(DerivedMethod {
+            name: "eq",
+            returns: "Bool",
+            builtin: "__eq",
+            takes_other: true,
+        }),
+        _ => None,
+    }
+}
+
 fn apply_derives(
     type_name: &str,
     fields: &[String],
@@ -509,48 +543,90 @@ fn apply_derives(
     }
     let user = macros.iter().any(|decl| decl.name == "derive");
     for trait_name in derives {
-        if !user && trait_name != "Debug" {
+        let Some(spec) = derived_method(trait_name) else {
             diags.push(error_at(
                 file,
                 span,
                 format!("unknown derive '{trait_name}'"),
             ));
             continue;
-        }
-        if methods.iter().any(|method| method.name == "debug") {
+        };
+        if methods.iter().any(|method| method.name == spec.name) {
             diags.push(error_at(
                 file,
                 span,
-                format!("{type_name} already has a method 'debug'"),
+                format!("{type_name} already has a method '{}'", spec.name),
             ));
             continue;
         }
-        let call = derive_call(trait_name, type_name, fields, span);
-        match paste(&call, macros) {
-            Ok(expr) => {
-                let mut func = FnDecl::new("debug", span);
-                func.generated = true;
-                func.return_type = "String".to_string();
-                func.params.push("self".to_string());
-                func.param_types.push(String::new());
-                func.param_defaults.push(None);
-                let mut stmt = Stmt::new(StmtKind::Return, span);
-                stmt.expr = Some(expr);
-                stmt.has_expr = true;
-                func.body.push(stmt);
-                expand_fn(&mut func, macros, file, diags);
-                methods.push(func);
+        let expr = if user {
+            let call = derive_call(trait_name, type_name, fields, span);
+            match paste(&call, macros) {
+                Ok(expr) => expr,
+                Err(msg) => {
+                    let msg = if msg.contains("no matching pattern") {
+                        format!("@derive({trait_name}) does not match macro derive")
+                    } else {
+                        msg
+                    };
+                    diags.push(error_at(file, span, msg));
+                    continue;
+                }
             }
-            Err(msg) => {
-                let msg = if msg.contains("no matching pattern") {
-                    format!("@derive({trait_name}) does not match macro derive")
-                } else {
-                    msg
-                };
-                diags.push(error_at(file, span, msg));
-            }
+        } else {
+            builtin_derive_expr(&spec, type_name, fields, span)
+        };
+        let mut func = FnDecl::new(spec.name, span);
+        func.generated = true;
+        func.return_type = if spec.name == "clone" {
+            type_name.to_string()
+        } else {
+            spec.returns.to_string()
+        };
+        func.params.push("self".to_string());
+        func.param_types.push(String::new());
+        func.param_defaults.push(None);
+        if spec.takes_other {
+            func.params.push("other".to_string());
+            func.param_types.push(type_name.to_string());
+            func.param_defaults.push(None);
         }
+        let mut stmt = Stmt::new(StmtKind::Return, span);
+        stmt.expr = Some(expr);
+        stmt.has_expr = true;
+        func.body.push(stmt);
+        expand_fn(&mut func, macros, file, diags);
+        methods.push(func);
     }
+}
+
+fn builtin_derive_expr(
+    spec: &DerivedMethod,
+    type_name: &str,
+    fields: &[String],
+    span: Span,
+) -> Expr {
+    let mut expr = Expr::new(ExprKind::Call, span);
+    expr.text = spec.builtin.to_string();
+    expr.kids.push(var_expr("self", span));
+    if spec.takes_other {
+        expr.kids.push(var_expr("other", span));
+    }
+    let mut name = Expr::new(ExprKind::String, span);
+    name.text = type_name.to_string();
+    expr.kids.push(name);
+    for field in fields {
+        let mut lit = Expr::new(ExprKind::String, span);
+        lit.text = field.clone();
+        expr.kids.push(lit);
+    }
+    expr
+}
+
+fn var_expr(name: &str, span: Span) -> Expr {
+    let mut expr = Expr::new(ExprKind::Var, span);
+    expr.text = name.to_string();
+    expr
 }
 
 fn derive_call(trait_name: &str, type_name: &str, fields: &[String], span: Span) -> Expr {

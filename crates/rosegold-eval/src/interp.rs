@@ -360,6 +360,12 @@ pub struct Interp {
     calls: Vec<RgFrame>,
     /// Struct and array pointers already being printed by `debug`.
     debug_stack: Vec<usize>,
+    /// Original pointer to the value allocated while `clone` is copying it.
+    clone_map: HashMap<usize, Value>,
+    clone_depth: u32,
+    /// Pairs already assumed equal so a cycle does not loop.
+    eq_seen: HashSet<(usize, usize)>,
+    eq_depth: u32,
 }
 
 pub fn run_source(source: &str, path: &str, argv: &[String]) -> Outcome {
@@ -806,7 +812,8 @@ fn is_host(name: &str) -> bool {
 fn skip_capture(name: &str) -> bool {
     matches!(
         name,
-        "print" | "len" | "assert" | "__fmt" | "__assert" | "__debug" | "argv" | "argv_len" | "super"
+        "print" | "len" | "assert" | "__fmt" | "__assert" | "__debug" | "__clone" | "__eq"
+            | "argv" | "argv_len" | "super"
     )
 }
 
@@ -947,6 +954,10 @@ impl Interp {
             ffi: crate::ffi::Cache::default(),
             calls: Vec::new(),
             debug_stack: Vec::new(),
+            clone_map: HashMap::new(),
+            clone_depth: 0,
+            eq_seen: HashSet::new(),
+            eq_depth: 0,
         }
     }
 
@@ -2498,6 +2509,376 @@ impl Interp {
         Ok(format!("{ty}.{variant}({parts})"))
     }
 
+    fn has_method(&self, value: &Value, name: &str) -> bool {
+        let ty = value.type_name();
+        !ty.is_empty() && self.checker.lookup_method(&ty, name).1.is_some()
+    }
+
+    fn string_tail(
+        &self,
+        args: &[Value],
+        skip: usize,
+        line: u32,
+        col: u32,
+    ) -> Result<Vec<String>, Halt> {
+        let mut names = Vec::new();
+        for arg in args.iter().skip(skip) {
+            let Value::String(text) = arg else {
+                return Err(self.runtime("derive field name must be a string", line, col));
+            };
+            names.push(text.clone());
+        }
+        Ok(names)
+    }
+
+    fn call_clone(&mut self, value: &Value, line: u32, col: u32) -> Result<Value, Halt> {
+        let ty = value.type_name();
+        let Some(func) = self.checker.lookup_method(&ty, "clone").1 else {
+            return Ok(value.clone());
+        };
+        self.call_user(&func, vec![value.clone()], line, col, None, None)
+    }
+
+    fn call_eq(
+        &mut self,
+        left: &Value,
+        right: &Value,
+        line: u32,
+        col: u32,
+    ) -> Result<bool, Halt> {
+        let ty = left.type_name();
+        let Some(func) = self.checker.lookup_method(&ty, "eq").1 else {
+            return self.eq_plain(left, right, line, col);
+        };
+        match self.call_user(
+            &func,
+            vec![left.clone(), right.clone()],
+            line,
+            col,
+            None,
+            None,
+        )? {
+            Value::Bool(same) => Ok(same),
+            _ => Err(self.runtime("eq must return Bool", line, col)),
+        }
+    }
+
+    fn eq_marked(&mut self, a: usize, b: usize) -> bool {
+        let pair = if a <= b { (a, b) } else { (b, a) };
+        !self.eq_seen.insert(pair)
+    }
+
+    fn clone_field(&mut self, value: &Value, line: u32, col: u32) -> Result<Value, Halt> {
+        if let Some(key) = debug_ptr(value) {
+            if let Some(hit) = self.clone_map.get(&key) {
+                return Ok(hit.clone());
+            }
+        }
+        if self.has_method(value, "clone") {
+            return self.call_clone(value, line, col);
+        }
+        match value {
+            Value::Array(items) => {
+                let key = Rc::as_ptr(items) as usize;
+                let made = Value::array(Vec::new());
+                self.clone_map.insert(key, made.clone());
+                let items = items.borrow().clone();
+                let mut copied = Vec::with_capacity(items.len());
+                for item in &items {
+                    copied.push(self.clone_field(item, line, col)?);
+                }
+                if let Value::Array(slot) = &made {
+                    *slot.borrow_mut() = copied;
+                }
+                Ok(made)
+            }
+            Value::Map(dict) => {
+                let key = Rc::as_ptr(dict) as usize;
+                let made = Value::map(MapData {
+                    order: Vec::new(),
+                    fields: HashMap::new(),
+                });
+                self.clone_map.insert(key, made.clone());
+                let pairs: Vec<(String, Value)> = {
+                    let dict = dict.borrow();
+                    dict.order
+                        .iter()
+                        .filter_map(|name| dict.fields.get(name).map(|v| (name.clone(), v.clone())))
+                        .collect()
+                };
+                if let Value::Map(slot) = &made {
+                    for (name, field_value) in pairs {
+                        let copied = self.clone_field(&field_value, line, col)?;
+                        let mut data = slot.borrow_mut();
+                        data.order.push(name.clone());
+                        data.fields.insert(name, copied);
+                    }
+                }
+                Ok(made)
+            }
+            Value::Enum { ty, variant, payload } => {
+                let mut next = Vec::with_capacity(payload.len());
+                for item in payload {
+                    next.push(self.clone_field(item, line, col)?);
+                }
+                Ok(Value::Enum {
+                    ty: ty.clone(),
+                    variant: variant.clone(),
+                    payload: next,
+                })
+            }
+            _ => Ok(value.clone()),
+        }
+    }
+
+    fn clone_derived(
+        &mut self,
+        value: &Value,
+        fields: &[String],
+        line: u32,
+        col: u32,
+    ) -> Result<Value, Halt> {
+        match value {
+            Value::Struct(rec) => {
+                let key = Rc::as_ptr(rec) as usize;
+                if let Some(hit) = self.clone_map.get(&key) {
+                    return Ok(hit.clone());
+                }
+                let name = rec.borrow().name.clone();
+                let pairs: Vec<(String, Value)> = {
+                    let rec = rec.borrow();
+                    fields
+                        .iter()
+                        .filter_map(|field| {
+                            rec.fields.get(field).map(|v| (field.clone(), v.clone()))
+                        })
+                        .collect()
+                };
+                let order: Vec<String> = pairs.iter().map(|(field, _)| field.clone()).collect();
+                let made = Value::struc(StructData {
+                    name,
+                    order,
+                    fields: HashMap::new(),
+                    listeners: HashMap::new(),
+                });
+                self.clone_map.insert(key, made.clone());
+                if let Value::Struct(slot) = &made {
+                    self.init_instance_signals(&mut slot.borrow_mut());
+                    for (field, field_value) in pairs {
+                        let copied = self.clone_field(&field_value, line, col)?;
+                        slot.borrow_mut().fields.insert(field, copied);
+                    }
+                }
+                Ok(made)
+            }
+            Value::Enum { ty, variant, payload } => {
+                let mut next = Vec::with_capacity(payload.len());
+                for item in payload {
+                    next.push(self.clone_field(item, line, col)?);
+                }
+                Ok(Value::Enum {
+                    ty: ty.clone(),
+                    variant: variant.clone(),
+                    payload: next,
+                })
+            }
+            _ => Err(self.runtime(
+                "clone needs a struct, data, class, or enum",
+                line,
+                col,
+            )),
+        }
+    }
+
+    fn eq_value(
+        &mut self,
+        left: &Value,
+        right: &Value,
+        line: u32,
+        col: u32,
+    ) -> Result<bool, Halt> {
+        if let (Some(a), Some(b)) = (debug_ptr(left), debug_ptr(right)) {
+            if a == b {
+                return Ok(true);
+            }
+            let pair = if a <= b { (a, b) } else { (b, a) };
+            if self.eq_seen.contains(&pair) {
+                return Ok(true);
+            }
+        }
+        if self.has_method(left, "eq") {
+            return self.call_eq(left, right, line, col);
+        }
+        self.eq_plain(left, right, line, col)
+    }
+
+    fn eq_plain(
+        &mut self,
+        left: &Value,
+        right: &Value,
+        line: u32,
+        col: u32,
+    ) -> Result<bool, Halt> {
+        match (left, right) {
+            (Value::Array(a), Value::Array(b)) => {
+                let pa = Rc::as_ptr(a) as usize;
+                let pb = Rc::as_ptr(b) as usize;
+                if pa == pb || self.eq_marked(pa, pb) {
+                    return Ok(true);
+                }
+                let a = a.borrow().clone();
+                let b = b.borrow().clone();
+                if a.len() != b.len() {
+                    return Ok(false);
+                }
+                for (x, y) in a.iter().zip(b.iter()) {
+                    if !self.eq_value(x, y, line, col)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            (Value::Map(a), Value::Map(b)) => {
+                let pa = Rc::as_ptr(a) as usize;
+                let pb = Rc::as_ptr(b) as usize;
+                if pa == pb || self.eq_marked(pa, pb) {
+                    return Ok(true);
+                }
+                let (af, bf) = {
+                    let a = a.borrow();
+                    let b = b.borrow();
+                    (a.fields.clone(), b.fields.clone())
+                };
+                if af.len() != bf.len() {
+                    return Ok(false);
+                }
+                for (key, value) in &af {
+                    match bf.get(key) {
+                        Some(rhs) if self.eq_value(value, rhs, line, col)? => {}
+                        _ => return Ok(false),
+                    }
+                }
+                Ok(true)
+            }
+            (Value::Struct(a), Value::Struct(b)) => {
+                if a.borrow().name != b.borrow().name {
+                    return Ok(false);
+                }
+                let pa = Rc::as_ptr(a) as usize;
+                let pb = Rc::as_ptr(b) as usize;
+                if pa == pb || self.eq_marked(pa, pb) {
+                    return Ok(true);
+                }
+                let (af, bf) = {
+                    let a = a.borrow();
+                    let b = b.borrow();
+                    (a.fields.clone(), b.fields.clone())
+                };
+                if af.len() != bf.len() {
+                    return Ok(false);
+                }
+                for (key, value) in &af {
+                    match bf.get(key) {
+                        Some(rhs) if self.eq_value(value, rhs, line, col)? => {}
+                        _ => return Ok(false),
+                    }
+                }
+                Ok(true)
+            }
+            (
+                Value::Enum {
+                    ty: ta,
+                    variant: va,
+                    payload: pa,
+                },
+                Value::Enum {
+                    ty: tb,
+                    variant: vb,
+                    payload: pb,
+                },
+            ) => {
+                if ta != tb || va != vb || pa.len() != pb.len() {
+                    return Ok(false);
+                }
+                let pa = pa.clone();
+                let pb = pb.clone();
+                for (x, y) in pa.iter().zip(pb.iter()) {
+                    if !self.eq_value(x, y, line, col)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            _ => Ok(left.equals_value(right)),
+        }
+    }
+
+    fn eq_derived(
+        &mut self,
+        left: &Value,
+        right: &Value,
+        fields: &[String],
+        line: u32,
+        col: u32,
+    ) -> Result<bool, Halt> {
+        match (left, right) {
+            (Value::Struct(a), Value::Struct(b)) => {
+                if a.borrow().name != b.borrow().name {
+                    return Ok(false);
+                }
+                let pa = Rc::as_ptr(a) as usize;
+                let pb = Rc::as_ptr(b) as usize;
+                if pa == pb || self.eq_marked(pa, pb) {
+                    return Ok(true);
+                }
+                let pairs: Vec<(Value, Value)> = {
+                    let a = a.borrow();
+                    let b = b.borrow();
+                    let mut pairs = Vec::new();
+                    for field in fields {
+                        let (Some(av), Some(bv)) = (a.fields.get(field), b.fields.get(field))
+                        else {
+                            return Ok(false);
+                        };
+                        pairs.push((av.clone(), bv.clone()));
+                    }
+                    pairs
+                };
+                for (av, bv) in pairs {
+                    if !self.eq_value(&av, &bv, line, col)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            (
+                Value::Enum {
+                    ty: ta,
+                    variant: va,
+                    payload: pa,
+                },
+                Value::Enum {
+                    ty: tb,
+                    variant: vb,
+                    payload: pb,
+                },
+            ) => {
+                if ta != tb || va != vb || pa.len() != pb.len() {
+                    return Ok(false);
+                }
+                let pa = pa.clone();
+                let pb = pb.clone();
+                for (x, y) in pa.iter().zip(pb.iter()) {
+                    if !self.eq_value(x, y, line, col)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
     fn call_builtin(
         &mut self,
         module: &str,
@@ -2546,6 +2927,38 @@ impl Interp {
             };
             self.emit(&format!("{text}\n"));
             return Ok(Value::Void);
+        }
+        if module.is_empty() && name == "__clone" {
+            if args.len() < 2 {
+                return Err(self.runtime("clone needs a value and a type name", line, col));
+            }
+            let Value::String(_) = &args[1] else {
+                return Err(self.runtime("clone type name must be a string", line, col));
+            };
+            let fields = self.string_tail(&args, 2, line, col)?;
+            self.clone_depth += 1;
+            let result = self.clone_derived(&args[0], &fields, line, col);
+            self.clone_depth -= 1;
+            if self.clone_depth == 0 {
+                self.clone_map.clear();
+            }
+            return result;
+        }
+        if module.is_empty() && name == "__eq" {
+            if args.len() < 3 {
+                return Err(self.runtime("eq needs two values and a type name", line, col));
+            }
+            let Value::String(_) = &args[2] else {
+                return Err(self.runtime("eq type name must be a string", line, col));
+            };
+            let fields = self.string_tail(&args, 3, line, col)?;
+            self.eq_depth += 1;
+            let result = self.eq_derived(&args[0], &args[1], &fields, line, col);
+            self.eq_depth -= 1;
+            if self.eq_depth == 0 {
+                self.eq_seen.clear();
+            }
+            return result.map(Value::Bool);
         }
         if module.is_empty() && name == "__debug" {
             if args.len() < 2 {

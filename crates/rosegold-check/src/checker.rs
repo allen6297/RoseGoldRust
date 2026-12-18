@@ -2447,23 +2447,25 @@ impl Checker {
             .map(|(name, st)| (name.clone(), st.borrow().fields.clone()))
             .collect();
         for (name, fields) in types {
-            let current = self
-                .type_methods
-                .borrow()
-                .get(&name)
-                .and_then(|methods| methods.get("debug"))
-                .cloned();
-            let Some(current) = current else {
-                continue;
-            };
-            let Some(next) = widen_debug(&current, &fields) else {
-                continue;
-            };
-            self.type_methods
-                .borrow_mut()
-                .entry(name)
-                .or_default()
-                .insert("debug".to_string(), Rc::new(next));
+            for method in ["debug", "clone", "eq"] {
+                let current = self
+                    .type_methods
+                    .borrow()
+                    .get(&name)
+                    .and_then(|methods| methods.get(method))
+                    .cloned();
+                let Some(current) = current else {
+                    continue;
+                };
+                let Some(next) = widen_derived(&current, &fields) else {
+                    continue;
+                };
+                self.type_methods
+                    .borrow_mut()
+                    .entry(name.clone())
+                    .or_default()
+                    .insert(method.to_string(), Rc::new(next));
+            }
         }
     }
 
@@ -3025,8 +3027,8 @@ fn fold_int(e: &Expr) -> Option<i64> {
     }
 }
 
-fn widen_debug(func: &FnDecl, fields: &[String]) -> Option<FnDecl> {
-    if !func.generated || func.name != "debug" {
+fn widen_derived(func: &FnDecl, fields: &[String]) -> Option<FnDecl> {
+    if !func.generated || !matches!(func.name.as_str(), "debug" | "clone" | "eq") {
         return None;
     }
     let stmt = func.body.first()?;
@@ -3034,22 +3036,34 @@ fn widen_debug(func: &FnDecl, fields: &[String]) -> Option<FnDecl> {
         return None;
     }
     let expr = stmt.expr.as_ref()?;
-    if expr.kind != ExprKind::Call || expr.text != "__debug" || expr.kids.len() < 2 {
+    if expr.kind != ExprKind::Call
+        || !matches!(expr.text.as_str(), "__debug" | "__clone" | "__eq")
+        || expr.kids.len() < 2
+    {
         return None;
     }
+    let mut head = expr.kids.len();
     let mut names = Vec::new();
-    for kid in expr.kids.iter().skip(2) {
-        if kid.kind != ExprKind::String {
+    for (i, kid) in expr.kids.iter().enumerate() {
+        if kid.kind == ExprKind::String {
+            if head == expr.kids.len() {
+                head = i;
+            }
+            names.push(kid.text.clone());
+        } else if head != expr.kids.len() {
             return None;
         }
-        names.push(kid.text.clone());
     }
+    if names.is_empty() {
+        return None;
+    }
+    names.remove(0);
     if fields.len() <= names.len() || !fields.ends_with(names.as_slice()) {
         return None;
     }
     let mut next = func.clone();
     let call = next.body[0].expr.as_mut()?;
-    call.kids.truncate(2);
+    call.kids.truncate(head + 1);
     for field in fields {
         let mut lit = Expr::new(ExprKind::String, call.span);
         lit.text = field.clone();

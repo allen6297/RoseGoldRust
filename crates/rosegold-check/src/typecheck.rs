@@ -784,6 +784,16 @@ impl<'a> TypeChecker<'a> {
             "argv" => return "String".into(),
             "print" | "assert" | "__fmt" | "__assert" => return "Void".into(),
             "__debug" => return "String".into(),
+            "__eq" => return "Bool".into(),
+            "__clone" => {
+                if e.kids.get(1).is_some_and(|kid| kid.kind == ExprKind::String) {
+                    return e.kids[1].text.clone();
+                }
+                if !self.current_self.is_empty() {
+                    return self.current_self.clone();
+                }
+                return String::new();
+            }
             "preload" if crate::checker::godot_project(&self.env.file) => {
                 return self.preload_type(e);
             }
@@ -805,6 +815,8 @@ impl<'a> TypeChecker<'a> {
             "argv" => return "String".into(),
             "print" | "assert" | "__fmt" | "__assert" => return "Void".into(),
             "__debug" => return "String".into(),
+            "__eq" => return "Bool".into(),
+            "__clone" if !self.current_self.is_empty() => return self.current_self.clone(),
             _ => {}
         }
         if let Some(fn_) = self.env.find_local_fn(name) {
@@ -1901,7 +1913,7 @@ impl<'a> TypeChecker<'a> {
                 self.check_arity("__assert", 2, n, e.span.line, e.span.col);
                 return;
             }
-            "__debug" => return,
+            "__debug" | "__clone" | "__eq" => return,
             "len" => {
                 self.check_arity("len", 1, n, e.span.line, e.span.col);
                 if n == 1 {
