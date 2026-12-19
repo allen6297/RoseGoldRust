@@ -55,7 +55,9 @@ mod tests {
 
     #[test]
     fn plain_call_is_not_deprecated() {
-        let hits = deprecated("fn boom(): Int {\n    return 1;\n}\nfn main(): Int {\n    return boom();\n}\n");
+        let hits = deprecated(
+            "fn boom(): Int {\n    return 1;\n}\nfn main(): Int {\n    return boom();\n}\n",
+        );
         assert!(hits.is_empty(), "{hits:?}");
     }
 
@@ -163,14 +165,19 @@ mod tests {
     fn derive_rejects_unknown_and_misplaced() {
         let unknown = check_source("@derive(Copy)\nstruct Point { x: Int; }\n", "derive.rg");
         assert!(
-            unknown.iter().any(|d| d.message.contains("unknown derive 'Copy'")),
+            unknown
+                .iter()
+                .any(|d| d.message.contains("unknown derive 'Copy'")),
             "{unknown:?}"
         );
-        let placed = check_source("@derive(Debug)\nfn main(): Int { return 0; }\n", "derive.rg");
+        let placed = check_source(
+            "@derive(Debug)\nfn main(): Int { return 0; }\n",
+            "derive.rg",
+        );
         assert!(
-            placed
-                .iter()
-                .any(|d| d.message.contains("@derive applies to a struct, data, or class")),
+            placed.iter().any(|d| d
+                .message
+                .contains("@derive applies to a struct, data, or class")),
             "{placed:?}"
         );
     }
@@ -213,5 +220,23 @@ mod tests {
             "@deprecated\n@ufcs\nfn twice(n: Int): Int {\n    return n + n;\n}\nfn main(): Int {\n    var n = 3;\n    return n.twice();\n}\n",
         );
         assert_eq!(hits, vec!["warning:8 'twice' is deprecated".to_string()]);
+    }
+
+    #[test]
+    fn std_ui_lib_checks_without_duplicate_exports() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../builtin/std/ui/lib.rg");
+        let source = std::fs::read_to_string(&path).unwrap();
+        let diags = check_source(&source, &path.to_string_lossy());
+        let errors: Vec<_> = diags.iter().filter(|d| d.severity == "error").collect();
+        assert!(
+            errors.is_empty(),
+            "checking {} reported errors: {errors:?}",
+            path.display()
+        );
+        assert!(
+            !diags.iter().any(|d| d.message.contains("duplicate export")),
+            "{diags:?}"
+        );
     }
 }

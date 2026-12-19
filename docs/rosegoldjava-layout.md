@@ -5,16 +5,16 @@ cursor:
 
 # RoseGoldJava layout
 
-Inventory of `C:\CODE\RoseGoldJava` for the Rust port. Read this tree, not `allen6297/RoseGold` or `allen6297/rosegoldcpp`. The working tree has uncommitted compiler, IDE, Godot, and VS Code work. That working tree is the source of truth.
+Inventory of a RoseGoldJava checkout used as the language oracle. Point `ROSEGOLD_JAVA` at that tree. Read this tree, not `allen6297/RoseGold` or `allen6297/rosegoldcpp`.
 
-The port plan is `docs/rust-toolchain-plan.md`. The Rust crates now live in this repository; see the root `README.md` for build commands. The game is `C:\CODE\TerraLite`. TerraLite loads RoseGold through the Rust interpreter. The older stub dialect (`before-break`, `after-place`, `cancel`, `log`) is not this language.
+The current toolchain notes are in `docs/rust-toolchain-plan.md`. The Rust crates live in this repository; see the root `README.md` for build commands. TerraLite loads RoseGold through the Rust interpreter. Set `TERRALITE_ROOT` to a TerraLite checkout when those optional tests should run. The older stub dialect (`before-break`, `after-place`, `cancel`, `log`) is not this language.
 
 Counts from the working tree: 51 Java files in `com.rosegoldc.lang`, 87 in `com.rosegoldc.idea`, 27 JUnit classes, 109 `tests/pass` `.rg` files, 153 `tests/fail` `.rg` files, 26 `examples` `.rg` files.
 
 ## Tree
 
 ```text
-C:\CODE\RoseGoldJava\
+RoseGoldJava/
   src\main\Java\com\rosegoldc\lang\     language, CLI, hosts, IDE service
   src\main\Java\com\rosegoldc\idea\     IntelliJ plugin (client of lang)
   src\test\java\com\rosegoldc\lang\     JUnit
@@ -177,20 +177,20 @@ Bytecode ops (`Bytecode.Op`): `LOAD_CONST`, `LOAD_FN`, `LOAD_ENUM`, `LOAD_SIGNAL
 ## Standard library files
 
 ```text
-C:\CODE\RoseGoldJava\builtin\std\lib.rg            UUID
+RoseGoldJava/builtin\std\lib.rg            UUID
 This repository ships the same root module at builtin/std/lib.rg.
-C:\CODE\RoseGoldJava\builtin\std\math\lib.rg
-C:\CODE\RoseGoldJava\builtin\std\str\lib.rg
-C:\CODE\RoseGoldJava\builtin\std\io\lib.rg
-C:\CODE\RoseGoldJava\builtin\std\path\lib.rg
-C:\CODE\RoseGoldJava\builtin\std\json\lib.rg
-C:\CODE\RoseGoldJava\builtin\std\regex\lib.rg
-C:\CODE\RoseGoldJava\builtin\std\time\lib.rg
-C:\CODE\RoseGoldJava\builtin\std\vec\lib.rg       Vec2, Vec3
-C:\CODE\RoseGoldJava\builtin\std\ui\lib.rg        Widget, Window, Dialog (~43 KB)
-C:\CODE\RoseGoldJava\builtin\std\ui\widgets.rg    stacks, controls (~83 KB)
-C:\CODE\RoseGoldJava\builtin\std\ui\color.rg      Color enum, Theme
-C:\CODE\RoseGoldJava\builtin\godot\lib.rg         generated, do not hand-edit
+RoseGoldJava/builtin\std\math\lib.rg
+RoseGoldJava/builtin\std\str\lib.rg
+RoseGoldJava/builtin\std\io\lib.rg
+RoseGoldJava/builtin\std\path\lib.rg
+RoseGoldJava/builtin\std\json\lib.rg
+RoseGoldJava/builtin\std\regex\lib.rg
+RoseGoldJava/builtin\std\time\lib.rg
+RoseGoldJava/builtin\std\vec\lib.rg       Vec2, Vec3
+RoseGoldJava/builtin\std\ui\lib.rg        Widget, Window, Dialog (~43 KB)
+RoseGoldJava/builtin\std\ui\widgets.rg    stacks, controls (~83 KB)
+RoseGoldJava/builtin\std\ui\color.rg      Color enum, Theme
+RoseGoldJava/builtin\godot\lib.rg         generated, do not hand-edit
 ```
 
 UI types worth knowing if a later pass ports them: traits `Widget` and `LazyRows`; classes `Style`, `Pad`, `Backdrop`, `Window`, `Dialog`, `PopupMenu`; widget file classes `VStack`, `HStack`, `Spacer`, `Label`, `Button`, `TextField`, `Toggle`, `Checkbox`, `RadioGroup`, `ProgressBar`, `ScrollView`, `Slider`, `Dropdown`, `LazyColumn`, `ImageView`. Entry points: `ui.open`, `ui.open_hidden`, `ui.confirm`, `ui.alert`. Headless env: `RG_UI_HEADLESS=1`.
@@ -198,15 +198,15 @@ UI types worth knowing if a later pass ports them: traits `Widget` and `LazyRows
 ## Native and Godot
 
 ```text
-C:\CODE\RoseGoldJava\native\rg_value.h       RGValue ABI and rg_* exports
-C:\CODE\RoseGoldJava\native\runtime.c        values, calls, async, signals, rg_host_call (~118 KB)
-C:\CODE\RoseGoldJava\native\host_rest.c      io, json, regex, and the rest of the non-UI hosts (~44 KB)
-C:\CODE\RoseGoldJava\native\host_ui.c        Win32 __ui (~43 KB)
-C:\CODE\RoseGoldJava\native\host_img.c       WIC images, small SVG
-C:\CODE\RoseGoldJava\native\host_godot.c     Godot callback glue
-C:\CODE\RoseGoldJava\godot\src\rosegold_language.c    GDExtension (~306 KB)
-C:\CODE\RoseGoldJava\godot\include\gdextension_interface.h
-C:\CODE\RoseGoldJava\godot\demo\             Godot 4.4 project, player.rg, face.rg
+RoseGoldJava/native\rg_value.h       RGValue ABI and rg_* exports
+RoseGoldJava/native\runtime.c        values, calls, async, signals, rg_host_call (~118 KB)
+RoseGoldJava/native\host_rest.c      io, json, regex, and the rest of the non-UI hosts (~44 KB)
+RoseGoldJava/native\host_ui.c        Win32 __ui (~43 KB)
+RoseGoldJava/native\host_img.c       WIC images, small SVG
+RoseGoldJava/native\host_godot.c     Godot callback glue
+RoseGoldJava/godot\src\rosegold_language.c    GDExtension (~306 KB)
+RoseGoldJava/godot\include\gdextension_interface.h
+RoseGoldJava/godot\demo\             Godot 4.4 project, player.rg, face.rg
 ```
 
 `rg_value.h` exports the embed surface the LLVM backend uses: setters, `rg_bin`, `rg_call_val`, `rg_host_call`, `rg_throw` / `rg_catch`, `rg_spawn` / `rg_await`, signal register, and `rg_set_godot_*` callbacks. A Rust interpreter does not need this ABI. A later native backend either keeps it or replaces it.
@@ -217,7 +217,7 @@ Godot script rules (`GodotScript`, README): one leaf class whose base resolves t
 
 `src\main\Java\com\rosegoldc\idea\` groups: `editor` (highlight, format, fold, braces, structure, postfix, move statement), `insight` (annotate, complete, hover docs, goto, inlays, signature, quick fix), `psi` (plugin lexer and parser, separate from `lang.Lexer`), `refactor` (rename, usages), `run` (run and test configurations), `debug` (breakpoints, interpreter and native). Plugin entry resources are under `src\main\resources` (`META-INF`, live templates, file templates). Run and Debug default to native LLVM. The plugin is a client. Port `lang` first. The PSI lexer is a second lexer and must track `lang.Lexer`, not the other way around.
 
-`C:\CODE\RoseGoldJava\vscode\` contributes the `rosegold` language id for `.rg`, a TextMate grammar, snippets, and commands `rosegold.restart`, `rosegold.runFile`, `rosegold.testFile`. Settings: `rosegold.java`, `rosegold.classpath`, `rosegold.format.compact`, `rosegold.format.comments`. The extension's language features call `Main` `ide`. Grammar-only highlighting works without Java.
+The Java tree's `vscode/` folder contributed the `rosegold` language id, a TextMate grammar, and commands that launched `Main ide`. This repository's `vscode/` extension talks to `rg ide`. Settings here are `rosegold.rg`, `rosegold.format.compact`, and `rosegold.format.comments`. Grammar-only highlighting works without the language service.
 
 ## Tests and examples
 
@@ -233,13 +233,13 @@ Examples worth parsing first: `hello.rg`, `control.rg`, `collections.rg`, `enum.
 
 | Path | What it is |
 | --- | --- |
-| `C:\CODE\TerraLite\crates\world\src\rosegold.rs` | Stub parser. Words may contain `-`. Only `before-break` and `after-place`. |
-| `C:\CODE\TerraLite\mods\keep-stone.rg` | `before-break "keep-stone" { cancel "stone" }` |
-| `C:\CODE\TerraLite\mods\log-place.rg` | `after-place "log-place" { log }` |
-| `C:\CODE\TerraLite\crates\world\src\lib.rs` | Re-exports `ScriptHook`, `load_dir`, `load_source` |
-| Server load path in the TerraLite README | `C:\CODE\TerraLite\mods`, every `*.rg`, path order. A bad script aborts startup. |
+| `TerraLite\crates\world\src\rosegold.rs` | Stub parser. Words may contain `-`. Only `before-break` and `after-place`. |
+| `TerraLite\mods\keep-stone.rg` | `before-break "keep-stone" { cancel "stone" }` |
+| `TerraLite\mods\log-place.rg` | `after-place "log-place" { log }` |
+| `TerraLite\crates\world\src\lib.rs` | Re-exports `ScriptHook`, `load_dir`, `load_source` |
+| Server load path in the TerraLite README | `TerraLite\mods`, every `*.rg`, path order. A bad script aborts startup. |
 
-`load_source` registers `Hooks::register_before_break` and `Hooks::register_after_place`. The Rust port replaces this file after `rosegold-eval` can call those hooks. Do not teach the Java grammar `before-break` unless the plan's open question is answered that way.
+`load_source` registered `Hooks::register_before_break` and `Hooks::register_after_place`. TerraLite now loads RoseGold through the Rust interpreter. The Java grammar does not accept `before-break`.
 
 ## Port slices
 
@@ -257,4 +257,4 @@ Use these boundaries when splitting work. Each slice's tests are the Java files 
 | Godot | `GodotApi`, `GodotScript`, `builtin/godot/lib.rg`, `native/host_godot.c`, `godot/` | `GodotApiTest`, `GodotScriptTest` |
 | Native backend | `Compile`, `Vm`, `Llvm`, `LlvmLink`, `native/runtime.c` | `BytecodeTest`, `LlvmTest`, `LlvmNativeTest` |
 
-Leave UI, Godot, the IntelliJ plugin, and the native backend until the eval slice matches the interpreter. `Compile.Skip` is why the walk has to come first.
+Those slices describe the Java oracle. This repository already contains the Rust crates, CLI, IDE service, UI sources, Godot host, and native backend. `Compile.Skip` is why the walk remains authoritative when a function does not lower.

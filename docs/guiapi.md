@@ -1,6 +1,6 @@
 # GUIAPI
 
-`import GUIAPI` loads `builtin/std/TerraLite/GUIAPI.rg`. TerraLite draws the screen and calls the script when the player presses Enter or clicks a row. A mod that still registers `SCREEN` and ships `assets/<namespace>/gui/<path>.json` keeps that list.
+`import GUIAPI` loads `builtin/std/TerraLite/GUIAPI.rg` from this repository. TerraLite draws the screen and calls the script when the player presses Enter or clicks a row. A mod that still registers `SCREEN` and ships `assets/<namespace>/gui/<path>.json` keeps that list.
 
 ## What a mod calls
 

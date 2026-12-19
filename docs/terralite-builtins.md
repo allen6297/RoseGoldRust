@@ -2,7 +2,7 @@
 
 Read-only look at what a `.rg` mod can call inside TerraLite, and how that surface compares with the Java language host and the Rust interpreter. No code was changed.
 
-TerraLite is `C:\CODE\TerraLite`. The language the game actually runs is the Rust interpreter in `C:\CODE\RoseGoldRust` (`rosegold-eval::Session`), loaded by `C:\CODE\TerraLite\crates\rosegold`. The Java tree at `C:\CODE\RoseGoldJava` is the language oracle. It has no game world, no hooks, and no `ModAPI`.
+TerraLite is a sibling game checkout (`TERRALITE_ROOT`). The language the game actually runs is the Rust interpreter in this repository (`rosegold-eval::Session`), loaded by TerraLite's `crates/rosegold`. A RoseGoldJava checkout (`ROSEGOLD_JAVA`) is the language oracle. It has no game world, no hooks, and no `ModAPI`.
 
 `Pack::builtin()` in TerraLite is the block and item pack, not a RoseGold module. A mod does not import it.
 
@@ -158,7 +158,7 @@ Std children only the Rust tree has: `std.collections`, `std.helpers`, `std.ModA
 
 ### Shipped mods
 
-Live demos under `C:\CODE\TerraLite\mods`:
+Live demos under TerraLite `mods/`:
 
 | File | What it calls |
 | --- | --- |
@@ -167,7 +167,7 @@ Live demos under `C:\CODE\TerraLite\mods`:
 | `mods/rose-kit.rg` | `import helpers`, `block.register`, `block.texture`, `block.model`, `item.register`, `item.places`, `recipe.register`, `recipe.shapeless`, `recipe.shaped`, `entity.register`, `events.placed`, `events.entity_spawn`, `events.entity_hurt`, `events.entity_tick`, `world.set_block` |
 | `mods/k's-guide/src/mod.rg` | `import ModAPI`, `on_init`, registries for item, block, entity, block entity, item group, screen, event, command, config, resource, texture, particle |
 
-Hook-probe scripts (keep-stone, log-*, red-wool, use-wand, etc.) live under `C:\CODE\TerraLite\crates\world\testdata\hook_mods` for unit tests and are not loaded at runtime.
+Hook-probe scripts (keep-stone, log-*, red-wool, use-wand, etc.) live under TerraLite `crates/world/testdata/hook_mods` for unit tests and are not loaded at runtime.
 
 ## Compared with Java
 

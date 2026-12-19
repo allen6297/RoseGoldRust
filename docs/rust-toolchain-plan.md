@@ -1,8 +1,6 @@
-# RoseGold in Rust
+# RoseGold Rust toolchain
 
-The language to port is the working tree at `C:\CODE\RoseGoldJava`. That checkout is ahead of any published copy and includes uncommitted compiler, IDE, and Godot work. Ignore `allen6297/RoseGold` and `allen6297/rosegoldcpp`.
-
-The Rust toolchain lives in this repository. The crates, `Cargo.toml`, and CLI described below are in tree. The game that loads the toolchain is TerraLite at `C:\CODE\TerraLite`. This file is the original port plan; current build and test commands are in the root `README.md`.
+This repository is the RoseGold toolchain: parser, checker, interpreter, LLVM backend, language service, and `rg` CLI. Current build and test commands are in the root `README.md`. RoseGoldJava remains an optional language oracle when `ROSEGOLD_JAVA` (or a sibling `RoseGoldJava` checkout) is present.
 
 ## What the language is
 
@@ -26,7 +24,7 @@ Declarations:
 
 Statements and expressions the parser builds: `var` and `const`, assignment and compound assignment (`+=` through `>>=`), field and index assignment, `if` / `elif` / `else` (statement and expression), `while`, `for x in` arrays and ranges, `match` and `switch`, `break`, `continue`, `pass`, `return`, `throw`, and `do` / `catch`. `try` is an expression that propagates a thrown string. Ranges are `a..b` and `a..=b`. Operators cover arithmetic, comparison, `&&` and `||`, and bitwise `~ & | ^ << >>`. Lambdas are `fn (x: T): R { ... }` and capture locals. `is` tests a type. `$Node` is a Godot node path and lowers to `get_node`.
 
-Attributes the parser accepts, and rejects everywhere else: `@test`, `@deprecated`, `@constexpr`, `@ufcs`, `@optional`, `@onready`. `@ufcs` makes a function callable as a method on its first parameter (`(3).doubled()`). `@optional` marks a field that a literal may omit. `@onready` and `export var` exist for the Godot inspector (range, enum, flags, file, dir, multiline hints live on the field).
+Attributes the parser accepts, and rejects everywhere else: `@test`, `@deprecated`, `@constexpr`, `@ufcs`, `@optional`, `@onready`, and `@derive`. `@ufcs` makes a function callable as a method on its first parameter (`(3).doubled()`). `@optional` marks a field that a literal may omit. `@onready` and `export var` exist for the Godot inspector (range, enum, flags, file, dir, multiline hints live on the field). `@derive(Debug)`, `@derive(Clone)`, and `@derive(Eq)` paste methods from a type's fields. Pattern macros use `macro name { ... }` and `name!(...)`.
 
 A project file is `project.json`:
 
@@ -56,14 +54,14 @@ A project file is `project.json`:
 
 One pipeline, three ways to run a function that has already typechecked.
 
-1. **Lex.** `Lexer` produces tokens with line and column. Keywords are the list in `Tok` (`fn`, `mod`, `class`, `trait`, `enum`, `struct`, `data`, `impl`, `signal`, `async`, `await`, `match`, `switch`, and the rest). There is no preprocessor.
-2. **Parse.** `Parser` builds the `Program` tree in `Program.java`: `FnDecl`, `StructDecl`, `ClassDecl`, `TraitDecl`, `EnumDecl`, `ImplDecl`, `SignalDecl`, `ConstDecl`, `ImportDecl`, `ModDecl`, `Stmt`, `Expr`, `MatchArm`. Parse errors are `Diagnostic`s. A hard failure throws `LangException`.
-3. **Load and check.** `Checker` resolves imports, flattens class fields through `extends`, and records modules. `TypeChecker` then types the tree. `UnusedImports` adds warnings. `Check.checkSource` is the single entry the CLI, the IDE service, and the Godot editor call.
-4. **Lower, when it can.** `Compile` turns each function into register bytecode (`Bytecode.Op`: loads, `BIN` / `UNARY`, jumps, `CALL`, `METHOD`, `STRUCT`, `MATCH_LIT`, `AWAIT`, `THROW`, …). If a construct has no opcode path, `Compile` leaves `fn.code == null` and `ir` prints `fn name { tree-walk }`.
-5. **Execute.** `Interp.callUser` uses `Vm` when `fn.code` is present and walks the AST otherwise. The walk is the complete semantics. The VM is a fast path for the functions `Compile` accepts.
-6. **Native, optional.** `Llvm.emit` writes LLVM IR only for functions that have bytecode. `LlvmLink` invokes clang (LLVM 15+) and links `native/runtime.c` plus the host C files. `llvm --run` caches the exe under `%LOCALAPPDATA%\RoseGold\run`. A file that did not lower falls back to the interpreter during `test --native`.
+1. **Lex.** `rosegold_syntax::tokenize` produces tokens with line and column. Keywords are the list in `Tok` (`fn`, `mod`, `class`, `trait`, `enum`, `struct`, `data`, `impl`, `signal`, `async`, `await`, `match`, `switch`, and the rest). There is no preprocessor.
+2. **Parse.** `parse_source` builds the `Program` tree: functions, structs, classes, traits, enums, impls, signals, consts, imports, and modules. Parse errors are `Diagnostic`s.
+3. **Load and check.** `rosegold_check` resolves imports, flattens class fields through `extends`, records modules, and typechecks. Unused imports are warnings. `check_source` is the entry the CLI, the IDE service, and the Godot editor call.
+4. **Lower, when it can.** The compiler turns each function into register bytecode. If a construct has no opcode path, the function stays on the tree walk.
+5. **Execute.** The interpreter uses bytecode when it exists and walks the AST otherwise. The walk is the complete semantics.
+6. **Native, optional.** LLVM IR is emitted for functions that have bytecode. `rg llvm --run` invokes clang and links `native/`. A file that did not lower falls back to the interpreter during `test --native`.
 
-Module lookup, in order: the `godot` crate when a script asks for it, then `builtin/std` (a project-local `builtin/std` wins over the copy packed in the JAR), then a `[modules]` path, then `<name>/` or a sibling file that contains `mod name`, searched from the importing file and from the entry file. Dotted names map to directories. A module directory is every `.rg` file in it. Cycles are errors. `from` imports only two path segments.
+Module lookup, in order: the `godot` crate when a script asks for it, then `builtin/std` (a project-local `builtin/std` wins over the copy shipped in this repository), then a `modules` path from `project.json`, then `<name>/` or a sibling file that contains `mod name`, searched from the importing file and from the entry file. Dotted names map to directories. A module directory is every `.rg` file in it. Cycles are errors. `from` imports only two path segments.
 
 Diagnostics carry file, line, column, severity, and message. Fail tests pin the message with a first-line comment:
 
@@ -75,159 +73,72 @@ Diagnostics carry file, line, column, severity, and message. Fail tests pin the 
 
 ## Runtime
 
-Values in the interpreter (`Value.Kind`) and in the C runtime (`RG_*`) are the same set: void, bool, int, float, string, array, range, map, struct, enum type, enum value, function (including a closure), future, signal. The C runtime adds `RG_OBJECT`, an integer id the Godot host maps back to an engine object through slot callbacks.
+Values in the interpreter and in the C runtime are the same set: void, bool, int, float, string, array, range, map, struct, enum type, enum value, function (including a closure), future, signal. The C runtime adds an object id the Godot host maps back to an engine object.
 
-`Int` arithmetic uses checked `i64`. `9223372036854775807 + 1` throws `integer overflow`. Division or remainder by zero throws. Float math is unchecked `f64`. Adding an `Int` and a `Float` promotes to `Float`. Map keys are strings; a non-string key is turned into a string or rejected. Arrays are growable: `push`, `pop`, `len`, index get and set. Maps have `len`, `has`, `keys`, `insert`, `remove`. `String.len` is Java's UTF-16 code-unit length. `Future` has `cancel`, and the constructors `Future.all` and `Future.race`. Signals store listener closures and can defer an emit until the current emit finishes.
+`Int` arithmetic uses checked `i64`. `9223372036854775807 + 1` throws `integer overflow`. Division or remainder by zero throws. Float math is unchecked `f64`. Adding an `Int` and a `Float` promotes to `Float`. Map keys are strings. Arrays are growable: `push`, `pop`, `len`, index get and set. Maps have `len`, `has`, `keys`, `insert`, `remove`. `String.len` is UTF-16 code-unit length. `Future` has `cancel`, and the constructors `Future.all` and `Future.race`. Signals store listener closures and can defer an emit until the current emit finishes.
 
 Thrown values are strings. `do` / `catch` handles them. An uncaught throw fails the program. `@deprecated` prints a warning on call. `assert` fails the process. `print`, `len`, `assert`, `argv`, and `argv_len` are built in and are not captured by closures.
 
-Async is cooperative. `await` parks a `Future`. `__time.delay` schedules a timer; `__time.sleep` blocks. The interpreter pumps timers, deferred signal emits, and UI frames on one thread. There is no OS thread per `async fn`.
+Async is cooperative. `await` parks a `Future`. Time hosts schedule a timer or block. The interpreter pumps timers, deferred signal emits, and UI frames on one thread.
 
-Host calls go through `rg_host_call(module, name, args)` on the native side and the matching `call*` methods in `Interp`. The modules are `checks`, `process`, `__math`, `__str`, `__io`, `__uuid`, `__time`, `__path`, `__json`, `__regex`, and `__ui`. File IO is sandboxed to the process working directory. A path that escapes with `..` throws `path outside sandbox`.
+Host calls go through the interpreter host modules `checks`, `process`, `__math`, `__str`, `__io`, `__uuid`, `__time`, `__path`, `__json`, `__regex`, and `__ui`. File IO is sandboxed to the process working directory. A path that escapes with `..` throws `path outside sandbox`.
 
 ## Standard library
 
-`builtin/std` is RoseGold source plus those host modules. Children: `math`, `str`, `io`, `vec`, `time`, `path`, `json`, `regex`, `ui`. The root crate `std` defines `UUID` (`nil`, `v4`, `valid`, `parse`) on top of `__uuid`.
+`builtin/std` is RoseGold source plus those host modules. Children include `math`, `str`, `io`, `vec`, `time`, `path`, `json`, `regex`, `collections`, `helpers`, `ui`, and the TerraLite crates (`ConfigAPI`, `GUIAPI`, `SettingsAPI`, `ModAPI`, and the rest). The root crate `std` defines `UUID` (`nil`, `v4`, `valid`, `parse`) on top of `__uuid`.
 
 | Crate | Role |
 | --- | --- |
-| `std.math` | `abs`, `sign`, `min`, `max`, `clamp`, `gcd`, `pow`, `rand_int`, `sin`, `cos`, `atan2`, `sqrt`, `powf`, `floor`, `ceil`, `lerp`, `move_toward`, `to_int`, `to_float`, `random` |
-| `std.str` | `contains`, `starts_with`, `ends_with`, `length`, `is_empty`, `repeat`, `upper`, `lower`, `trim`, `slice`, `split`, `replace`, `find` |
-| `std.io` | `exists`, `remove`, `read_text`, `read_lines`, `write_text`, all sandboxed, the throwing ones marked `throws` |
-| `std.path` | `join`, `parent`, `stem` |
-| `std.json` | `parse`, `stringify`, `valid` |
-| `std.regex` | `valid`, `is_match`, `find`, `find_match`, `captures`, `findall`, `replace`, `split` |
-| `std.time` | `now` (milliseconds), `sleep`, `async delay` |
-| `std.vec` | `Vec2` and `Vec3 extends Vec2` with `length` and `add` |
-| `std.ui` | A desktop widget tree. `Window`, `Dialog`, `Theme`, stacks, buttons, fields, and the rest call `__ui` |
+| `std` | `UUID`, `nil`, `v4`, `valid`, `parse` |
+| `math` | `abs`, `sign`, `min`, `max`, `clamp`, `gcd`, `pow`, and the rest of the numeric helpers |
+| `str` | `contains`, `starts_with`, `ends_with`, `length`, `repeat`, `upper`, `lower`, `trim`, `slice`, `split`, `replace`, `find` |
+| `collections` | `contains`, `index_of`, `count`, `sum`, `min`, `max`, `join`, `reversed` |
+| `io` | sandboxed `exists`, `remove`, `read_text`, `read_lines`, `write_text` |
+| `path` | `join`, `parent`, `stem` |
+| `json` | `parse`, `stringify`, `valid` |
+| `regex` | `valid`, `is_match`, `find`, `find_match`, `captures`, `findall`, `replace`, `split` |
+| `time` | `now`, `sleep`, `async delay` |
+| `vec` | `Vec2` and `Vec3 extends Vec2` |
+| `ui` | Desktop widget tree. Checking `builtin/std/ui/lib.rg` loads the sibling `widgets.rg` and `color.rg` files as one crate |
+| `ConfigAPI` | `ConfigAPI.define(name, value)` for TerraLite mods |
 
-`std.ui` is about 130 KB of RoseGold. The interpreter implements `__ui` in Swing (`HostUi.java`, plus font and a small SVG subset). The native binary implements it in Win32 (`native/host_ui.c`, images in `host_img.c`). `RG_UI_HEADLESS=1` makes `Window.run` return without a message pump. Linux and macOS native windows are still open work in `TASKS.md`.
+`builtin/godot/lib.rg` holds generated Godot stubs.
 
-`builtin/godot/lib.rg` is generated by `GodotApi` from Godot's `extension_api.json`. It is about 1.4 MB and 29,000 lines of class stubs. It is not hand-written library code.
+## Tools
 
-## Tools that exist today
+The CLI binary is `rg` from `crates/rosegold-cli`. Commands: `check`, `run`, `test`, `fmt`, `new`, `ide`, `ir`, `llvm`, `version`, `help`. `check --json` prints diagnostics. `fmt` can `--check`, `--write`, `--compact`, and `--no-comments`. `test` runs `@test` functions, a `project.json` test entry, or `pass` / `fail` directories. `llvm --run` needs `clang` on `PATH`.
 
-The CLI is `com.rosegoldc.lang.Main`. Commands: `check`, `run`, `test`, `fmt`, `new`, `ide`, `ir`, `llvm`, `version`, `help`. A bare `./gradlew rg` opens a REPL. `check --json` prints diagnostics. `fmt` can `--check`, `--write`, `--compact`, and `--no-comments`. `test` runs `@test` functions, a `project.json` test entry, or the `tests/pass` and `tests/fail` directories. `ir` dumps bytecode. `llvm` prints IR, `--link` / `--run` build a native exe, `--test` builds a `@test` harness, and `--godot` links a script shared library plus a sidecar manifest.
+`ide` is a line-delimited JSON service on stdin. Methods: `ping`, `check`, `hover`, `complete`, `goto`, `signature`, `usages`, `rename`, `format`. The VS Code extension in `vscode/` talks to `rg ide`.
 
-`ide` is a line-delimited JSON service on stdin. Methods: `ping`, `check`, `hover`, `complete`, `goto`, `signature`, `usages`, `rename`, `format`. The VS Code extension in `vscode/` is a client of that service, plus a TextMate grammar. It needs Java 21. The IntelliJ plugin (`src/main/Java/com/rosegoldc/idea`, 87 files) is a second client: diagnostics, completion, hover, go to definition, usages, rename, format, inlays, signature help, color chips, quick fixes, structure view, and Run / Test / Debug. Native debug is `lldb-dap` with DWARF. Unchecking "Run natively" uses the in-process interpreter.
+The Godot host is `godot/src/rosegold_language.c`. It compiles against the in-tree `godot/include/gdextension_interface.h`.
 
-The Godot 4.4 host is `godot/`. `godot/src/rosegold_language.c` is the GDExtension (about 300 KB). A script `class Player extends Node2D` is the script class. `export var` shows in the inspector. `struct` and `data` become Godot resources. Calls such as `queue_free()` and `get_node()` go through the C runtime's Godot callbacks. The demo is `godot/demo`.
-
-The conformance suite on disk today: 109 `.rg` files under `tests/pass`, 153 under `tests/fail`, 26 examples, and 27 JUnit classes that drive the same pipeline. `tests/pass` includes the stdlib and the UI widget suite. `tests/fail` pins parse errors, type errors, visibility, generics, overflow, sandbox escapes, and runtime failures.
-
-## What the game does today
-
-TerraLite already loads `.rg` files, but it does not run this language. `C:\CODE\TerraLite\crates\world\src\rosegold.rs` is a few hundred lines that accept only two forms:
-
-```rg
-before-break "keep-stone" {
-    cancel "stone"
-}
-
-after-place "log-place" {
-    log
-}
-```
-
-Those files are `C:\CODE\TerraLite\mods\keep-stone.rg` and `log-place.rg`. The server also loads every `*.rg` in `C:\CODE\TerraLite\mods`, in path order. A missing folder loads nothing. A bad script stops the server before it listens. `before-break` can cancel a break. `after-place` runs only after a place changes a cell. The words `before-break`, `cancel`, and `log` are not RoseGold syntax. The Java parser rejects them.
-
-The mod toolchain is the Java language, embedded in the server, with the game registered as a host. The stub loader comes out when that host can express the same two hooks.
-
-## What the toolchain keeps
-
-These are the parts a mod needs, and the parts the suite locks down.
-
-- The syntax and type rules above, so existing `.rg` programs and the pass/fail suite still mean the same thing. Diagnostic text in `# expect:` comments is part of that contract. Checked `i64`, string-keyed maps, and `String.len` in UTF-16 code units are part of it too.
-- `project.json`, `modules`, and `mod` / `import` / `from`, so a mod is a folder of sources with an entry file.
-- One embeddable interpreter that walks the AST. That walk is the semantic source. Bytecode and LLVM are optimizations on top of it, and both already give up and return to the walk.
-- A host trait the game implements: call a RoseGold function by name, and let RoseGold call back into Rust (`before_break`, `after_place`, `print`, and later the `__math` / `__io` family). Values that cross the boundary are the runtime kinds above. A thrown string becomes a failed hook, and a failed load still stops the server.
-- Load order: every `*.rg` in a mods directory, sorted by path. An empty or missing directory loads nothing.
-- The standard library modules a mod will actually import: `math`, `str`, `vec`, `json`, `path`, `time`, `io`, `regex`, and `UUID`. IO stays sandboxed. The sandbox root is the process working directory in the Java tool. The game host passes its own root (the mod folder or the save) when it embeds the interpreter.
-- `check`, `run`, `test`, and `fmt` as a `rg` binary, so mods can be typechecked and formatted without IntelliJ.
-- The pass/fail suite read from a RoseGoldJava checkout (`ROSEGOLD_JAVA`, a sibling `RoseGoldJava` folder, or `C:\CODE\RoseGoldJava`). The Rust tests point at that tree so the suite is not forked, and they skip when the checkout is absent.
-
-The first game-facing hooks, written in real RoseGold once the host exists:
-
-```rg
-fn allow(block: String): Bool {
-    return block != "stone";
-}
-
-fn placed(id: String, x: Int, y: Int, z: Int) {
-    print(id);
-}
-
-fn main(): Int {
-    hooks.before_break("keep-stone", allow);
-    hooks.after_place("log-place", placed);
-    return 0;
-}
-```
-
-`allow` returning false cancels the break. `placed` runs only after the cell changes. Names here are the shape, and the question at the bottom is whether this replaces the stub files.
-
-## What stays in the Java tree for now
-
-The IntelliJ plugin, the Win32 and Swing UI, and the Godot GDExtension stay where they are. `std.ui` and `builtin/godot/lib.rg` are not copied into the first Rust tree. The line JSON `ide` service is a thin layer over check, hover, complete, goto, rename, and format, and it follows after `fmt` and the checker are faithful. A VS Code client can then talk to the Rust binary the same way it talks to `java … Main ide` today.
-
-Bytecode and LLVM wait until the tree-walk interpreter matches the suite. Porting `Compile.java`, `Llvm.java`, and `native/runtime.c` before that would freeze the places where the Java backends already fall back to the walk. A native backend is worth doing later if a mod has to run without the interpreter inside the server. It is not required to load `keep-stone`.
-
-## Crate layout
-
-Workspace root: `C:\CODE\RoseGoldRust`. Create this when the port starts. Nothing under `crates/` exists yet.
+## Workspace
 
 ```text
-C:\CODE\RoseGoldRust\
-  Cargo.toml                  workspace
-  docs\
-    rust-toolchain-plan.md
-    rosegoldjava-layout.md
-  crates\
-    rosegold-syntax\          lexer, tokens, parser, AST, spans
-    rosegold-check\           module loader, types, diagnostics
-    rosegold-eval\            values, tree-walk interpreter, host trait
-    rosegold-std\             std sources (no ui) and Rust host impls
-    rosegold-cli\             rg check, run, test, fmt, new
-    rosegold-ide\             line JSON service, after the CLI is faithful
-  tests\
-    conformance\              reads C:\CODE\RoseGoldJava\tests
+Cargo.toml
+crates/rosegold-syntax
+crates/rosegold-check
+crates/rosegold-eval
+crates/rosegold-ide
+crates/rosegold-cli
+builtin/std
+native
+godot
+examples
+tests/pass
+tests/fail
+vscode
+docs
 ```
 
-`rosegold-syntax` depends on nothing in the workspace. `rosegold-check` depends on syntax. `rosegold-eval` depends on check and calls a `Host` trait defined in eval. `rosegold-std` implements that trait for math, strings, json, io, and the rest. `rosegold-cli` is the binary. TerraLite later takes a path dependency on `rosegold-eval` and `rosegold-std`, implements the two hook callbacks, and deletes `crates/world/src/rosegold.rs`. That TerraLite edit is a separate change after `rg run` passes the suite.
+`rosegold-syntax` depends on nothing in the workspace. `rosegold-check` depends on syntax. `rosegold-eval` depends on check. `rosegold-ide` depends on check. `rosegold-cli` builds `rg`.
 
-Public surface the game should see:
+## Tests
 
-```rust
-trait Host {
-    fn call(&mut self, module: &str, name: &str, args: &[Value]) -> Result<Value, Error>;
-}
+`cargo test --workspace` runs crate tests and the in-repo suite under `tests/pass` and `tests/fail`. `rg test tests` runs the same files. `rg test examples` runs the example project's `@test` entry.
 
-fn load_source(source: &str, path: &str, host: &mut dyn Host) -> Result<Module, Error>;
-fn call(module: &Module, name: &str, args: &[Value], host: &mut dyn Host) -> Result<Value, Error>;
-```
+When `ROSEGOLD_JAVA` points at a RoseGoldJava checkout, the optional Java pass/fail suite also runs. Those tests skip when the checkout is absent. `TERRALITE_ROOT` similarly enables the optional TerraLite `ember.rg` typecheck.
 
-`load_dir` walks `*.rg` in path order and aggregates the errors the server already treats as fatal.
+## TerraLite
 
-## Implementation order
-
-Each step is done when the named slice of the Java suite matches. Run the Java interpreter on the same file when a result looks wrong. The Java tree stays the oracle.
-
-1. **Syntax.** Lexer and parser. Tokens, spans, and the `Program` tree. Parse every file in `tests/pass`, `tests/fail`, and `examples`. Parse errors match the fail files whose `# expect:` text is a parse error.
-2. **Check.** Module loader, `project.json`, inheritance, generics, traits, visibility, constexpr. The rest of `tests/fail` matches, including line and column.
-3. **Eval.** Tree-walk interpreter for functions, control flow, structs, classes, enums, arrays, maps, closures, try/throw, and signals. `tests/pass` programs that do not import `std.ui` run and match stdout and the exit code. Overflow, `div_zero`, and empty `pop` match too.
-4. **Host and std.** Rust implementations of the `__*` modules and the `.rg` sources for every std child except `ui`. `tests/pass/stdlib_*.rg` passes, skipping `stdlib_ui*`.
-5. **CLI.** `rg check`, `rg run`, `rg test`, `rg fmt`, `rg new`. `fmt --check` matches `Format.java` on the suite. `test` understands `@test`, pass directories, fail directories, and `[profile.test]`.
-6. **Game host.** A TerraLite dependency that loads a mods directory, registers `hooks.before_break` and `hooks.after_place`, and reproduces keep-stone and log-place. The two stub files are rewritten in RoseGold in that change. The server still refuses to listen when a script fails to load.
-7. **IDE service.** The `ide` line protocol, then a VS Code client pointed at the Rust binary.
-8. **Later, only if a mod needs them.** Bytecode VM, a native backend, `std.ui`, the Godot stub generator and GDExtension.
-
-## Questions that block the start
-
-Two decisions change the first crate. Everything else above is sequenced so work can start without it.
-
-1. **The stub dialect.** The plan treats `before-break` / `cancel` / `log` as TerraLite's temporary loader, and rewrites `keep-stone.rg` and `log-place.rg` in real RoseGold when the host exists. If those two files have to keep parsing unchanged, the grammar grows a second language and the Java suite is no longer the whole spec. Say so before the parser is written.
-2. **How wide the first milestone is.** The plan's acceptance test is the Java suite: 109 pass files and 153 fail files, with `std.ui` and Godot deferred. A narrower first milestone (functions, strings, bools, structs, and a host call) would let TerraLite drop `rosegold.rs` sooner and would leave types, generics, classes, and async for a second pass. Say so if the game hook is more urgent than suite parity.
-
-Location is settled: `C:\CODE\RoseGoldRust`, next to `C:\CODE\RoseGoldJava`. The interpreter is the first runtime. Godot and desktop UI stay in the Java tree.
-
-File map for the Java tree, for whoever starts step 1: `C:\CODE\RoseGoldRust\docs\rosegoldjava-layout.md`.
+TerraLite loads RoseGold through the Rust interpreter (`rosegold-eval::Session`). Mods are real RoseGold: `main` registers hooks and content. See `docs/terralite-builtins.md`.

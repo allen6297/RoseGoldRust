@@ -92,6 +92,14 @@ fn is_comment(kind: Tok) -> bool {
     kind == Tok::LineComment || kind == Tok::BlockComment
 }
 
+fn pos_after(line: u32, col: u32, other_line: u32, other_col: u32) -> bool {
+    line > other_line || (line == other_line && col > other_col)
+}
+
+fn pos_before(line: u32, col: u32, other_line: u32, other_col: u32) -> bool {
+    line < other_line || (line == other_line && col < other_col)
+}
+
 fn is_assign_tok(kind: Tok) -> bool {
     matches!(
         kind,
@@ -566,7 +574,44 @@ impl Parser {
                 }
             }
         }
+        // The lexer already skipped the bad character and recorded
+        // `unexpected character`. Do not also say `expected expression`.
+        if self.lexer_hole_before_current() {
+            return Err(ParseError);
+        }
         Err(self.error_here("expected expression"))
+    }
+
+    fn prev_significant(&self) -> Option<&Token> {
+        if self.i == 0 {
+            return None;
+        }
+        let mut j = self.i - 1;
+        loop {
+            if j >= self.tokens.len() {
+                return None;
+            }
+            if !is_comment(self.tokens[j].kind) {
+                return Some(&self.tokens[j]);
+            }
+            if j == 0 {
+                return None;
+            }
+            j -= 1;
+        }
+    }
+
+    fn lexer_hole_before_current(&mut self) -> bool {
+        let cur = self.peek();
+        let (prev_line, prev_col) = match self.prev_significant() {
+            Some(prev) => (prev.span.line, prev.span.col),
+            None => (0, 0),
+        };
+        self.errors.iter().any(|d| {
+            d.message.starts_with("unexpected character")
+                && pos_after(d.line, d.col, prev_line, prev_col)
+                && pos_before(d.line, d.col, cur.span.line, cur.span.col)
+        })
     }
 
     fn unique_name_ahead(&self) -> bool {
@@ -2066,7 +2111,12 @@ impl Parser {
         for nested in &decl.classes {
             let name = &nested.name;
             if name == &decl.name
-                || decl.classes.iter().filter(|other| other.name == *name).count() > 1
+                || decl
+                    .classes
+                    .iter()
+                    .filter(|other| other.name == *name)
+                    .count()
+                    > 1
             {
                 self.error_note(&format!("duplicate class '{name}'"));
             }
