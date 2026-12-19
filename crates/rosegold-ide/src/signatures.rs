@@ -22,6 +22,8 @@ struct Site {
     qualifier: String,
     active_param: i32,
     paren_offset: usize,
+    macro_call: bool,
+    closer: Tok,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -36,7 +38,11 @@ const HOST: &[&str] = &["checks", "process"];
 pub fn at(source: &str, path: &str, offset: usize) -> Option<Info> {
     let offset = pos::clamp_offset(source, offset);
     let site = call_site_at(source, offset)?;
-    let sig = resolve(source, path, &site);
+    let sig = if site.macro_call {
+        macro_sig(source, path, &site)?
+    } else {
+        resolve(source, path, &site)
+    };
     let params = sig.params;
     let mut active = site.active_param;
     if active < 0 {
@@ -47,6 +53,9 @@ pub fn at(source: &str, path: &str, offset: usize) -> Option<Info> {
     }
     let mut label = String::new();
     label.push_str(&site.name);
+    if site.macro_call {
+        label.push('!');
+    }
     label.push('(');
     let mut starts = Vec::new();
     let mut ends = Vec::new();
@@ -84,6 +93,7 @@ fn call_site_at(source: &str, offset: usize) -> Option<Site> {
     let mut stack: Vec<Site> = Vec::new();
     let mut pending = String::new();
     let mut pending_qual = String::new();
+    let mut macro_bang = false;
     for i in 0..tokens.len() {
         let t = &tokens[i];
         if t.kind == Tok::Eof {
@@ -95,30 +105,45 @@ fn call_site_at(source: &str, offset: usize) -> Option<Site> {
         if t.kind == Tok::Identifier {
             pending = t.text.clone();
             pending_qual.clear();
+            macro_bang = false;
             if i >= 2 && tokens[i - 1].kind == Tok::Dot && tokens[i - 2].kind == Tok::Identifier {
                 pending_qual = tokens[i - 2].text.clone();
             }
-        } else if t.kind == Tok::LParen {
+        } else if t.kind == Tok::Bang && !pending.is_empty() {
+            macro_bang = true;
+        } else if t.kind == Tok::LParen
+            || (macro_bang && matches!(t.kind, Tok::LBracket | Tok::LBrace))
+        {
+            let closer = match t.kind {
+                Tok::LBracket => Tok::RBracket,
+                Tok::LBrace => Tok::RBrace,
+                _ => Tok::RParen,
+            };
             stack.push(Site {
                 name: pending.clone(),
                 qualifier: pending_qual.clone(),
                 active_param: 0,
                 paren_offset: pos::offset(source, t.line(), t.col()),
+                macro_call: macro_bang,
+                closer,
             });
             pending.clear();
             pending_qual.clear();
-        } else if t.kind == Tok::RParen {
+            macro_bang = false;
+        } else if matches!(t.kind, Tok::RParen | Tok::RBracket | Tok::RBrace) {
             let closed = t.line() < line1 || (t.line() == line1 && t.col() < col1);
-            if closed && !stack.is_empty() {
+            if closed && stack.last().is_some_and(|site| site.closer == t.kind) {
                 stack.pop();
             }
             pending.clear();
             pending_qual.clear();
+            macro_bang = false;
         } else if t.kind == Tok::Comma && !stack.is_empty() {
             stack.last_mut().unwrap().active_param += 1;
         } else if t.kind != Tok::LineComment && t.kind != Tok::BlockComment {
             pending.clear();
             pending_qual.clear();
+            macro_bang = false;
         }
     }
     let site = stack.pop()?;
@@ -126,6 +151,37 @@ fn call_site_at(source: &str, offset: usize) -> Option<Site> {
         return None;
     }
     Some(site)
+}
+
+fn macro_sig(source: &str, path: &str, site: &Site) -> Option<Sig> {
+    let program = parse_quiet(source, path);
+    let rules = crate::completions::macro_holes(&program, &site.name)?;
+    Some(params_owned(&pick_holes(&rules, site.active_param)))
+}
+
+fn pick_holes(rules: &[Vec<String>], active: i32) -> Vec<String> {
+    let active = active.max(0) as usize;
+    for holes in rules {
+        if rule_fits(holes, active) {
+            return holes.clone();
+        }
+    }
+    rules.last().cloned().unwrap_or_default()
+}
+
+fn rule_fits(holes: &[String], active: usize) -> bool {
+    if active < holes.len() {
+        return true;
+    }
+    holes.last().is_some_and(|hole| hole.starts_with("$($"))
+}
+
+fn params_owned(names: &[String]) -> Sig {
+    Sig {
+        params: names.to_vec(),
+        throws_ex: false,
+        return_type: String::new(),
+    }
 }
 
 fn resolve(source: &str, path: &str, site: &Site) -> Sig {

@@ -46,6 +46,9 @@ pub fn at(source: &str, path: &str, offset: usize) -> Option<Info> {
         return Some(info);
     }
     if ident.qualifier.is_empty() {
+        if let Some(info) = macro_at(source, path, &ident) {
+            return Some(info);
+        }
         for (name, sig) in BUILTINS {
             if *name == ident.name {
                 return Some(info(&ident, "function", sig, "", false, ""));
@@ -211,6 +214,70 @@ fn name_in_crate(crate_name: &str, name: &str, from_file: &str, at: &Ident) -> O
         }
     }
     None
+}
+
+fn macro_at(source: &str, path: &str, ident: &Ident) -> Option<Info> {
+    let site = macro_site(source, ident)?;
+    let program = parse_quiet(source, path);
+    let decl = completions::find_macro(&program, &ident.name);
+    if site == MacroSite::Attr && ident.name != "derive" && decl.is_none() {
+        return None;
+    }
+    let signature = if let Some(decl) = decl {
+        completions::macro_signature(&program, &decl.name)?
+    } else {
+        completions::builtin_macro_pattern(&ident.name)?
+    };
+    let doc = decl
+        .map(|d| docs_above(source, d.span.line))
+        .unwrap_or_default();
+    Some(info(ident, "macro", &signature, &doc, false, ""))
+}
+
+fn macro_site(source: &str, ident: &Ident) -> Option<MacroSite> {
+    let tokens = idents::tokens_of(source);
+    let mut index = None;
+    for (i, token) in tokens.iter().enumerate() {
+        if token.kind != Tok::Identifier || token.text != ident.name {
+            continue;
+        }
+        if pos::offset(source, token.line(), token.col()) == ident.start {
+            index = Some(i);
+            break;
+        }
+    }
+    let index = index?;
+    let next = neighbor(&tokens, index, 1);
+    if tokens.get(next).map(|t| t.kind) == Some(Tok::Bang) {
+        return Some(MacroSite::Call);
+    }
+    let prev = neighbor(&tokens, index, -1);
+    if tokens.get(prev).map(|t| t.text.as_str()) == Some("macro") {
+        return Some(MacroSite::Decl);
+    }
+    if tokens.get(prev).map(|t| t.kind) == Some(Tok::At) {
+        return Some(MacroSite::Attr);
+    }
+    None
+}
+
+fn neighbor(tokens: &[Token], index: usize, step: isize) -> usize {
+    let mut i = index as isize + step;
+    while i >= 0 && (i as usize) < tokens.len() {
+        let kind = tokens[i as usize].kind;
+        if kind != Tok::LineComment && kind != Tok::BlockComment {
+            return i as usize;
+        }
+        i += step;
+    }
+    usize::MAX
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MacroSite {
+    Call,
+    Decl,
+    Attr,
 }
 
 fn from_program(program: &Program, ident: &Ident, source: &str, offset: usize) -> Option<Info> {

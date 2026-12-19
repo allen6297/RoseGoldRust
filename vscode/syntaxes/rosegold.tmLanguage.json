@@ -10,6 +10,9 @@
     { "include": "#function" },
     { "include": "#type-decl" },
     { "include": "#extern-decl" },
+    { "include": "#macro-decl" },
+    { "include": "#macro-call" },
+    { "include": "#node-path" },
     { "include": "#keyword" },
     { "include": "#constant" },
     { "include": "#self" },
@@ -98,9 +101,133 @@
         "2": { "name": "keyword.control.rosegold" }
       }
     },
+    "macro-decl": {
+      "patterns": [
+        { "include": "#macro-decl-block" },
+        { "include": "#macro-decl-rule" }
+      ]
+    },
+    "macro-decl-block": {
+      "name": "meta.macro.declaration.rosegold",
+      "begin": "\\b(macro)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\{",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.rosegold" },
+        "2": { "name": "keyword.control.rosegold" }
+      },
+      "end": "\\}",
+      "patterns": [{ "include": "#macro-body" }]
+    },
+    "macro-decl-rule": {
+      "name": "meta.macro.declaration.rosegold",
+      "begin": "\\b(macro)\\s+([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\()",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.rosegold" },
+        "2": { "name": "keyword.control.rosegold" }
+      },
+      "end": ";",
+      "patterns": [{ "include": "#macro-body" }]
+    },
+    "macro-body": {
+      "patterns": [
+        { "include": "#block-comment" },
+        { "include": "#line-comment" },
+        { "include": "#macro-fstring" },
+        { "include": "#string" },
+        { "include": "#annotation" },
+        { "include": "#function" },
+        { "include": "#type-decl" },
+        { "include": "#extern-decl" },
+        { "include": "#macro-call" },
+        { "include": "#macro-hole" },
+        { "include": "#keyword" },
+        { "include": "#constant" },
+        { "include": "#self" },
+        { "include": "#builtin-type" },
+        { "include": "#terralite-call" },
+        { "include": "#terralite-module" },
+        { "include": "#macro-nest" },
+        { "include": "#number" }
+      ]
+    },
+    "macro-nest": {
+      "patterns": [
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "patterns": [{ "include": "#macro-body" }]
+        },
+        {
+          "begin": "\\(",
+          "end": "\\)",
+          "patterns": [{ "include": "#macro-body" }]
+        },
+        {
+          "begin": "\\[",
+          "end": "\\]",
+          "patterns": [{ "include": "#macro-body" }]
+        }
+      ]
+    },
+    "macro-hole": {
+      "patterns": [
+        {
+          "name": "variable.parameter.macro.rosegold",
+          "match": "\\$\\(\\s*\\$([A-Za-z_][A-Za-z0-9_]*)\\s*(?::\\s*(expr|literal))?\\s*\\)\\s*,?\\s*\\*",
+          "captures": {
+            "1": { "name": "variable.parameter.macro.rosegold" },
+            "2": { "name": "storage.type.macro.rosegold" }
+          }
+        },
+        {
+          "name": "variable.parameter.macro.rosegold",
+          "match": "\\$([A-Za-z_][A-Za-z0-9_]*)(?:\\s*:\\s*(expr|literal|text))?",
+          "captures": {
+            "1": { "name": "variable.parameter.macro.rosegold" },
+            "2": { "name": "storage.type.macro.rosegold" }
+          }
+        }
+      ]
+    },
+    "macro-fstring": {
+      "name": "string.interpolated.rosegold",
+      "begin": "\\bf\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.rosegold",
+          "match": "\\\\(x[0-9A-Fa-f]{2}|.)"
+        },
+        {
+          "match": "\\{\\{",
+          "name": "constant.character.escape.rosegold"
+        },
+        {
+          "match": "\\}\\}",
+          "name": "constant.character.escape.rosegold"
+        },
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "beginCaptures": { "0": { "name": "punctuation.definition.interpolation.begin.rosegold" } },
+          "endCaptures": { "0": { "name": "punctuation.definition.interpolation.end.rosegold" } },
+          "patterns": [{ "include": "#macro-body" }]
+        }
+      ]
+    },
+    "macro-call": {
+      "match": "\\b([A-Za-z_][A-Za-z0-9_]*)(!)(?=\\s*[\\(\\[\\{])",
+      "captures": {
+        "1": { "name": "keyword.control.rosegold" },
+        "2": { "name": "keyword.control.rosegold" }
+      }
+    },
+    "node-path": {
+      "name": "variable.other.nodepath.rosegold",
+      "match": "\\$(?:\"(?:\\\\.|[^\"\\\\])*\"|[A-Za-z_][A-Za-z0-9_]*(?:/[A-Za-z_][A-Za-z0-9_]*)*)"
+    },
     "keyword": {
       "name": "keyword.control.rosegold",
-      "match": "\\b(fn|import|from|as|is|pub|abstract|final|static|private|protected|mod|class|trait|extends|for|in|super|enum|match|switch|var|const|export|struct|data|impl|signal|return|pass|break|continue|if|elif|else|while|try|do|throws|throw|catch|async|await|spawn|extern)\\b"
+      "match": "\\b(fn|import|from|as|is|pub|abstract|final|static|private|protected|mod|class|trait|extends|for|in|super|enum|match|switch|var|const|export|struct|data|impl|signal|return|pass|break|continue|if|elif|else|while|try|do|throws|throw|catch|async|await|spawn|extern|macro)\\b"
     },
     "constant": {
       "name": "constant.language.rosegold",

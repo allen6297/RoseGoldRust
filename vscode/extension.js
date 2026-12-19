@@ -50,7 +50,7 @@ function activate(ctx) {
     vscode.languages.registerDefinitionProvider(selector, { provideDefinition }),
     vscode.languages.registerReferenceProvider(selector, { provideReferences }),
     vscode.languages.registerRenameProvider(selector, { provideRenameEdits }),
-    vscode.languages.registerSignatureHelpProvider(selector, { provideSignatureHelp }, "(", ","),
+    vscode.languages.registerSignatureHelpProvider(selector, { provideSignatureHelp }, "(", ",", "[", "{"),
     vscode.languages.registerDocumentFormattingEditProvider(selector, { provideDocumentFormattingEdits }),
     vscode.workspace.onDidOpenTextDocument(refresh),
     vscode.workspace.onDidChangeTextDocument((e) => schedule(e.document)),
@@ -550,6 +550,7 @@ const COMPLETION_KIND = {
   struct: vscode.CompletionItemKind.Struct,
   module: vscode.CompletionItemKind.Module,
   signal: vscode.CompletionItemKind.Event,
+  macro: vscode.CompletionItemKind.Function,
 };
 
 async function provideCompletionItems(doc, position) {

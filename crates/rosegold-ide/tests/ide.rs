@@ -128,6 +128,94 @@ fn rename_rejects_keyword() {
 }
 
 #[test]
+fn macro_hover_shows_the_pattern() {
+    let (text, at) = caret(
+        "\
+fn main(): Int {
+    vec|![1];
+    return 0;
+}
+",
+    );
+    let info = hover_at(&text, "t.rg", at).unwrap();
+    assert_eq!(info.kind, "macro");
+    assert_eq!(info.signature, "vec!($($item:expr),*)");
+
+    let (text, at) = caret(
+        "\
+fn main(): Int {
+    print|!(\"{}\", 1);
+    return 0;
+}
+",
+    );
+    let info = hover_at(&text, "t.rg", at).unwrap();
+    assert_eq!(info.signature, "print!($fmt:literal, $($arg:expr),*)");
+
+    let (text, at) = caret(
+        "\
+fn main(): Int {
+    assert|!(true);
+    return 0;
+}
+",
+    );
+    let info = hover_at(&text, "t.rg", at).unwrap();
+    assert_eq!(info.signature, "assert!($cond:expr)");
+
+    let (text, at) = caret(
+        "\
+@der|ive(Debug)
+struct Point { x: Int; }
+",
+    );
+    let info = hover_at(&text, "t.rg", at).unwrap();
+    assert_eq!(
+        info.signature,
+        "derive!($kind:expr, $name:literal, $($field:literal),*)"
+    );
+
+    let (text, at) = caret(
+        "\
+// pastes twice
+macro tw|ice($n:expr) = $n + $n;
+fn main(): Int {
+    return twice!(1);
+}
+",
+    );
+    let info = hover_at(&text, "t.rg", at).unwrap();
+    assert_eq!(info.kind, "macro");
+    assert_eq!(info.signature, "twice!($n:expr)");
+    assert_eq!(info.doc, "pastes twice");
+
+    let (text, at) = caret(
+        "\
+// pastes twice
+macro twice($n:expr) = $n + $n;
+fn main(): Int {
+    return twi|ce!(1);
+}
+",
+    );
+    let info = hover_at(&text, "t.rg", at).unwrap();
+    assert_eq!(info.signature, "twice!($n:expr)");
+    assert_eq!(info.doc, "pastes twice");
+
+    let (text, at) = caret(
+        "\
+fn main(): Int {
+    print|(1);
+    return 0;
+}
+",
+    );
+    let info = hover_at(&text, "t.rg", at).unwrap();
+    assert_eq!(info.kind, "function");
+    assert_eq!(info.signature, "print(...)");
+}
+
+#[test]
 fn function_signature_and_docs() {
     let (text, at) = caret(
         "\
@@ -429,6 +517,90 @@ fn main(): |
     assert!(has(&labels, "Int"), "{labels:?}");
     assert!(has(&labels, "String"), "{labels:?}");
     assert!(!has(&labels, "fn"), "{labels:?}");
+}
+
+#[test]
+fn macro_form_builtins_derive_and_file_macros() {
+    let found = labels(
+        "\
+fn main(): Int {
+    |
+    return 0;
+}
+",
+    );
+    assert!(has(&found, "macro"), "{found:?}");
+    assert!(has(&found, "vec!"), "{found:?}");
+    assert!(has(&found, "print!"), "{found:?}");
+    assert!(has(&found, "assert!"), "{found:?}");
+    assert_eq!(
+        detail(
+            "\
+fn main(): Int {
+    |
+    return 0;
+}
+",
+            "macro"
+        ),
+        "macro name($n:expr) = $n;"
+    );
+    assert_eq!(
+        detail(
+            "\
+fn main(): Int {
+    |
+    return 0;
+}
+",
+            "vec!"
+        ),
+        "vec!($($item:expr),*)"
+    );
+    let attrs = labels(
+        "\
+@|
+fn t() {
+}
+",
+    );
+    for name in ["derive(Debug)", "derive(Clone)", "derive(Eq)", "test"] {
+        assert!(has(&attrs, name), "{attrs:?}");
+    }
+    assert!(!has(&attrs, "vec!"), "{attrs:?}");
+    let src = "\
+macro twice($n:expr) = $n + $n;
+macro choose {
+    ($n:expr) = $n;
+    ($s:literal) = $s;
+}
+mod inner {
+    macro inner_twice($n:expr) = $n;
+}
+fn main(): Int {
+    |
+    return 0;
+}
+";
+    let user = labels(src);
+    assert!(has(&user, "twice!"), "{user:?}");
+    assert!(has(&user, "choose!"), "{user:?}");
+    assert!(has(&user, "inner_twice!"), "{user:?}");
+    assert_eq!(detail(src, "twice!"), "twice!($n:expr)");
+    assert_eq!(
+        detail(src, "choose!"),
+        "choose!($n:expr) | choose!($s:literal)"
+    );
+    assert_eq!(detail(src, "inner_twice!"), "inner_twice!($n:expr)");
+}
+
+fn detail(src: &str, label: &str) -> String {
+    let (text, at) = caret(src);
+    suggest(&text, "t.rg", at)
+        .into_iter()
+        .find(|item| item.label == label)
+        .map(|item| item.detail)
+        .unwrap_or_default()
 }
 
 #[test]
@@ -1626,6 +1798,97 @@ fn main(): Int {
     assert_eq!(info.name, "len");
     assert_eq!(info.label, "len(xs)");
     assert_eq!(info.active_param, 0);
+}
+
+#[test]
+fn macro_call_signature_shows_the_active_hole() {
+    let info = sig("\
+fn main(): Int {
+    var xs = vec![|];
+    return 0;
+}
+")
+    .unwrap();
+    assert_eq!(info.label, "vec!($($item:expr),*)");
+    assert_eq!(info.active_param, 0);
+    assert_eq!(info.params[0], "$($item:expr),*");
+
+    let info = sig("\
+fn main(): Int {
+    var xs = vec![1, |];
+    return 0;
+}
+")
+    .unwrap();
+    assert_eq!(info.label, "vec!($($item:expr),*)");
+    assert_eq!(info.active_param, 0);
+
+    let info = sig("\
+fn main(): Int {
+    print!(|);
+    return 0;
+}
+")
+    .unwrap();
+    assert_eq!(info.label, "print!($fmt:literal, $($arg:expr),*)");
+    assert_eq!(info.active_param, 0);
+    assert_eq!(info.params[0], "$fmt:literal");
+
+    let info = sig("\
+fn main(): Int {
+    print!(\"{}\", |);
+    return 0;
+}
+")
+    .unwrap();
+    assert_eq!(info.active_param, 1);
+    assert_eq!(info.params[1], "$($arg:expr),*");
+
+    let info = sig("\
+fn main(): Int {
+    assert!(|);
+    return 0;
+}
+")
+    .unwrap();
+    assert_eq!(info.label, "assert!($cond:expr)");
+    assert_eq!(info.active_param, 0);
+
+    let info = sig("\
+macro twice($n:expr) = $n + $n;
+macro pair($a:expr, $b:expr) = $a;
+fn main(): Int {
+    twice!(|);
+    return 0;
+}
+")
+    .unwrap();
+    assert_eq!(info.label, "twice!($n:expr)");
+    assert_eq!(info.active_param, 0);
+    assert_eq!(info.params[0], "$n:expr");
+
+    let info = sig("\
+macro twice($n:expr) = $n + $n;
+macro pair($a:expr, $b:expr) = $a;
+fn main(): Int {
+    pair!(1, |);
+    return 0;
+}
+")
+    .unwrap();
+    assert_eq!(info.label, "pair!($a:expr, $b:expr)");
+    assert_eq!(info.active_param, 1);
+    assert_eq!(info.params[1], "$b:expr");
+
+    let info = sig("\
+fn main(): Int {
+    print(|);
+    return 0;
+}
+")
+    .unwrap();
+    assert_eq!(info.name, "print");
+    assert_eq!(info.label, "print(...)");
 }
 
 #[test]

@@ -40,6 +40,7 @@ const KEYWORDS: &[&str] = &[
     "protected",
     "abstract",
     "extern",
+    "macro",
     "final",
     "match",
     "switch",
@@ -91,6 +92,14 @@ const COLOR_VARIANTS: &[(&str, &str)] = &[
     ("Argb", "Color.Argb(a, r, g, b)"),
 ];
 
+const BUILTIN_MACROS: &[(&str, &str)] = &[
+    ("vec!", "vec!($($item:expr),*)"),
+    ("print!", "print!($fmt:literal, $($arg:expr),*)"),
+    ("assert!", "assert!($cond:expr)"),
+];
+
+const DERIVE_PATTERN: &str = "derive!($kind:expr, $name:literal, $($field:literal),*)";
+
 const BUILTINS: &[(&str, &str)] = &[
     ("print", "print(...)"),
     ("assert", "assert(cond)"),
@@ -116,6 +125,9 @@ pub fn suggest(source: &str, path: &str, offset: usize) -> Vec<Item> {
         add(&mut out, "constexpr", "keyword", "@constexpr");
         add(&mut out, "ufcs", "keyword", "@ufcs");
         add(&mut out, "optional", "keyword", "@optional");
+        add(&mut out, "derive(Debug)", "keyword", "@derive(Debug)");
+        add(&mut out, "derive(Clone)", "keyword", "@derive(Clone)");
+        add(&mut out, "derive(Eq)", "keyword", "@derive(Eq)");
         return unique(out);
     }
     let from_crate = idents::from_import_crate(&prefix);
@@ -144,7 +156,12 @@ pub fn suggest(source: &str, path: &str, offset: usize) -> Vec<Item> {
         return unique(out);
     }
     for kw in KEYWORDS {
-        add(&mut out, kw, "keyword", "keyword");
+        let detail = if *kw == "macro" {
+            "macro name($n:expr) = $n;"
+        } else {
+            "keyword"
+        };
+        add(&mut out, kw, "keyword", detail);
     }
     for ty in TYPES {
         add(&mut out, ty, "type", "type");
@@ -152,8 +169,12 @@ pub fn suggest(source: &str, path: &str, offset: usize) -> Vec<Item> {
     for (name, detail) in BUILTINS {
         add(&mut out, name, "function", detail);
     }
+    for (name, detail) in BUILTIN_MACROS {
+        add(&mut out, name, "macro", detail);
+    }
     add(&mut out, "std", "module", "stdlib");
     add_file_symbols(&mut out, &program);
+    add_file_macros(&mut out, &program);
     add_locals(&mut out, &program, pos::line_col(source, offset).0);
     unique(out)
 }
@@ -449,6 +470,162 @@ fn add_file_types(out: &mut Vec<Item>, program: &Program) {
         }
     }
     walk::walk_program(program, &mut V { out });
+}
+
+pub(crate) fn macro_signature(program: &Program, name: &str) -> Option<String> {
+    if let Some(decl) = find_macro(program, name) {
+        return Some(format_macro_call(&decl.name, &decl.rules));
+    }
+    builtin_macro_pattern(name)
+}
+
+pub(crate) fn find_macro<'a>(program: &'a Program, name: &str) -> Option<&'a MacroDecl> {
+    find_macro_in(&program.macros, &program.mods, name)
+}
+
+fn find_macro_in<'a>(
+    macros: &'a [MacroDecl],
+    mods: &'a [ModDecl],
+    name: &str,
+) -> Option<&'a MacroDecl> {
+    for decl in macros {
+        if decl.name == name {
+            return Some(decl);
+        }
+    }
+    for module in mods {
+        if let Some(hit) = find_macro_in(&module.macros, &module.mods, name) {
+            return Some(hit);
+        }
+    }
+    None
+}
+
+pub(crate) fn macro_holes(program: &Program, name: &str) -> Option<Vec<Vec<String>>> {
+    if let Some(decl) = find_macro(program, name) {
+        if decl.rules.is_empty() {
+            return Some(vec![Vec::new()]);
+        }
+        return Some(decl.rules.iter().map(holes_of).collect());
+    }
+    builtin_macro_holes(name)
+}
+
+pub(crate) fn builtin_macro_holes(name: &str) -> Option<Vec<Vec<String>>> {
+    match name {
+        "vec" => Some(vec![vec!["$($item:expr),*".to_string()]]),
+        "print" => Some(vec![vec![
+            "$fmt:literal".to_string(),
+            "$($arg:expr),*".to_string(),
+        ]]),
+        "assert" => Some(vec![vec!["$cond:expr".to_string()]]),
+        "derive" => Some(vec![vec![
+            "$kind:expr".to_string(),
+            "$name:literal".to_string(),
+            "$($field:literal),*".to_string(),
+        ]]),
+        _ => None,
+    }
+}
+
+fn holes_of(rule: &MacroRule) -> Vec<String> {
+    rule.parts.iter().map(hole_text).collect()
+}
+
+fn hole_text(part: &MacroPart) -> String {
+    match part {
+        MacroPart::One { name, literal } => binder_text(name, *literal, false),
+        MacroPart::Repeat { name, literal } => binder_text(name, *literal, true),
+    }
+}
+
+fn binder_text(name: &str, literal: bool, repeat: bool) -> String {
+    let mut out = String::new();
+    push_binder(&mut out, name, literal, repeat);
+    out
+}
+
+pub(crate) fn builtin_macro_pattern(name: &str) -> Option<String> {
+    let label = format!("{name}!");
+    for (builtin, detail) in BUILTIN_MACROS {
+        if *builtin == label {
+            return Some((*detail).to_string());
+        }
+    }
+    if name == "derive" {
+        return Some(DERIVE_PATTERN.to_string());
+    }
+    None
+}
+
+fn add_file_macros(out: &mut Vec<Item>, program: &Program) {
+    add_mod_macros(out, &program.macros, &program.mods);
+}
+
+fn add_mod_macros(out: &mut Vec<Item>, macros: &[MacroDecl], mods: &[ModDecl]) {
+    for decl in macros {
+        if decl.name.is_empty() {
+            continue;
+        }
+        let label = format!("{}!", decl.name);
+        let detail = format_macro_call(&decl.name, &decl.rules);
+        if let Some(existing) = out
+            .iter_mut()
+            .find(|item| item.kind == "macro" && item.label == label)
+        {
+            existing.detail = detail;
+            continue;
+        }
+        add(out, &label, "macro", &detail);
+    }
+    for module in mods {
+        add_mod_macros(out, &module.macros, &module.mods);
+    }
+}
+
+fn format_macro_call(name: &str, rules: &[MacroRule]) -> String {
+    if rules.is_empty() {
+        return format!("{name}!()");
+    }
+    let mut out = String::new();
+    for (i, rule) in rules.iter().enumerate() {
+        if i > 0 {
+            out.push_str(" | ");
+        }
+        out.push_str(name);
+        out.push_str("!(");
+        for (j, part) in rule.parts.iter().enumerate() {
+            if j > 0 {
+                out.push_str(", ");
+            }
+            match part {
+                MacroPart::One { name, literal } => {
+                    push_binder(&mut out, name, *literal, false);
+                }
+                MacroPart::Repeat { name, literal } => {
+                    push_binder(&mut out, name, *literal, true);
+                }
+            }
+        }
+        out.push(')');
+    }
+    out
+}
+
+fn push_binder(out: &mut String, name: &str, literal: bool, repeat: bool) {
+    let kind = if literal { "literal" } else { "expr" };
+    if repeat {
+        out.push_str("$($");
+        out.push_str(name);
+        out.push(':');
+        out.push_str(kind);
+        out.push_str("),*");
+    } else {
+        out.push('$');
+        out.push_str(name);
+        out.push(':');
+        out.push_str(kind);
+    }
 }
 
 fn add_file_symbols(out: &mut Vec<Item>, program: &Program) {

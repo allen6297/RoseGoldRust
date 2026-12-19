@@ -4,6 +4,11 @@
     "body": "extern ${1|rust,c,cpp,lua|} \"${2:lib.dll}\" \"${3:symbol}\" fn ${4:name}(${5}): ${6:Int};",
     "description": "extern function. Return Int, Float, String, or delete the return type for nothing."
   },
+  "macro": {
+    "prefix": "macro",
+    "body": "macro ${1:name}(\\$${2:n}:expr) = \\$${2:n};",
+    "description": "macro. Pattern binders are $name:expr or $name:literal. The template pastes $name."
+  },
   "function": {
     "prefix": "fn",
     "body": ["fn ${1:name}(${2})${3:: Int} {", "    $0", "}"],
