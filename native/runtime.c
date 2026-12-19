@@ -1,3 +1,12 @@
+#if !defined(_WIN32)
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE 1
+#endif
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+#endif
+
 #include "rg_value.h"
 
 #include <ctype.h>
@@ -1591,8 +1600,8 @@ void rg_register_local(const char *type, const char *field) {
         g_locals = next;
         g_local_cap = cap;
     }
-    g_locals[g_local_count].type = strdup(type);
-    g_locals[g_local_count].name = strdup(field);
+    g_locals[g_local_count].type = rg_strdup(type);
+    g_locals[g_local_count].name = rg_strdup(field);
     if (g_locals[g_local_count].type == NULL || g_locals[g_local_count].name == NULL) {
         free(g_locals[g_local_count].type);
         free(g_locals[g_local_count].name);
@@ -1620,7 +1629,7 @@ static RGPropSlot *rg_prop_find(int64_t id, const char *name, int create) {
     }
     g_props[free_i].used = 1;
     g_props[free_i].id = id;
-    g_props[free_i].name = strdup(name);
+    g_props[free_i].name = rg_strdup(name);
     g_props[free_i].epoch = 0;
     rg_set_void(&g_props[free_i].value);
     return &g_props[free_i];

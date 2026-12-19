@@ -3,11 +3,30 @@ use std::path::{Path, PathBuf};
 
 use rosegold_syntax::{parse_source, tokenize, Tok};
 
-fn java_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../RoseGoldJava")
-        .canonicalize()
-        .expect("RoseGoldJava checkout")
+fn java_root() -> Option<PathBuf> {
+    checkout("ROSEGOLD_JAVA", "RoseGoldJava")
+}
+
+fn checkout(env_key: &str, sibling: &str) -> Option<PathBuf> {
+    if let Ok(raw) = std::env::var(env_key) {
+        let path = PathBuf::from(raw);
+        if path.is_dir() {
+            return path.canonicalize().ok().or(Some(path));
+        }
+        eprintln!("skipping: {env_key} is not a directory: {}", path.display());
+        return None;
+    }
+    let sibling_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .join(sibling);
+    if sibling_path.is_dir() {
+        return sibling_path.canonicalize().ok().or(Some(sibling_path));
+    }
+    let windows = PathBuf::from(format!(r"C:\CODE\{sibling}"));
+    if windows.is_dir() {
+        return windows.canonicalize().ok().or(Some(windows));
+    }
+    None
 }
 
 fn read_expect(source: &str) -> String {
@@ -61,8 +80,7 @@ fn walk_rg(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn suite_files() -> Vec<PathBuf> {
-    let root = java_root();
+fn suite_files(root: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for rel in ["tests/pass", "tests/fail", "examples"] {
         walk_rg(&root.join(rel), &mut files);
@@ -73,11 +91,14 @@ fn suite_files() -> Vec<PathBuf> {
 
 #[test]
 fn java_suite_parses() {
-    let root = java_root();
+    let Some(root) = java_root() else {
+        eprintln!("skipping java_suite_parses: RoseGoldJava checkout not found (set ROSEGOLD_JAVA)");
+        return;
+    };
     let mut problems = Vec::new();
     let mut parsed = 0usize;
     let mut parse_errors = 0usize;
-    for path in suite_files() {
+    for path in suite_files(&root) {
         let source = fs::read_to_string(&path).unwrap_or_else(|err| {
             panic!("read {}: {err}", path.display());
         });
@@ -136,11 +157,34 @@ fn leading_comment_stays_on_item() {
 
 #[test]
 fn hello_has_main() {
-    let path = java_root().join("examples/hello.rg");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/hello.rg");
     let source = fs::read_to_string(&path).unwrap();
     let (program, diags) = parse_source(&source, "examples/hello.rg");
     assert!(diags.is_empty(), "{diags:?}");
     assert!(program.fns.iter().any(|f| f.name == "main"));
+}
+
+#[test]
+fn lexer_null_spawn_and_hash_comment() {
+    let mut errors = Vec::new();
+    let tokens = tokenize(
+        "# note\nfn main(): Int {\n    var n = null;\n    var spawn = 1;\n    return spawn;\n}\n",
+        "t.rg",
+        &mut errors,
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(tokens.iter().any(|t| t.kind == Tok::Null));
+    assert!(tokens
+        .iter()
+        .any(|t| t.kind == Tok::Identifier && t.text == "spawn"));
+    assert!(tokens.iter().any(|t| t.kind == Tok::LineComment && t.text.starts_with('#')));
+    let (program, diags) = parse_source(
+        "class_name Probe;\nsingleton Probe;\nfn main(): Int {\n    return 0;\n}\n",
+        "godot.rg",
+    );
+    assert!(diags.is_empty(), "{diags:?}");
+    assert_eq!(program.class_names.len(), 1);
+    assert_eq!(program.singletons, vec!["Probe".to_string()]);
 }
 
 #[test]

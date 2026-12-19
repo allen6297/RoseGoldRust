@@ -9,8 +9,31 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-fn java_fail_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../RoseGoldJava/tests/fail")
+fn java_fail_root() -> Option<PathBuf> {
+    java_root().map(|root| root.join("tests/fail"))
+}
+
+fn java_root() -> Option<PathBuf> {
+    if let Ok(raw) = std::env::var("ROSEGOLD_JAVA") {
+        let path = PathBuf::from(raw);
+        if path.is_dir() {
+            return Some(path);
+        }
+        eprintln!(
+            "skipping: ROSEGOLD_JAVA is not a directory: {}",
+            path.display()
+        );
+        return None;
+    }
+    let sibling = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../RoseGoldJava");
+    if sibling.is_dir() {
+        return Some(sibling);
+    }
+    let windows = PathBuf::from(r"C:\CODE\RoseGoldJava");
+    if windows.is_dir() {
+        return Some(windows);
+    }
+    None
 }
 
 fn read_expect(source: &str) -> String {
@@ -213,12 +236,14 @@ fn diag_file_matches(got: &str, suffix: &str) -> bool {
 
 #[test]
 fn static_fail_suite() {
-    let root = java_fail_root();
-    assert!(
-        root.is_dir(),
-        "missing Java fail suite at {}",
-        root.display()
-    );
+    let Some(root) = java_fail_root() else {
+        eprintln!("skipping static_fail_suite: RoseGoldJava checkout not found (set ROSEGOLD_JAVA)");
+        return;
+    };
+    if !root.is_dir() {
+        eprintln!("skipping static_fail_suite: missing {}", root.display());
+        return;
+    }
     let mut files = Vec::new();
     walk_rg(&root, &mut files);
     assert!(!files.is_empty(), "no .rg files under {}", root.display());
@@ -312,7 +337,9 @@ fn dump_static_spans() {
     if std::env::var("SPAN_DUMP").is_err() {
         return;
     }
-    let root = java_fail_root();
+    let Some(root) = java_fail_root() else {
+        return;
+    };
     let mut files = Vec::new();
     walk_rg(&root, &mut files);
     for path in &files {

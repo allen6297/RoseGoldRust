@@ -161,7 +161,7 @@ impl Checker {
     fn run(&self, godot: bool) {
         self.ingest_entry();
         if godot {
-            self.load_module("godot", &self.file.clone(), 1, 1, true);
+            self.load_module("godot", &self.file.clone(), 1, 1, true, true);
             self.load_project_scripts();
         }
         let file = self.file.clone();
@@ -2047,11 +2047,14 @@ impl Checker {
         }
         let kids = stdlib::list_child_dirs(&dir);
         for kid in kids {
+            if parent == "std" && kid == "TerraLite" {
+                continue;
+            }
             let full = format!("{parent}.{kid}");
             if self.resolve_module(&full, &self.file).is_empty() {
                 continue;
             }
-            self.load_module(&full, &self.file, 1, 1, publish_global);
+            self.load_module(&full, &self.file, 1, 1, publish_global, true);
             if !self.loaded.borrow().contains_key(parent) {
                 return;
             }
@@ -2065,7 +2068,15 @@ impl Checker {
         }
     }
 
-    fn load_module(&self, raw: &str, from_file: &str, line: u32, col: u32, publish_global: bool) {
+    fn load_module(
+        &self,
+        raw: &str,
+        from_file: &str,
+        line: u32,
+        col: u32,
+        publish_global: bool,
+        attach_children: bool,
+    ) {
         let name = stdlib::canonical_stdlib_name(raw);
         if self.loaded.borrow().contains_key(&name) || is_host_module(&name) {
             return;
@@ -2086,7 +2097,7 @@ impl Checker {
                 && !is_host_module(&parent)
                 && !self.resolve_module(&parent, from_file).is_empty()
             {
-                self.load_module(&parent, from_file, line, col, publish_global);
+                self.load_module(&parent, from_file, line, col, false, false);
             }
             if self.loaded.borrow().contains_key(&name) {
                 return;
@@ -2121,7 +2132,9 @@ impl Checker {
         }
         self.loading.borrow_mut().pop();
         self.loaded.borrow_mut().insert(name.clone(), m);
-        self.attach_crate_children(&name, publish_global);
+        if attach_children {
+            self.attach_crate_children(&name, publish_global);
+        }
     }
 
     fn bind_from_import(
@@ -2277,7 +2290,7 @@ impl Checker {
         }
         if im.is_from {
             let key = stdlib::canonical_stdlib_name(&im.path[0]);
-            self.load_module(&key, from_file, im.span.line, im.span.col, owner.is_none());
+            self.load_module(&key, from_file, im.span.line, im.span.col, owner.is_none(), true);
             let Some(it) = self.loaded.borrow().get(&key).cloned() else {
                 return;
             };
@@ -2290,7 +2303,7 @@ impl Checker {
             full.push_str(seg);
         }
         let key = stdlib::canonical_stdlib_name(&full);
-        self.load_module(&key, from_file, im.span.line, im.span.col, owner.is_none());
+        self.load_module(&key, from_file, im.span.line, im.span.col, owner.is_none(), true);
         self.check_dotted_export(im, from_file);
         let bind = if im.alias.is_empty() {
             im.path.last().cloned().unwrap_or_default()

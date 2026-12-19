@@ -1,5 +1,7 @@
 // macro twice($n:expr) = $n + $n; pastes the expression twice.
-macro twice($n:expr) = $n + $n;
+macro twice {
+    ($n:expr) = $n + $n;
+}
 
 fn main(): Int {
     var name = "Ada";

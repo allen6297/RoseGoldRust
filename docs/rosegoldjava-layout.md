@@ -7,7 +7,7 @@ cursor:
 
 Inventory of `C:\CODE\RoseGoldJava` for the Rust port. Read this tree, not `allen6297/RoseGold` or `allen6297/rosegoldcpp`. The working tree has uncommitted compiler, IDE, Godot, and VS Code work. That working tree is the source of truth.
 
-The port plan Kalob reads is `C:\CODE\RoseGoldRust\docs\rust-toolchain-plan.md`. No Rust crate exists yet. The game is `C:\CODE\TerraLite`. Its current loader, `C:\CODE\TerraLite\crates\world\src\rosegold.rs`, is a stub dialect (`before-break`, `after-place`, `cancel`, `log`), not this language.
+The port plan is `docs/rust-toolchain-plan.md`. The Rust crates now live in this repository; see the root `README.md` for build commands. The game is `C:\CODE\TerraLite`. TerraLite loads RoseGold through the Rust interpreter. The older stub dialect (`before-break`, `after-place`, `cancel`, `log`) is not this language.
 
 Counts from the working tree: 51 Java files in `com.rosegoldc.lang`, 87 in `com.rosegoldc.idea`, 27 JUnit classes, 109 `tests/pass` `.rg` files, 153 `tests/fail` `.rg` files, 26 `examples` `.rg` files.
 
@@ -22,7 +22,7 @@ C:\CODE\RoseGoldJava\
   builtin\godot\lib.rg                  generated Godot stubs, ~1.4 MB
   native\                               C runtime linked by llvm --link
   godot\                                GDExtension, demo, extension header
-  examples\                             samples, including project.toml
+  examples\                             samples, including project.toml (Java). This Rust CLI uses project.json.
   tests\pass\  tests\fail\              conformance suite
   vscode\                               TextMate grammar and extension manifest
   README.md  TASKS.md  build.gradle.kts
@@ -178,6 +178,7 @@ Bytecode ops (`Bytecode.Op`): `LOAD_CONST`, `LOAD_FN`, `LOAD_ENUM`, `LOAD_SIGNAL
 
 ```text
 C:\CODE\RoseGoldJava\builtin\std\lib.rg            UUID
+This repository ships the same root module at builtin/std/lib.rg.
 C:\CODE\RoseGoldJava\builtin\std\math\lib.rg
 C:\CODE\RoseGoldJava\builtin\std\str\lib.rg
 C:\CODE\RoseGoldJava\builtin\std\io\lib.rg

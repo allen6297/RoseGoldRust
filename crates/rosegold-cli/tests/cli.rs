@@ -53,6 +53,10 @@ fn new_check_run_test_fmt() {
     let (code, stdout, stderr) = rg(&dir, &["version"]);
     assert_eq!(code, 0, "{stderr}");
     assert!(stdout.contains("version"), "{stdout}");
+    assert!(
+        stdout.contains(env!("CARGO_PKG_VERSION")),
+        "{stdout}"
+    );
 
     let (code, stdout, stderr) = rg(&dir, &["new", "module", "greet"]);
     assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
@@ -63,9 +67,31 @@ fn new_check_run_test_fmt() {
 
     let (code, stdout, stderr) = rg(&dir, &["help"]);
     assert_eq!(code, 0, "{stderr}");
-    for word in ["check", "run", "test", "fmt", "new", "ide"] {
+    for word in ["check", "run", "test", "fmt", "new", "ide", "--native", "--stdin"] {
         assert!(stdout.contains(word), "{stdout}");
     }
+
+    let exe = env!("CARGO_BIN_EXE_rg");
+    let mut child = Command::new(exe)
+        .args(["check", "--stdin", "main.rg"])
+        .current_dir(&dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn rg check --stdin");
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        write!(stdin, "fn main(): Int {{\n    return 0;\n}}\n").unwrap();
+    }
+    let out = child.wait_with_output().expect("wait rg check --stdin");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 
