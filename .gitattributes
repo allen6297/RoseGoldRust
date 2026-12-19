@@ -1,0 +1,13 @@
+# Keep source files LF so `rg fmt --check` matches on Windows checkouts.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.dll binary
+*.exe binary
+*.so binary
+*.dylib binary
+*.wasm binary

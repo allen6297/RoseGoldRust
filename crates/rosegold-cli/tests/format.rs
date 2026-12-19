@@ -268,3 +268,27 @@ fn fmt_directory_check_and_write() {
     assert_eq!(0, fmt_program(&[String::from("--check"), dir_s], &dir));
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn fmt_check_accepts_crlf_when_content_is_formatted() {
+    let dir = std::env::temp_dir().join(format!("rg-fmt-crlf-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("ok.rg");
+    let lf = format_source(
+        "fn main(): Int {\n    return 0;\n}\n",
+        "ok.rg",
+        &Options::default(),
+    )
+    .out;
+    fs::write(&path, lf.replace('\n', "\r\n")).unwrap();
+    let path_s = path.display().to_string();
+    assert_eq!(
+        0,
+        fmt_program(&[String::from("--check"), path_s.clone()], &dir)
+    );
+    assert_eq!(0, fmt_program(&[String::from("--write"), path_s], &dir));
+    let kept = fs::read_to_string(&path).unwrap();
+    assert!(kept.contains("\r\n"), "{kept:?}");
+    let _ = fs::remove_dir_all(&dir);
+}

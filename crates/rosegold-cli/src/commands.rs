@@ -331,6 +331,18 @@ fn fmt_directory(dir: &Path, opts: &Options, write: bool, check_only: bool) -> i
     code
 }
 
+fn normalize_newlines(source: &str) -> String {
+    source.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+fn with_original_newlines(formatted: &str, original: &str) -> String {
+    if original.contains("\r\n") {
+        formatted.replace('\n', "\r\n")
+    } else {
+        formatted.to_string()
+    }
+}
+
 fn fmt_file(file: &Path, opts: &Options, write: bool, check_only: bool) -> i32 {
     let original = match fs::read_to_string(file) {
         Ok(s) => s,
@@ -339,26 +351,28 @@ fn fmt_file(file: &Path, opts: &Options, write: bool, check_only: bool) -> i32 {
             return 2;
         }
     };
-    let fmt = format::format_source(&original, &file.display().to_string(), opts);
+    let normalized = normalize_newlines(&original);
+    let fmt = format::format_source(&normalized, &file.display().to_string(), opts);
     if !fmt.ok {
         eprintln!("{}: {}", file.display(), fmt.message);
         return if fmt.exit_code != 0 { fmt.exit_code } else { 1 };
     }
     if check_only {
-        if fmt.out != original {
+        if fmt.out != normalized {
             eprintln!("{} needs formatting", file.display());
             return 1;
         }
         return 0;
     }
+    let written = with_original_newlines(&fmt.out, &original);
     if write {
-        if fmt.out != original && fs::write(file, &fmt.out).is_err() {
+        if written != original && fs::write(file, &written).is_err() {
             eprintln!("cannot write {}", file.display());
             return 2;
         }
         return 0;
     }
-    print!("{}", fmt.out);
+    print!("{}", written);
     0
 }
 

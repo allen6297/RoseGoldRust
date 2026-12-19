@@ -92,7 +92,9 @@ fn suite_files(root: &Path) -> Vec<PathBuf> {
 #[test]
 fn java_suite_parses() {
     let Some(root) = java_root() else {
-        eprintln!("skipping java_suite_parses: RoseGoldJava checkout not found (set ROSEGOLD_JAVA)");
+        eprintln!(
+            "skipping java_suite_parses: RoseGoldJava checkout not found (set ROSEGOLD_JAVA)"
+        );
         return;
     };
     let mut problems = Vec::new();
@@ -177,7 +179,9 @@ fn lexer_null_spawn_and_hash_comment() {
     assert!(tokens
         .iter()
         .any(|t| t.kind == Tok::Identifier && t.text == "spawn"));
-    assert!(tokens.iter().any(|t| t.kind == Tok::LineComment && t.text.starts_with('#')));
+    assert!(tokens
+        .iter()
+        .any(|t| t.kind == Tok::LineComment && t.text.starts_with('#')));
     let (program, diags) = parse_source(
         "class_name Probe;\nsingleton Probe;\nfn main(): Int {\n    return 0;\n}\n",
         "godot.rg",
@@ -235,7 +239,11 @@ fn lexer_block_comment_spans_lines() {
         .filter(|t| t.kind == Tok::BlockComment)
         .collect();
     assert_eq!(blocks.len(), 2);
-    assert!(blocks[0].text.contains("still inside"), "{}", blocks[0].text);
+    assert!(
+        blocks[0].text.contains("still inside"),
+        "{}",
+        blocks[0].text
+    );
     assert!(blocks[0].text.starts_with("/#") && blocks[0].text.ends_with("#/"));
     assert_eq!(blocks[1].text, "/# mid #/");
 }
@@ -262,6 +270,22 @@ fn lexer_unexpected_character() {
     assert!(errors
         .iter()
         .any(|d| d.message.contains("unexpected character")));
+    let (_program, diags) = parse_source(
+        "fn main(): Int {\n    print(?);\n    return 0;\n}\n",
+        "t.rg",
+    );
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.message.contains("unexpected character")),
+        "{diags:?}"
+    );
+    assert!(
+        !diags
+            .iter()
+            .any(|d| d.message.contains("expected expression")),
+        "{diags:?}"
+    );
 }
 
 #[test]

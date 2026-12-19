@@ -14,6 +14,7 @@ RoseGold is a small statically checked language in `.rg` files. This repository 
 | `builtin/std` | Standard library, including `std` (`UUID`) and TerraLite APIs |
 | `native/` | C runtime linked by `rg llvm --link` / `--run` |
 | `examples/` | In-repo samples (`project.json`, `hello.rg`) |
+| `tests/pass`, `tests/fail` | In-repo conformance suite (`cargo test --workspace`, `rg test tests`) |
 | `vscode/` | TextMate grammar and editor config |
 | `docs/` | Language and TerraLite notes |
 
@@ -27,9 +28,11 @@ cargo test --workspace
 
 `rg` is `target/debug/rg` after the CLI build.
 
+GitHub Actions runs the same check, test, and CLI commands on Ubuntu and Windows. See `.github/workflows/ci.yml`.
+
 Optional sibling checkouts:
 
-- `ROSEGOLD_JAVA` — RoseGoldJava tree used by the conformance suite
+- `ROSEGOLD_JAVA` — RoseGoldJava tree used by the optional Java pass/fail suite
 - `TERRALITE_ROOT` — TerraLite tree used by `ember.rg` typecheck
 
 If those directories are absent, the matching tests skip. The Windows sibling paths `C:\CODE\RoseGoldJava` and `C:\CODE\TerraLite` are still used when they exist.
@@ -55,5 +58,7 @@ A project is a directory with `project.json`. `import std` loads `builtin/std/li
 ```bash
 rg run examples/hello.rg
 rg test examples
+rg test tests
 rg llvm --run examples/hello.rg
+rg fmt --check examples
 ```

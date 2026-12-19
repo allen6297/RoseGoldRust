@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: cargo check
+        run: cargo check --workspace --all-targets
+
+      - name: cargo test
+        run: cargo test --workspace
+
+      - name: build rg
+        run: cargo build -p rosegold-cli
+
+      - name: CLI examples
+        shell: bash
+        run: |
+          set -euo pipefail
+          RG=./target/debug/rg
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            RG=./target/debug/rg.exe
+          fi
+          "$RG" run examples/hello.rg
+          "$RG" test examples
+          "$RG" test tests
+          "$RG" fmt --check examples
+
+      - name: LLVM hello and Godot host
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v clang >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y clang
+          fi
+          ./target/debug/rg llvm --run examples/hello.rg
+          clang -std=c11 -c godot/src/rosegold_language.c -I godot/include -o /tmp/rosegold_language.o
