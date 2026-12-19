@@ -24,6 +24,7 @@ const CHILDREN: &[&str] = &[
     "ui",
     "GUIAPI",
     "SettingsAPI",
+    "ConfigAPI",
 ];
 
 #[derive(Clone, Debug)]
@@ -220,6 +221,9 @@ pub fn crate_dir(name: &str, from_file: &str) -> Option<PathBuf> {
             return Some(dir);
         }
     }
+    if child == "TerraLite" || child.starts_with("TerraLite.") {
+        return None;
+    }
     if let Some(file) = terralite_api_file(&root, child) {
         return Some(file);
     }
@@ -229,9 +233,8 @@ pub fn crate_dir(name: &str, from_file: &str) -> Option<PathBuf> {
 /// Single-file TerraLite APIs under `builtin/std/TerraLite/`.
 fn terralite_api_file(root: &Path, child: &str) -> Option<PathBuf> {
     let name = match child {
-        "ModAPI" | "Blocks" | "Items" | "Entities" | "BlockEntities" | "GUIAPI" | "SettingsAPI" => {
-            child
-        }
+        "ModAPI" | "Blocks" | "Items" | "Entities" | "BlockEntities" | "GUIAPI" | "SettingsAPI"
+        | "ConfigAPI" => child,
         _ => return None,
     };
     let file = root.join("TerraLite").join(format!("{name}.rg"));
@@ -656,6 +659,16 @@ pub fn crate_name_of_file(path: &str) -> String {
     if parent.is_empty() || parent == "." {
         return "std".to_string();
     }
+    if parent == "TerraLite" {
+        let stem = Path::new(rel)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        if is_stdlib_child(stem) {
+            return format!("std.{stem}");
+        }
+        return String::new();
+    }
     let mut crate_name = String::from("std");
     for part in parent.split('/') {
         if part.is_empty() {
@@ -671,21 +684,44 @@ pub fn crate_name_of_file(path: &str) -> String {
 mod tests {
     use super::*;
 
+    fn checkout(env_key: &str, sibling: &str) -> Option<PathBuf> {
+        if let Ok(raw) = std::env::var(env_key) {
+            let path = PathBuf::from(raw);
+            if path.is_dir() {
+                return Some(path);
+            }
+            eprintln!("skipping: {env_key} is not a directory: {}", path.display());
+            return None;
+        }
+        let sibling_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .join(sibling);
+        if sibling_path.is_dir() {
+            return Some(sibling_path);
+        }
+        let windows = PathBuf::from(format!(r"C:\CODE\{sibling}"));
+        if windows.is_dir() {
+            return Some(windows);
+        }
+        None
+    }
+
     #[test]
     fn a_script_outside_this_repo_still_finds_std_math() {
-        let root = find_stdlib_root(r"C:\__rg_no_stdlib__\mods\probe.rg").expect("bundled std");
+        let root = find_stdlib_root("/__rg_no_stdlib__/mods/probe.rg").expect("bundled std");
         let bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../builtin/std");
         assert!(same_file(&root, &bundled));
         assert!(root.join("math").join("lib.rg").is_file());
         assert!(root.join("str").join("lib.rg").is_file());
         assert!(root.join("collections").join("lib.rg").is_file());
         assert!(root.join("helpers").join("lib.rg").is_file());
-        assert!(crate_name_of_file(r"C:\__rg_no_stdlib__\mods\probe.rg").is_empty());
+        assert!(crate_name_of_file("/__rg_no_stdlib__/mods/probe.rg").is_empty());
+        assert!(root.join("lib.rg").is_file());
     }
 
     #[test]
     fn ui_loads_from_the_rust_tree_even_inside_the_java_checkout() {
-        let from = r"C:\CODE\RoseGoldJava\tests\pass\stdlib_ui.rg";
+        let from = "/missing/RoseGoldJava/tests/pass/stdlib_ui.rg";
         let dir = crate_dir("ui", from).expect("ui");
         let bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../builtin/std/ui");
         assert!(same_file(&dir, &bundled), "{}", dir.display());
@@ -701,7 +737,7 @@ mod tests {
 
     #[test]
     fn mod_api_loads_from_terralite_not_the_old_tlmodapi_folder() {
-        let from = r"C:\CODE\TerraLite\mods\k's-guide\src\mod.rg";
+        let from = "/missing/TerraLite/mods/guide/src/mod.rg";
         let file = crate_dir("ModAPI", from).expect("ModAPI");
         let bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../builtin/std/TerraLite/ModAPI.rg");
@@ -726,6 +762,7 @@ mod tests {
             "BlockEntities.rg",
             "GUIAPI.rg",
             "SettingsAPI.rg",
+            "ConfigAPI.rg",
         ] {
             let path = root.join(name);
             let source = std::fs::read_to_string(&path).expect(name);
@@ -741,7 +778,15 @@ mod tests {
 
     #[test]
     fn ember_mod_typechecks() {
-        let path = PathBuf::from(r"C:\CODE\TerraLite\mods\ember.rg");
+        let Some(root) = checkout("TERRALITE_ROOT", "TerraLite") else {
+            eprintln!("skipping ember_mod_typechecks: TerraLite checkout not found (set TERRALITE_ROOT)");
+            return;
+        };
+        let path = root.join("mods").join("ember.rg");
+        if !path.is_file() {
+            eprintln!("skipping ember_mod_typechecks: missing {}", path.display());
+            return;
+        }
         let source = std::fs::read_to_string(&path).expect("ember.rg");
         let diags = crate::check_source(&source, &path.display().to_string());
         let errors: Vec<_> = diags
@@ -754,8 +799,8 @@ mod tests {
 
     #[test]
     fn blocks_and_items_load_from_terralite() {
-        let from = r"C:\CODE\TerraLite\mods\ember.rg";
-        for name in ["Blocks", "Items", "Entities", "BlockEntities"] {
+        let from = "/missing/TerraLite/mods/ember.rg";
+        for name in ["Blocks", "Items", "Entities", "BlockEntities", "ConfigAPI"] {
             let file = crate_dir(name, from).unwrap_or_else(|| panic!("{name}"));
             let bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("../../builtin/std/TerraLite")
@@ -763,5 +808,47 @@ mod tests {
             assert!(same_file(&file, &bundled), "{}", file.display());
             assert!(file.is_file());
         }
+    }
+
+    #[test]
+    fn import_std_and_configapi_typecheck() {
+        let std_src = "\
+import std;
+fn main(): Int {
+    var id = std.v4();
+    checks.that(std.valid(id.to_string()));
+    return 0;
+}
+";
+        let diags = crate::check_source(std_src, "std_uuid.rg");
+        let errors: Vec<_> = diags
+            .iter()
+            .filter(|d| d.severity == "error")
+            .map(|d| d.message.clone())
+            .collect();
+        assert!(errors.is_empty(), "{}", errors.join("\n"));
+
+        let cfg_src = "\
+import ConfigAPI;
+fn main(): Int {
+    var row = ConfigAPI.define(\"glow\", \"on\");
+    checks.eq_string(row.name, \"glow\");
+    return 0;
+}
+";
+        let diags = crate::check_source(cfg_src, "configapi.rg");
+        let errors: Vec<_> = diags
+            .iter()
+            .filter(|d| d.severity == "error")
+            .map(|d| d.message.clone())
+            .collect();
+        assert!(errors.is_empty(), "{}", errors.join("\n"));
+        assert!(crate_dir("ConfigAPI", "configapi.rg")
+            .expect("ConfigAPI")
+            .ends_with("ConfigAPI.rg"));
+        assert!(crate_dir("std", "std_uuid.rg")
+            .expect("std")
+            .join("lib.rg")
+            .is_file());
     }
 }

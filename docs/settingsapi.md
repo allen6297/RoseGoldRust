@@ -1,6 +1,6 @@
 # SettingsAPI
 
-`import SettingsAPI` loads `C:\CODE\RoseGoldRust\builtin\std\TerraLite\SettingsAPI.rg`. TerraLite adds each option to the settings page, above Back.
+`import SettingsAPI` loads `builtin/std/TerraLite/SettingsAPI.rg`. TerraLite adds each option to the settings page, above Back.
 
 ## What a mod calls
 

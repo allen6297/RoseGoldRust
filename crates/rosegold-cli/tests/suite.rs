@@ -4,9 +4,37 @@ use std::path::{Path, PathBuf};
 use rosegold_cli::{format_source, Options};
 use rosegold_syntax::parse_source;
 
+fn java_root() -> Option<PathBuf> {
+    if let Ok(raw) = std::env::var("ROSEGOLD_JAVA") {
+        let path = PathBuf::from(raw);
+        if path.is_dir() {
+            return Some(path);
+        }
+        eprintln!(
+            "skipping: ROSEGOLD_JAVA is not a directory: {}",
+            path.display()
+        );
+        return None;
+    }
+    let sibling = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../RoseGoldJava");
+    if sibling.is_dir() {
+        return Some(sibling);
+    }
+    let windows = PathBuf::from(r"C:\CODE\RoseGoldJava");
+    if windows.is_dir() {
+        return Some(windows);
+    }
+    None
+}
+
 #[test]
 fn suite_format_is_idempotent() {
-    let root = Path::new(r"C:\CODE\RoseGoldJava");
+    let Some(root) = java_root() else {
+        eprintln!(
+            "skipping suite_format_is_idempotent: RoseGoldJava checkout not found (set ROSEGOLD_JAVA)"
+        );
+        return;
+    };
     let mut files = Vec::new();
     for rel in ["tests/pass", "tests/fail", "examples"] {
         collect(root.join(rel).as_path(), &mut files);

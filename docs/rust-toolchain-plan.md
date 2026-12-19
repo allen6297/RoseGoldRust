@@ -2,7 +2,7 @@
 
 The language to port is the working tree at `C:\CODE\RoseGoldJava`. That checkout is ahead of any published copy and includes uncommitted compiler, IDE, and Godot work. Ignore `allen6297/RoseGold` and `allen6297/rosegoldcpp`.
 
-The Rust toolchain will live in a new sibling folder, `C:\CODE\RoseGoldRust`. This document is the plan. No crate, `Cargo.toml`, or git commit exists yet. The game that will load the toolchain is TerraLite at `C:\CODE\TerraLite`.
+The Rust toolchain lives in this repository. The crates, `Cargo.toml`, and CLI described below are in tree. The game that loads the toolchain is TerraLite at `C:\CODE\TerraLite`. This file is the original port plan; current build and test commands are in the root `README.md`.
 
 ## What the language is
 
@@ -144,7 +144,7 @@ These are the parts a mod needs, and the parts the suite locks down.
 - Load order: every `*.rg` in a mods directory, sorted by path. An empty or missing directory loads nothing.
 - The standard library modules a mod will actually import: `math`, `str`, `vec`, `json`, `path`, `time`, `io`, `regex`, and `UUID`. IO stays sandboxed. The sandbox root is the process working directory in the Java tool. The game host passes its own root (the mod folder or the save) when it embeds the interpreter.
 - `check`, `run`, `test`, and `fmt` as a `rg` binary, so mods can be typechecked and formatted without IntelliJ.
-- The pass/fail suite read from `C:\CODE\RoseGoldJava\tests`. The Rust tests point at that tree so the suite is not forked.
+- The pass/fail suite read from a RoseGoldJava checkout (`ROSEGOLD_JAVA`, a sibling `RoseGoldJava` folder, or `C:\CODE\RoseGoldJava`). The Rust tests point at that tree so the suite is not forked, and they skip when the checkout is absent.
 
 The first game-facing hooks, written in real RoseGold once the host exists:
 

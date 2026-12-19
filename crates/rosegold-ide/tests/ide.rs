@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::Cursor;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use rosegold_ide::*;
 
@@ -11,14 +11,44 @@ fn caret(src: &str) -> (String, usize) {
 }
 
 fn java_path() -> String {
-    r"C:\CODE\RoseGoldJava\t.rg".to_string()
+    "/missing/RoseGoldJava/t.rg".to_string()
 }
 
-fn godot_file(name: &str) -> String {
-    Path::new(r"C:\CODE\RoseGoldJava\godot\demo")
-        .join(name)
-        .display()
-        .to_string()
+fn java_root() -> Option<PathBuf> {
+    if let Ok(raw) = std::env::var("ROSEGOLD_JAVA") {
+        let path = PathBuf::from(raw);
+        if path.is_dir() {
+            return Some(path);
+        }
+        eprintln!(
+            "skipping: ROSEGOLD_JAVA is not a directory: {}",
+            path.display()
+        );
+        return None;
+    }
+    let sibling = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../RoseGoldJava");
+    if sibling.is_dir() {
+        return Some(sibling);
+    }
+    let windows = PathBuf::from(r"C:\CODE\RoseGoldJava");
+    if windows.is_dir() {
+        return Some(windows);
+    }
+    None
+}
+
+fn godot_file(name: &str) -> Option<String> {
+    let root = java_root()?;
+    let path = root.join("godot").join("demo").join(name);
+    if path.is_file() {
+        Some(path.display().to_string())
+    } else {
+        eprintln!(
+            "skipping: RoseGoldJava Godot demo not found (set ROSEGOLD_JAVA): {}",
+            path.display()
+        );
+        None
+    }
 }
 
 fn project(label: &str) -> PathBuf {
@@ -487,7 +517,22 @@ fn main(): Int {
 }
 ",
     );
-    for name in ["math", "str", "collections", "helpers", "io", "vec", "time", "path", "json", "regex", "ui", "v4", "UUID"] {
+    for name in [
+        "math",
+        "str",
+        "collections",
+        "helpers",
+        "io",
+        "vec",
+        "time",
+        "path",
+        "json",
+        "regex",
+        "ui",
+        "ConfigAPI",
+        "v4",
+        "UUID",
+    ] {
         assert!(has(&labels, name), "{labels:?}");
     }
     assert!(!has(&labels, "fn"), "{labels:?}");
@@ -803,7 +848,19 @@ fn main(): Int {
 }
 ",
     );
-    for name in ["ui", "math", "collections", "helpers", "io", "vec", "time", "path", "json", "regex"] {
+    for name in [
+        "ui",
+        "math",
+        "collections",
+        "helpers",
+        "io",
+        "vec",
+        "time",
+        "path",
+        "json",
+        "regex",
+        "ConfigAPI",
+    ] {
         assert!(has(&labels, name), "{labels:?}");
     }
     assert!(!has(&labels, "v4"));
@@ -1211,7 +1268,9 @@ fn assert_godot(loc: &Loc, name: &str, class_line: &str) {
 
 #[test]
 fn jumps_from_face_to_control() {
-    let file = godot_file("face.rg");
+    let Some(file) = godot_file("face.rg") else {
+        return;
+    };
     let src = fs::read_to_string(&file).unwrap();
     let caret = src.find("Control").unwrap();
     let loc = goto_at(&src, &file, caret).unwrap();
@@ -1220,13 +1279,16 @@ fn jumps_from_face_to_control() {
 
 #[test]
 fn jumps_to_godot_class() {
+    let Some(player) = godot_file("player.rg") else {
+        return;
+    };
     let loc = go_at(
         "\
 class Player extends Nod|e2D {
     fn _ready() {}
 }
 ",
-        &godot_file("player.rg"),
+        &player,
     )
     .unwrap();
     assert_godot(&loc, "Node2D", "class Node2D");
@@ -1234,6 +1296,9 @@ class Player extends Nod|e2D {
 
 #[test]
 fn jumps_to_inherited_node_field() {
+    let Some(player) = godot_file("player.rg") else {
+        return;
+    };
     let loc = go_at(
         "\
 class Player extends Node2D {
@@ -1242,7 +1307,7 @@ class Player extends Node2D {
     }
 }
 ",
-        &godot_file("player.rg"),
+        &player,
     )
     .unwrap();
     assert_godot(&loc, "position", "class Node2D");
@@ -1250,6 +1315,9 @@ class Player extends Node2D {
 
 #[test]
 fn jumps_to_inherited_node_method() {
+    let Some(player) = godot_file("player.rg") else {
+        return;
+    };
     let loc = go_at(
         "\
 class Player extends Node2D {
@@ -1258,7 +1326,7 @@ class Player extends Node2D {
     }
 }
 ",
-        &godot_file("player.rg"),
+        &player,
     )
     .unwrap();
     assert_godot(&loc, "get_node", "class Node");
@@ -1266,6 +1334,9 @@ class Player extends Node2D {
 
 #[test]
 fn jumps_to_field_on_parent_of_node2d() {
+    let Some(player) = godot_file("player.rg") else {
+        return;
+    };
     let loc = go_at(
         "\
 class Player extends Node2D {
@@ -1274,7 +1345,7 @@ class Player extends Node2D {
     }
 }
 ",
-        &godot_file("player.rg"),
+        &player,
     )
     .unwrap();
     assert_godot(&loc, "visible", "class CanvasItem");
@@ -1282,6 +1353,9 @@ class Player extends Node2D {
 
 #[test]
 fn jumps_to_member_of_inherited_field() {
+    let Some(player) = godot_file("player.rg") else {
+        return;
+    };
     let loc = go_at(
         "\
 class Player extends Node2D {
@@ -1290,7 +1364,7 @@ class Player extends Node2D {
     }
 }
 ",
-        &godot_file("player.rg"),
+        &player,
     )
     .unwrap();
     assert_godot(&loc, "x", "class Vec2");
@@ -1298,6 +1372,9 @@ class Player extends Node2D {
 
 #[test]
 fn jumps_to_color_component() {
+    let Some(player) = godot_file("player.rg") else {
+        return;
+    };
     let loc = go_at(
         "\
 class Player extends Node2D {
@@ -1306,7 +1383,7 @@ class Player extends Node2D {
     }
 }
 ",
-        &godot_file("player.rg"),
+        &player,
     )
     .unwrap();
     assert_godot(&loc, "a", "class Color");
@@ -1314,6 +1391,9 @@ class Player extends Node2D {
 
 #[test]
 fn jumps_to_engine_signal() {
+    let Some(player) = godot_file("player.rg") else {
+        return;
+    };
     let loc = go_at(
         "\
 class Player extends Node2D {
@@ -1322,7 +1402,7 @@ class Player extends Node2D {
     }
 }
 ",
-        &godot_file("player.rg"),
+        &player,
     )
     .unwrap();
     assert_godot(&loc, "visibility_changed", "class CanvasItem");
@@ -1330,6 +1410,9 @@ class Player extends Node2D {
 
 #[test]
 fn jumps_through_self_and_type_qualifier() {
+    let Some(player) = godot_file("player.rg") else {
+        return;
+    };
     let self_pos = go_at(
         "\
 class Player extends Node2D {
@@ -1338,7 +1421,7 @@ class Player extends Node2D {
     }
 }
 ",
-        &godot_file("player.rg"),
+        &player,
     )
     .unwrap();
     assert_godot(&self_pos, "position", "class Node2D");
@@ -1350,7 +1433,7 @@ class Player extends Node2D {
     }
 }
 ",
-        &godot_file("player.rg"),
+        &player,
     )
     .unwrap();
     assert_godot(&typed, "queue_redraw", "class CanvasItem");
@@ -1611,13 +1694,16 @@ fn valid_names() {
     assert!(!is_valid_name("fn"));
     assert!(!is_valid_name("self"));
     assert!(!is_valid_name("async"));
+    assert!(!is_valid_name("null"));
+    assert!(is_valid_name("spawn"));
+    assert!(is_valid_name("none"));
 }
 
 #[test]
 fn skips_builtin_unless_origin_is_builtin() {
     assert!(skip_file(
         "src/app.rg",
-        "C:/CODE/RoseGoldJava/builtin/std/io/lib.rg"
+        "builtin/std/io/lib.rg"
     ));
     assert!(skip_file("app.rg", "builtin/std/io/lib.rg"));
     assert!(!skip_file("builtin/std/io/lib.rg", "builtin/std/io/lib.rg"));

@@ -1,0 +1,59 @@
+# RoseGold
+
+RoseGold is a small statically checked language in `.rg` files. This repository is the Rust toolchain: parser, checker, interpreter, LLVM backend, language service, and `rg` CLI.
+
+## Workspace
+
+| Path | Role |
+| --- | --- |
+| `crates/rosegold-syntax` | Lexer, parser, AST |
+| `crates/rosegold-check` | Imports, types, `project.json` |
+| `crates/rosegold-eval` | Interpreter, FFI, LLVM/`clang` link |
+| `crates/rosegold-ide` | Completions, hover, goto, format (`rg ide`) |
+| `crates/rosegold-cli` | `rg` binary |
+| `builtin/std` | Standard library, including `std` (`UUID`) and TerraLite APIs |
+| `native/` | C runtime linked by `rg llvm --link` / `--run` |
+| `examples/` | In-repo samples (`project.json`, `hello.rg`) |
+| `vscode/` | TextMate grammar and editor config |
+| `docs/` | Language and TerraLite notes |
+
+## Build and test
+
+```bash
+cargo build -p rosegold-cli
+cargo check --workspace --all-targets
+cargo test --workspace
+```
+
+`rg` is `target/debug/rg` after the CLI build.
+
+Optional sibling checkouts:
+
+- `ROSEGOLD_JAVA` — RoseGoldJava tree used by the conformance suite
+- `TERRALITE_ROOT` — TerraLite tree used by `ember.rg` typecheck
+
+If those directories are absent, the matching tests skip. The Windows sibling paths `C:\CODE\RoseGoldJava` and `C:\CODE\TerraLite` are still used when they exist.
+
+`rg llvm --run` needs `clang` on `PATH`.
+
+## CLI
+
+```text
+rg run [file] [args...]
+rg check [--json] [--stdin] [file|dir]
+rg test [--native] [file|dir]
+rg fmt [--write|-w] [--check] [--compact] [--no-comments] [file|dir]
+rg new [dir]
+rg new module <name>
+rg ide
+rg llvm --run [file] [args...]
+rg version
+```
+
+A project is a directory with `project.json`. `import std` loads `builtin/std/lib.rg` (`UUID`, `v4`, `nil`, `parse`, `valid`). TerraLite mods can `import ConfigAPI`, `import GUIAPI`, and the other crates under `builtin/std/TerraLite/`.
+
+```bash
+rg run examples/hello.rg
+rg test examples
+rg llvm --run examples/hello.rg
+```

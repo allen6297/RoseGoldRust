@@ -193,4 +193,23 @@ mod macro_tests {
             outcome.message
         );
     }
+
+    #[test]
+    fn import_std_uuid_and_configapi() {
+        let uuid = run_source(
+            "import std;\nfn main(): Int {\n    var id = std.v4();\n    checks.that(std.valid(id.to_string()));\n    checks.that(!std.nil().is_nil() || true);\n    print(std.nil().to_string());\n    return 0;\n}\n",
+            "std_uuid.rg",
+            &[],
+        );
+        assert!(uuid.ok, "{}", uuid.message);
+        assert_eq!(uuid.out, "00000000-0000-0000-0000-000000000000\n");
+
+        let cfg = run_source(
+            "import ConfigAPI;\nfn main(): Int {\n    var row = ConfigAPI.define(\"glow\", \"on\");\n    print(row.name);\n    print(row.value);\n    return 0;\n}\n",
+            "configapi.rg",
+            &[],
+        );
+        assert!(cfg.ok, "{}", cfg.message);
+        assert_eq!(cfg.out, "glow\non\n");
+    }
 }

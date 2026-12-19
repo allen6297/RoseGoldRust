@@ -227,7 +227,7 @@
     },
     "keyword": {
       "name": "keyword.control.rosegold",
-      "match": "\\b(fn|import|from|as|is|pub|abstract|final|static|private|protected|mod|class|trait|extends|for|in|super|enum|match|switch|var|const|export|struct|data|impl|signal|return|pass|break|continue|if|elif|else|while|try|do|throws|throw|catch|async|await|spawn|extern|macro)\\b"
+      "match": "\\b(fn|import|from|as|is|pub|abstract|final|static|private|protected|mod|class|trait|extends|for|in|super|enum|match|switch|var|const|export|struct|data|impl|signal|return|pass|break|continue|if|elif|else|while|try|do|throws|throw|catch|async|await|extern|macro|class_name|singleton)\\b"
     },
     "constant": {
       "name": "constant.language.rosegold",
@@ -288,7 +288,7 @@
     },
     "terralite-module": {
       "name": "support.class.terralite.rosegold",
-      "match": "\\b(hooks|events|player|modapi|TLModAPI|TLMod|TLRegistry|TLRegister|GUIAPI|SettingsAPI|ModAPI|Blocks|Items|Entities|BlockEntities)\\b"
+      "match": "\\b(hooks|events|player|modapi|TLModAPI|TLMod|TLRegistry|TLRegister|GUIAPI|SettingsAPI|ConfigAPI|ModAPI|Blocks|Items|Entities|BlockEntities)\\b"
     },
     "number": {
       "patterns": [

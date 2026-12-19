@@ -3,13 +3,22 @@
 // Both use the fields, including fields inherited by a class.
 // clone() also copies a nested struct, data, class, or enum that has no clone().
 @derive(Debug, Clone, Eq)
-struct Point { x: Int; y: Int; }
+struct Point {
+    x: Int;
+    y: Int;
+}
 
 @derive(Debug, Clone, Eq)
-data Vec2 { x: Int; y: Int; }
+data Vec2 {
+    x: Int;
+    y: Int;
+}
 
 @derive(Debug, Clone, Eq)
-class Flag { var on: Bool = false; var n: Int = 0; }
+class Flag {
+    var on: Bool = false;
+    var n: Int = 0;
+}
 
 @derive(Debug, Clone, Eq)
 enum Move {
@@ -19,18 +28,31 @@ enum Move {
 }
 
 @derive(Debug, Clone, Eq)
-class Widget { var id: Int = 0; }
+class Widget {
+    var id: Int = 0;
+}
 
 @derive(Debug, Clone, Eq)
-class Button extends Widget { var on: Bool = false; }
+class Button extends Widget {
+    var on: Bool = false;
+}
 
-struct Plain { label: String; }
+struct Plain {
+    label: String;
+}
 
 @derive(Clone)
-struct Bag { plain: Plain; at: Point; }
+struct Bag {
+    plain: Plain;
+    at: Point;
+}
 
 @derive(Debug)
-struct Wrap { inner: Plain; at: Point; name: String; }
+struct Wrap {
+    inner: Plain;
+    at: Point;
+    name: String;
+}
 
 fn main(): Int {
     var p = Point { x: 1, y: 2 };

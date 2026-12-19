@@ -41,9 +41,12 @@ const KEYWORDS: &[&str] = &[
     "else",
     "while",
     "self",
+    "static",
+    "extern",
+    "macro",
     "true",
     "false",
-    "none",
+    "null",
     "try",
     "do",
     "throws",
@@ -51,7 +54,8 @@ const KEYWORDS: &[&str] = &[
     "catch",
     "async",
     "await",
-    "spawn",
+    "class_name",
+    "singleton",
 ];
 
 pub fn is_ident(name: &str) -> bool {

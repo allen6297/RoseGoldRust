@@ -71,7 +71,8 @@ const KEYWORDS: &[&str] = &[
     "catch",
     "async",
     "await",
-    "spawn",
+    "class_name",
+    "singleton",
 ];
 
 const TYPES: &[&str] = &[
