@@ -10,7 +10,7 @@ use crate::project::{self, Project};
 use crate::scaffold;
 use crate::suite;
 
-pub const VERSION: &str = "1.0.0-SNAPSHOT";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub fn execute(args: &[String], cwd: &Path, stdin: &str) -> i32 {
     if args.is_empty() {
@@ -689,10 +689,11 @@ fn print_help() {
     println!("      run [file] [args...]");
     print_aliases("check");
     println!("      check [--json] [--stdin] [file|dir]");
+    println!("      check --stdin <file>   read source from stdin; <file> is the reported path");
     print_aliases("fmt");
     println!("      fmt [--write|-w] [--check] [--compact] [--no-comments] [file|dir]");
     print_aliases("test");
-    println!("      test [file|dir]");
+    println!("      test [--native] [file|dir]");
     print_aliases("new");
     println!("      new [dir]");
     println!("      new module <name>");

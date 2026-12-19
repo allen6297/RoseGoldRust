@@ -3935,7 +3935,7 @@ mod godot_emit_test {
 
     #[test]
     fn tiny_script_matches_java_constructor() {
-        let path = r"C:\CODE\RoseGoldJava\examples\tiny_godot.rg";
+        let path = "examples/tiny_godot.rg";
         let source = "\
 class Player extends Node2D {
     var speed: Float = 200.0;

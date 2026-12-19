@@ -40,6 +40,7 @@ const KEYWORDS: &[&str] = &[
     "var",
     "const",
     "export",
+    "static",
     "struct",
     "data",
     "class",
@@ -52,6 +53,8 @@ const KEYWORDS: &[&str] = &[
     "private",
     "protected",
     "abstract",
+    "extern",
+    "macro",
     "final",
     "match",
     "switch",
@@ -74,7 +77,7 @@ const KEYWORDS: &[&str] = &[
     "self",
     "true",
     "false",
-    "none",
+    "null",
     "try",
     "do",
     "throws",
@@ -82,7 +85,8 @@ const KEYWORDS: &[&str] = &[
     "catch",
     "async",
     "await",
-    "spawn",
+    "class_name",
+    "singleton",
 ];
 
 pub fn create(dir: &Path) -> ScaffoldResult {

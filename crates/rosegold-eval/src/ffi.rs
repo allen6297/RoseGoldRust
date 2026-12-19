@@ -1543,6 +1543,7 @@ include!(concat!(env!("OUT_DIR"), "/ffi_call.rs"));
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
     use super::run_in;
     use crate::interp::run_source;
 
@@ -1591,6 +1592,7 @@ mod tests {
         assert_eq!(outcome.out, "6\n4\n2\n4\n7\n0\n15\n10\n");
     }
 
+    #[cfg(windows)]
     #[test]
     fn native_layout_bool_class_and_return() {
         let outcome = run_in(super::NATIVE_RS, super::NATIVE_RG);
@@ -1602,7 +1604,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 fn run_in(rust_src: &str, script: &str) -> crate::interp::Outcome {
     let dir = std::env::temp_dir().join(format!("rg-ffi-native-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -1631,7 +1633,7 @@ fn run_in(rust_src: &str, script: &str) -> crate::interp::Outcome {
     outcome
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 const NATIVE_RS: &str = r#"
 #[repr(C)]
 pub struct Point { pub x: i64, pub y: i64 }
@@ -1673,7 +1675,7 @@ pub extern "C" fn box_int(n: i64) -> *mut i64 {
 pub extern "C" fn unbox_int(p: *mut i64) -> i64 { unsafe { *p } }
 "#;
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 const NATIVE_RG: &str = r#"
 struct Point { x: Int; y: Int; }
 struct Point3 { p: Point; z: Int; }

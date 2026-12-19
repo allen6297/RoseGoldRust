@@ -4,25 +4,45 @@
   Then a String, a Float, and a call that returns nothing.
 #/
 extern rust "rust_add.dll" "rust_add" fn rust_add(a: Int, b: Int): Int;
+
 extern c "c_add.dll" "c_add" fn c_add(a: Int, b: Int): Int;
+
 extern cpp "cpp_add.dll" "cpp_add" fn cpp_add(a: Int, b: Int): Int;
+
 extern lua "add.lua" "add" fn lua_add(a: Int, b: Int): Int;
+
 extern rust "rust_add.dll" "rust_label" fn rust_label(s: String): String;
+
 extern c "c_add.dll" "c_half" fn c_half(n: Float): Float;
+
 extern cpp "cpp_add.dll" "cpp_mark" fn cpp_mark();
+
 extern c "c_add.dll" "move_point" fn move_point(p: Point, dx: Int, dy: Int);
+
 extern c "c_add.dll" "box_int" fn box_int(n: Int): Ptr;
+
 extern c "c_add.dll" "unbox_int" fn unbox_int(p: Ptr): Int;
+
 extern c "c_add.dll" "apply2" fn apply2(f: fn(Int, Int): Int, a: Int, b: Int): Int;
+
 extern c "c_add.dll" "apply3" fn apply3(f: fn(Int, Int, Int): Int, a: Int, b: Int, c: Int): Int;
+
 extern c "c_add.dll" "apply4" fn apply4(f: fn(Int, Int, Int, Int): Int, a: Int): Int;
+
 extern c "c_add.dll" "flip_flag" fn flip_flag(f: Flag);
+
 extern c "c_add.dll" "lift" fn lift(p: Point3, dz: Int);
+
 extern c "c_add.dll" "bump_all" fn bump_all(ps: Array[Point], n: Int);
+
 extern c "c_add.dll" "make_point" fn make_point(x: Int, y: Int): Point;
+
 extern c "c_add.dll" "bin_add" fn bin_add(): fn(Int, Int): Int;
+
 extern c "c_add.dll" "sum5" fn sum5(a: Int, b: Int, c: Int, d: Int, e: Int): Int;
+
 extern c "c_add.dll" "when" fn when(on: Bool, n: Int): Int;
+
 extern c "c_add.dll" "press" fn press(b: Button);
 
 struct Point {

@@ -5,8 +5,27 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use rosegold_eval::{run_file, run_source, Outcome, Session};
 use rosegold_syntax::parse_source;
 
-fn java_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../RoseGoldJava")
+fn java_root() -> Option<PathBuf> {
+    if let Ok(raw) = std::env::var("ROSEGOLD_JAVA") {
+        let path = PathBuf::from(raw);
+        if path.is_dir() {
+            return Some(path);
+        }
+        eprintln!(
+            "skipping: ROSEGOLD_JAVA is not a directory: {}",
+            path.display()
+        );
+        return None;
+    }
+    let sibling = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../RoseGoldJava");
+    if sibling.is_dir() {
+        return Some(sibling);
+    }
+    let windows = PathBuf::from(r"C:\CODE\RoseGoldJava");
+    if windows.is_dir() {
+        return Some(windows);
+    }
+    None
 }
 
 fn cwd_mutex() -> MutexGuard<'static, ()> {
@@ -14,13 +33,22 @@ fn cwd_mutex() -> MutexGuard<'static, ()> {
     LOCK.get_or_init(|| Mutex::new(())).lock().unwrap()
 }
 
-fn cwd_lock() -> MutexGuard<'static, ()> {
+fn cwd_lock() -> Option<MutexGuard<'static, ()>> {
     let guard = cwd_mutex();
-    let root = java_root();
+    let Some(root) = java_root() else {
+        eprintln!("skipping: RoseGoldJava checkout not found (set ROSEGOLD_JAVA)");
+        return None;
+    };
     std::env::set_current_dir(&root).unwrap_or_else(|err| {
         panic!("set cwd to {}: {err}", root.display());
     });
-    guard
+    Some(guard)
+}
+
+fn require_java() -> Option<(MutexGuard<'static, ()>, PathBuf)> {
+    let cwd = cwd_lock()?;
+    let root = java_root()?;
+    Some((cwd, root))
 }
 
 fn walk_rg(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -55,8 +83,10 @@ fn show(path: &Path, result: &Outcome) -> String {
 
 #[test]
 fn pass_files_exit_zero() {
-    let _cwd = cwd_lock();
-    let root = java_root().join("tests/pass");
+    let Some((_cwd, root)) = require_java() else {
+        return;
+    };
+    let root = root.join("tests/pass");
     let mut files = Vec::new();
     walk_rg(&root, &mut files);
     assert!(!files.is_empty(), "no pass files under {}", root.display());
@@ -85,7 +115,7 @@ fn pass_files_exit_zero() {
 
 #[test]
 fn math_import_works_outside_the_java_tree() {
-    let path = r"C:\__rg_no_stdlib__\mods\probe.rg";
+    let path = "/__rg_no_stdlib__/mods/probe.rg";
     let source = r#"
 import math;
 
@@ -122,7 +152,7 @@ fn str_and_collections_import_outside_the_java_tree() {
     std::env::set_current_dir(&scratch).unwrap_or_else(|err| {
         panic!("set cwd to {}: {err}", scratch.display());
     });
-    let path = r"C:\__rg_no_stdlib__\mods\probe.rg";
+    let path = "/__rg_no_stdlib__/mods/probe.rg";
     let source = r#"
 import str;
 import collections;
@@ -183,7 +213,7 @@ fn helpers_import_outside_the_java_tree() {
     std::env::set_current_dir(&scratch).unwrap_or_else(|err| {
         panic!("set cwd to {}: {err}", scratch.display());
     });
-    let path = r"C:\__rg_no_stdlib__\mods\probe.rg";
+    let path = "/__rg_no_stdlib__/mods/probe.rg";
     let source = r#"
 import helpers;
 
@@ -323,8 +353,9 @@ fn main(): Int {
 
 #[test]
 fn fail_files_contain_expect() {
-    let _cwd = cwd_lock();
-    let root = java_root();
+    let Some((_cwd, root)) = require_java() else {
+        return;
+    };
     let cases = [
         ("tests/fail/int_overflow_add.rg", "integer overflow"),
         ("tests/fail/int_overflow_div.rg", "integer overflow"),
@@ -347,7 +378,10 @@ fn fail_files_contain_expect() {
 }
 
 fn assert_out(rel: &str, argv: &[String], expected: &str) {
-    let path = java_root().join(rel);
+    let Some(root) = java_root() else {
+        return;
+    };
+    let path = root.join(rel);
     let result = run_file(&path, argv);
     assert!(
         result.ok && result.exit_code == 0,
@@ -360,7 +394,6 @@ fn assert_out(rel: &str, argv: &[String], expected: &str) {
 
 #[test]
 fn evaltest_stdout() {
-    let _cwd = cwd_lock();
     let hello = run_source(
         "fn main(): Int {\n    print(\"hello from RoseGold\");\n    return 0;\n}\n",
         "hello.rg",
@@ -386,8 +419,11 @@ fn evaltest_stdout() {
     assert!(lambda.ok, "{}", lambda.message);
     assert_eq!(lambda.out, "8\n3\n3\n");
 
+    let Some((_cwd, root)) = require_java() else {
+        return;
+    };
     let file = |rel: &str| {
-        let path = java_root().join(rel);
+        let path = root.join(rel);
         vec![path.display().to_string()]
     };
     assert_out(
@@ -472,8 +508,10 @@ fn evaltest_stdout() {
 
 #[test]
 fn stdlib_pass_files() {
-    let _cwd = cwd_lock();
-    let root = java_root().join("tests/pass");
+    let Some((_cwd, root)) = require_java() else {
+        return;
+    };
+    let root = root.join("tests/pass");
     let mut files = Vec::new();
     walk_rg(&root, &mut files);
     let mut ran = 0usize;
@@ -501,8 +539,10 @@ fn stdlib_pass_files() {
 
 #[test]
 fn examples_with_main_exit_zero() {
-    let _cwd = cwd_lock();
-    let root = java_root().join("examples");
+    let Some((_cwd, root)) = require_java() else {
+        return;
+    };
+    let root = root.join("examples");
     let mut files = Vec::new();
     walk_rg(&root, &mut files);
     assert!(!files.is_empty(), "no examples under {}", root.display());
@@ -536,7 +576,7 @@ fn examples_with_main_exit_zero() {
 
 #[test]
 fn visible_window_opens_and_closes() {
-    let _cwd = cwd_lock();
+    let _cwd = cwd_mutex();
     let result = run_source(
         r#"
 import ui;

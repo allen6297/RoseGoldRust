@@ -1160,13 +1160,14 @@ static void rg_ui_call(RGValue *dest, const char *name, RGValue *args, int32_t a
     if (strcmp(name, "show") == 0) {
         if (win != NULL) {
             win->mapped = 1;
+#if defined(_WIN32)
             if (win->hwnd == NULL) {
                 rg_ui_create_hwnd(win);
-            }
-#if defined(_WIN32)
-            else {
+            } else {
                 ShowWindow(win->hwnd, SW_SHOW);
             }
+#else
+            rg_ui_create_hwnd(win);
 #endif
         }
         rg_set_void(dest);

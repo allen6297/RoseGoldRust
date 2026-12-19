@@ -8,7 +8,6 @@ import calc;
 /#
   This is a multi-line comment
 #/
-
 fn main(): Int {
     print(calc.add(2, 3));
     return 0;

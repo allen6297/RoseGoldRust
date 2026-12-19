@@ -115,7 +115,7 @@ The hotbar the server shows a hook is the last client hotbar (`set_inventory`), 
 | `entity.speed(id, scale)` | Hostile chase step scale (`0.25..=4.0`, default 1.0) |
 | `entity.spawn(id, x, y, z)` / `entity.despawn(...)` | Place or remove a body. During `main` it is recorded for load; inside a hook the host places it live |
 
-`import ModAPI` is the Fabric-style entry. It lives at `C:\CODE\RoseGoldRust\builtin\std\TerraLite\ModAPI.rg` (same folder as `GUIAPI.rg` and `SettingsAPI.rg`). The old `builtin/std/TLModAPI/` path is gone.
+`import ModAPI` is the Fabric-style entry. It lives at `builtin/std/TerraLite/ModAPI.rg` (same folder as `GUIAPI.rg`, `SettingsAPI.rg`, and `ConfigAPI.rg`). The old `builtin/std/TLModAPI/` path is gone.
 
 - `TLMod.log` calls `modapi.note`. The game prints `rosegold: {message}`.
 - `TLRegistry.open` calls `modapi.registry`. The game stores `("registry", kind)` and does nothing else with it.
