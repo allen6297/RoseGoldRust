@@ -4,16 +4,56 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 fn rg(dir: &Path, args: &[&str]) -> (i32, String, String) {
+    rg_env(dir, args, &[])
+}
+
+fn rg_env(dir: &Path, args: &[&str], env: &[(&str, Option<&str>)]) -> (i32, String, String) {
     let exe = env!("CARGO_BIN_EXE_rg");
-    let out = Command::new(exe)
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .expect("spawn rg");
+    let mut cmd = Command::new(exe);
+    cmd.args(args).current_dir(dir);
+    for (key, value) in env {
+        match value {
+            Some(val) => {
+                cmd.env(key, val);
+            }
+            None => {
+                cmd.env_remove(key);
+            }
+        }
+    }
+    let out = cmd.output().expect("spawn rg");
     let code = out.status.code().unwrap_or(1);
     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
     (code, stdout, stderr)
+}
+
+fn repo_root() -> std::path::PathBuf {
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+const STD_MATH_SOURCE: &str = "\
+import std;
+import math;
+
+fn main(): Int {
+    print(math.abs(-7));
+    print(std.nil().to_string());
+    return 0;
+}
+";
+
+fn assert_std_math_from(dir: &Path, env: &[(&str, Option<&str>)]) {
+    fs::write(dir.join("probe.rg"), STD_MATH_SOURCE).unwrap();
+    let (code, stdout, stderr) = rg_env(dir, &["check", "probe.rg"], env);
+    assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+    let (code, stdout, stderr) = rg_env(dir, &["run", "probe.rg"], env);
+    assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+    assert_eq!(
+        stdout.replace("\r\n", "\n"),
+        "7\n00000000-0000-0000-0000-000000000000\n",
+        "stdout={stdout} stderr={stderr}"
+    );
 }
 
 fn temp(name: &str) -> std::path::PathBuf {
@@ -175,5 +215,22 @@ fn ide_reads_stdin_one_line_at_a_time() {
     let (code, stdout, stderr) = rg(&dir, &["i"]);
     assert_eq!(code, 2, "stdout={stdout} stderr={stderr}");
     assert!(stderr.contains("Usage: ir"), "{stderr}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn std_math_from_unrelated_cwd_via_exe_lookup() {
+    let dir = temp("rg-exe-lookup");
+    assert_std_math_from(&dir, &[("ROSEGOLD_HOME", None)]);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn std_math_from_unrelated_cwd_via_rosegold_home() {
+    let dir = temp("rg-home-lookup");
+    let home = repo_root();
+    let home = home.canonicalize().unwrap_or(home);
+    let home = home.to_string_lossy().into_owned();
+    assert_std_math_from(&dir, &[("ROSEGOLD_HOME", Some(home.as_str()))]);
     let _ = fs::remove_dir_all(&dir);
 }

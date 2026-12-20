@@ -34,7 +34,7 @@ cd rosegold-rg-<version>-x86_64-unknown-linux-gnu
 
 Windows (`x86_64-pc-windows-msvc`): unzip `rosegold-rg-<version>-x86_64-pc-windows-msvc.zip`, then run `rg.exe version` from the extracted folder.
 
-Keep `builtin/` and `native/` next to the binary, and run `rg` from the extracted folder (or from a directory whose parents contain `builtin/std`). `import std` loads `builtin/std` by walking from the script and the current directory. `rg llvm --run` looks for `native/runtime.c` the same way and needs `clang` on `PATH`.
+Keep `builtin/` and `native/` next to the binary. `rg` looks for those directories next to its own executable (and walking up from that folder), so adding the extracted folder to `PATH` works from any working directory. You can also set `ROSEGOLD_HOME` to the directory that contains `builtin/` and `native/`. `import std` still walks from the script and the current directory first, then `ROSEGOLD_HOME`, then the executable. `rg llvm --run` looks for `native/runtime.c` the same way and needs `clang` on `PATH`.
 
 From source:
 
@@ -64,7 +64,7 @@ Optional sibling checkouts:
 
 If those directories are absent, the matching tests skip. The Windows sibling paths `C:\CODE\RoseGoldJava` and `C:\CODE\TerraLite` are still used when they exist.
 
-`rg llvm --run` and `rg godot` need `clang` on `PATH`. The LLVM backend lowers the in-repo `tests/pass` suite and the `examples/` programs other than `examples/ffi`, including control flow, closures, f-strings, collections, structs/classes/enums, `match`/`switch`, `try`/`throw`/`catch`, macros (`print!`, `assert!`, `vec!`, `@derive`), and the standard library. `extern` FFI stays on the interpreter. Native library names in a script may use `.dll`, `.so`, or `.dylib`; the loader opens the platform file next to the script.
+`rg llvm --run` and `rg godot` need `clang` on `PATH`. The LLVM backend lowers the in-repo `tests/pass` suite and the `examples/` programs, including `examples/ffi`, control flow, closures, f-strings, collections, structs/classes/enums, `match`/`switch`, `try`/`throw`/`catch`, macros (`print!`, `assert!`, `vec!`, `@derive`), the standard library, and `extern` FFI. `extern` FFI lowers on both the bytecode VM and LLVM backends. Native library names in a script may use `.dll`, `.so`, or `.dylib`; the loader opens the platform file next to the script.
 
 Open `godot/demo` in Godot 4.4+ after `rg godot godot/demo/player.rg`. See `godot/README.md`.
 

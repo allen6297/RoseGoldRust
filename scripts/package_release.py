@@ -12,7 +12,7 @@ The archive layout is:
 SHA256SUMS.txt is written next to the archive in --out.
 
 `rg` finds `builtin/std` by walking from the script and the current directory,
-then falls back to the compile-time source path. `rg llvm --run` finds
+then `ROSEGOLD_HOME`, then next to the `rg` executable. `rg llvm --run` finds
 `native/runtime.c` the same way. Keep those directories next to the binary.
 """
 
@@ -219,7 +219,25 @@ def smoke_extracted(root: Path, target: str) -> None:
             "packaged rg run produced unexpected output:\n"
             f"{ran.stdout!r}\nexpected:\n{SMOKE_EXPECT!r}"
         )
-    print(f"smoke ok: {binary.name} version + import std/math from packaged layout")
+
+    with tempfile.TemporaryDirectory(prefix="rg-release-cwd-") as outside:
+        cwd = Path(outside)
+        if root.resolve() in cwd.resolve().parents or cwd.resolve() == root.resolve():
+            die(f"smoke cwd {cwd} is inside the extracted release folder {root}")
+        foreign = cwd / "smoke_hello.rg"
+        foreign.write_text(SMOKE_SOURCE, encoding="utf-8")
+        checked = run_checked([str(binary), "check", str(foreign)], cwd=cwd)
+        ran = run_checked([str(binary), "run", str(foreign)], cwd=cwd)
+        if ran.stdout.replace("\r\n", "\n") != SMOKE_EXPECT:
+            die(
+                "packaged rg run from an unrelated cwd produced unexpected output:\n"
+                f"{ran.stdout!r}\nexpected:\n{SMOKE_EXPECT!r}\n"
+                f"check stdout:\n{checked.stdout}\ncheck stderr:\n{checked.stderr}"
+            )
+    print(
+        f"smoke ok: {binary.name} version + import std/math from packaged layout "
+        "and from an unrelated working directory"
+    )
 
 
 def smoke_archive(archive: Path, target: str | None = None) -> None:
@@ -266,7 +284,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--smoke",
         action="store_true",
-        help="Extract the archive and run rg version plus a small .rg program",
+        help="Extract the archive and run rg version plus a small .rg program from the release folder and an unrelated cwd",
     )
     parser.add_argument(
         "--smoke-archive",
