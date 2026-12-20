@@ -59,8 +59,12 @@ fn compile_one(checker: &Checker, func: &FnDecl, out: &mut HashMap<String, Optio
     if out.contains_key(&key) {
         return;
     }
-    if func.is_abstract || func.is_extern() {
+    if func.is_abstract {
         out.insert(key, None);
+        return;
+    }
+    if func.is_extern() {
+        out.insert(key, Some(Rc::new(compile_extern(func))));
         return;
     }
     let prev = checker.current_module();
@@ -68,6 +72,38 @@ fn compile_one(checker: &Checker, func: &FnDecl, out: &mut HashMap<String, Optio
     let code = Compiler::compile(checker, func, Vec::new(), None).map(Rc::new);
     *checker.current_module.borrow_mut() = prev;
     out.insert(key, code);
+}
+
+fn compile_extern(func: &FnDecl) -> BcFn {
+    let mut out = BcFn::new(&func.name);
+    out.arity = func.params.len();
+    for param in &func.params {
+        out.locals.push(param.clone());
+        out.local_const.push(false);
+    }
+    let dest = out.arity as i32;
+    out.nregs = out.arity + 1;
+    let mut inst = Inst::new(
+        Op::Extern,
+        dest,
+        0,
+        out.arity as i32,
+        &func.name,
+        func.span.line,
+        func.span.col,
+    );
+    inst.proto = Some(Rc::new(func.clone()));
+    out.insts.push(inst);
+    out.insts.push(Inst::new(
+        Op::Ret,
+        dest,
+        0,
+        0,
+        "",
+        func.span.line,
+        func.span.col,
+    ));
+    out
 }
 
 pub fn dump_entry(checker: &Checker) -> String {

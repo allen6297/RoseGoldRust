@@ -82,6 +82,9 @@ declare void @rg_set_argv(i32, ptr)
 declare void @rg_godot_bind(ptr, i64)
 declare void @rg_godot_call(ptr, ptr, ptr, i32)
 declare void @rg_register_local(ptr, ptr)
+declare void @rg_ffi_set_script(ptr)
+declare void @rg_ffi_type(ptr, ptr, ptr, i32)
+declare void @rg_ffi_invoke(ptr, ptr, i32, ptr, ptr, ptr, ptr, ptr)
 
 ";
 
@@ -179,6 +182,7 @@ fn emit_mode(checker: &Checker, test: bool, godot: bool) -> String {
         }
     }
     intern_deprecated(checker, &sel, &mut strings);
+    intern_ffi(checker, &mut strings);
     let mut ir = String::from(HEADER);
     for (i, s) in strings.iter().enumerate() {
         emit_string_global(&mut ir, i, s);
@@ -242,6 +246,7 @@ fn emit_mode(checker: &Checker, test: bool, godot: bool) -> String {
     if !used.is_empty() {
         ir.push('\n');
     }
+    emit_ffi_tables(&mut ir, checker, &mut strings);
     for en in ordered_enums(checker) {
         emit_enum_tables(&mut ir, &en, &mut strings);
     }
@@ -399,6 +404,7 @@ fn emit_mode(checker: &Checker, test: bool, godot: bool) -> String {
     } else if sel.fns.iter().any(|n| n == "main") {
         ir.push_str("define i32 @main(i32 %argc, ptr %argv) {\nentry:\n");
         ir.push_str("  call void @rg_set_argv(i32 %argc, ptr %argv)\n");
+        emit_ffi_init(&mut ir, checker, &mut strings);
         ir.push_str("  %ret = alloca %RGValue\n");
         ir.push_str("  call void @rg_set_void(ptr %ret)\n");
         if need_init {
@@ -972,6 +978,28 @@ fn emit_inst(
             ir.push_str(&format!("  call void @rg_await(ptr {d}, ptr {b})\n"));
             false
         }
+        Op::Extern => {
+            let dest = slot(ir, nregs, inst.a, tmp);
+            let base = if inst.c <= 0 {
+                "null".to_string()
+            } else {
+                slot(ir, nregs, inst.b, tmp)
+            };
+            let Some(func) = inst.proto.as_deref() else {
+                ir.push_str("; extern missing prototype\n");
+                return false;
+            };
+            let lang = intern(strings, &func.extern_lang);
+            let lib = intern(strings, &func.extern_lib);
+            let symbol = intern(strings, &func.extern_symbol);
+            let params = intern(strings, &func.param_types.join("|"));
+            let ret = intern(strings, &func.return_type);
+            ir.push_str(&format!(
+                "  call void @rg_ffi_invoke(ptr {dest}, ptr {base}, i32 {}, ptr @str{lang}, ptr @str{lib}, ptr @str{symbol}, ptr @str{params}, ptr @str{ret})\n",
+                inst.c
+            ));
+            false
+        }
         Op::Throw => {
             let dest = slot(ir, nregs, inst.a, tmp);
             ir.push_str(&format!("  call void @rg_throw(ptr {dest})\n"));
@@ -1064,7 +1092,7 @@ fn mark(start: &mut [bool], pc: i32) {
 fn may_throw(op: Op) -> bool {
     matches!(
         op,
-        Op::Call | Op::CallVal | Op::Method | Op::Await | Op::Super
+        Op::Call | Op::CallVal | Op::Method | Op::Await | Op::Super | Op::Extern
     )
 }
 
@@ -1816,6 +1844,89 @@ fn layouts(checker: &Checker) -> IndexMap<String, Vec<String>> {
         .collect()
 }
 
+fn intern_ffi(checker: &Checker, strings: &mut Vec<String>) {
+    intern(strings, &checker.file);
+    for func in compile::entry_fns(checker) {
+        if func.is_extern() {
+            intern(strings, &func.extern_lang);
+            intern(strings, &func.extern_lib);
+            intern(strings, &func.extern_symbol);
+            intern(strings, &func.param_types.join("|"));
+            intern(strings, &func.return_type);
+        }
+    }
+    let types = checker.all_types.borrow();
+    for (name, decl) in types.iter() {
+        let decl = decl.borrow();
+        intern(strings, name);
+        for field in &decl.fields {
+            intern(strings, field);
+        }
+        for ty in &decl.field_types {
+            intern(strings, ty);
+        }
+    }
+}
+
+fn emit_ffi_tables(ir: &mut String, checker: &Checker, strings: &mut Vec<String>) {
+    let types = checker.all_types.borrow();
+    let mut any = false;
+    for (name, decl) in types.iter() {
+        let decl = decl.borrow();
+        if decl.fields.is_empty() {
+            continue;
+        }
+        any = true;
+        ir.push_str(&format!(
+            "@ffi_fields_{} = private unnamed_addr constant [{} x ptr] [",
+            ident(name),
+            decl.fields.len()
+        ));
+        for (i, field) in decl.fields.iter().enumerate() {
+            if i > 0 {
+                ir.push_str(", ");
+            }
+            ir.push_str(&format!("ptr @str{}", intern(strings, field)));
+        }
+        ir.push_str("]\n");
+        ir.push_str(&format!(
+            "@ffi_ftypes_{} = private unnamed_addr constant [{} x ptr] [",
+            ident(name),
+            decl.fields.len()
+        ));
+        for (i, _) in decl.fields.iter().enumerate() {
+            if i > 0 {
+                ir.push_str(", ");
+            }
+            let ty = decl.field_types.get(i).map(String::as_str).unwrap_or("");
+            ir.push_str(&format!("ptr @str{}", intern(strings, ty)));
+        }
+        ir.push_str("]\n");
+    }
+    if any {
+        ir.push('\n');
+    }
+}
+
+fn emit_ffi_init(ir: &mut String, checker: &Checker, strings: &mut Vec<String>) {
+    let script = intern(strings, &checker.file);
+    ir.push_str(&format!("  call void @rg_ffi_set_script(ptr @str{script})\n"));
+    let types = checker.all_types.borrow();
+    for (name, decl) in types.iter() {
+        let decl = decl.borrow();
+        if decl.fields.is_empty() {
+            continue;
+        }
+        let nid = intern(strings, name);
+        ir.push_str(&format!(
+            "  call void @rg_ffi_type(ptr @str{nid}, ptr @ffi_fields_{}, ptr @ffi_ftypes_{}, i32 {})\n",
+            ident(name),
+            ident(name),
+            decl.fields.len()
+        ));
+    }
+}
+
 fn emit_field_table(ir: &mut String, ty: &str, fields: &[String], strings: &mut Vec<String>) {
     if fields.is_empty() {
         return;
@@ -1874,6 +1985,7 @@ fn emit_test_main(
     let any_async = tests.iter().any(|n| is_async(checker, n));
     ir.push_str("define i32 @main(i32 %argc, ptr %argv) {\nentry:\n");
     ir.push_str("  call void @rg_set_argv(i32 %argc, ptr %argv)\n");
+    emit_ffi_init(ir, checker, strings);
     ir.push_str("  %ret = alloca %RGValue\n  %err = alloca %RGValue\n  %failed = alloca i32\n");
     ir.push_str("  call void @rg_set_void(ptr %ret)\n  store i32 0, ptr %failed\n");
     if need_init {
@@ -1933,6 +2045,7 @@ fn collect_strings(func: &BcFn, strings: &mut Vec<String>) {
                 | Op::Call
                 | Op::Static
                 | Op::LoadFn
+                | Op::Extern
         ) {
             if !inst.s.is_empty() {
                 intern(strings, &inst.s);
@@ -3100,6 +3213,7 @@ pub fn link_and_run(
             .arg(cached.display().to_string())
             .arg(ll.display().to_string())
             .arg(runtime.display().to_string());
+        add_ffi_link_inputs(&mut cmd, &native);
         if cfg!(windows) {
             cmd.args([
                 "-luser32",
@@ -3293,6 +3407,7 @@ pub fn link_godot(checker: &Checker, output: Option<&Path>, cwd: &Path) -> Nativ
             .arg(ll.display().to_string())
             .arg(native.join("runtime.c").display().to_string())
             .arg(host.display().to_string());
+        add_ffi_link_inputs(&mut cmd, &native);
         if !cfg!(windows) {
             cmd.arg("-fPIC");
         }
@@ -3422,6 +3537,11 @@ fn godot_stamp(ir: &str, native: &Path, clang: &Path) -> String {
         "host_rest.c",
         "host_derive.c",
         "rg_value.h",
+        "runtime.h",
+        "ffi.c",
+        "ffi_call.c",
+        "ffi_cb.c",
+        "ffi_call.h",
     ] {
         let path = native.join(name);
         mix(path.display().to_string().as_bytes());
@@ -3436,6 +3556,29 @@ fn godot_stamp(ir: &str, native: &Path, clang: &Path) -> String {
     }
     mix(clang.display().to_string().as_bytes());
     format!("{hash:016x}")
+}
+
+fn add_ffi_link_inputs(cmd: &mut Command, native: &Path) {
+    cmd.arg("-I").arg(native.join("lua").display().to_string());
+    for name in ["ffi_call.c", "ffi_cb.c"] {
+        let path = native.join(name);
+        if path.is_file() {
+            cmd.arg(path.display().to_string());
+        }
+    }
+    let lua = native.join("lua");
+    let Ok(read) = fs::read_dir(&lua) else {
+        return;
+    };
+    let mut files: Vec<_> = read
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("c"))
+        .collect();
+    files.sort();
+    for path in files {
+        cmd.arg(path.display().to_string());
+    }
 }
 
 /// Write a small Godot 4 project for `library` and start Godot on it.
@@ -3983,6 +4126,11 @@ fn link_stamp(ir: &str, test: bool, native: &Path, clang: &Path) -> String {
         "host_rest.c",
         "host_derive.c",
         "rg_value.h",
+        "runtime.h",
+        "ffi.c",
+        "ffi_call.c",
+        "ffi_cb.c",
+        "ffi_call.h",
     ] {
         let path = native.join(name);
         mix(path.display().to_string().as_bytes());

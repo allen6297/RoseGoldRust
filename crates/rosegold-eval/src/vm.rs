@@ -286,6 +286,14 @@ fn step(
             regs[inst.a as usize] = ip.await_future(&fut, inst.line, inst.col)?;
             Ok(Step::Next(next))
         }
+        Op::Extern => {
+            let Some(func) = inst.proto.as_deref() else {
+                return Err(ip.runtime("invalid extern function", inst.line, inst.col));
+            };
+            let args = take(regs, inst.b, inst.c);
+            regs[inst.a as usize] = crate::ffi::call(ip, func, &args, inst.line, inst.col)?;
+            Ok(Step::Next(next))
+        }
         Op::Ret => Ok(Step::Done(regs[inst.a as usize].clone())),
         Op::RetVoid => Ok(Step::Done(Value::Void)),
         Op::Debug => Ok(Step::Next(next)),

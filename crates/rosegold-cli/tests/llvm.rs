@@ -234,16 +234,135 @@ fn llvm_default_arguments_match_interpreter() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+fn native_suffix() -> &'static str {
+    if cfg!(windows) {
+        ".dll"
+    } else if cfg!(target_os = "macos") {
+        ".dylib"
+    } else {
+        ".so"
+    }
+}
+
+fn compile_shared(src: &Path, out: &Path, cpp: bool) {
+    let compilers: &[&str] = if cpp {
+        if cfg!(windows) {
+            &["clang++", "g++"]
+        } else {
+            &["clang++", "c++", "g++"]
+        }
+    } else if cfg!(windows) {
+        &["clang", "gcc"]
+    } else {
+        &["clang", "cc", "gcc"]
+    };
+    for compiler in compilers {
+        let mut cmd = Command::new(compiler);
+        cmd.args(["-shared", "-O0", "-o"]);
+        cmd.arg(out);
+        cmd.arg(src);
+        if !cfg!(windows) {
+            cmd.arg("-fPIC");
+        }
+        if cmd.output().map(|o| o.status.success()).unwrap_or(false) && out.is_file() {
+            return;
+        }
+    }
+    panic!("could not compile {}", src.display());
+}
+
+fn prepare_ffi_dir(dir: &Path) {
+    let example = repo_root().join("examples/ffi");
+    fs::create_dir_all(dir).unwrap();
+    for name in ["main.rg", "add.lua", "c_add.c", "cpp_add.cpp"] {
+        fs::copy(example.join(name), dir.join(name)).unwrap();
+    }
+    compile_shared(&dir.join("c_add.c"), &dir.join(format!("c_add{}", native_suffix())), false);
+    compile_shared(
+        &dir.join("cpp_add.cpp"),
+        &dir.join(format!("cpp_add{}", native_suffix())),
+        true,
+    );
+    let manifest = example.join("rust_add/Cargo.toml");
+    let target = dir.join("rust-target");
+    let out = Command::new("cargo")
+        .args([
+            "build",
+            "--manifest-path",
+            &manifest.display().to_string(),
+            "--target-dir",
+            &target.display().to_string(),
+            "--offline",
+        ])
+        .output()
+        .expect("cargo build rust_add");
+    assert!(
+        out.status.success(),
+        "cargo build rust_add failed\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let built = if cfg!(windows) {
+        target.join("debug").join("rust_add.dll")
+    } else if cfg!(target_os = "macos") {
+        target.join("debug").join("librust_add.dylib")
+    } else {
+        target.join("debug").join("librust_add.so")
+    };
+    fs::copy(&built, dir.join(format!("rust_add{}", native_suffix()))).unwrap();
+}
+
 #[test]
-fn llvm_ffi_example_stays_on_interpreter() {
+fn llvm_ffi_example_matches_interpreter() {
     if !clang_available() {
-        eprintln!("skipping llvm_ffi_example_stays_on_interpreter: clang not on PATH");
+        eprintln!("skipping llvm_ffi_example_matches_interpreter: clang not on PATH");
         return;
     }
-    let (code, stdout, stderr) = rg(&["llvm", "examples/ffi/main.rg"]);
-    assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+    let dir = std::env::temp_dir().join(format!("rg-llvm-ffi-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    prepare_ffi_dir(&dir);
+    let exe = env!("CARGO_BIN_EXE_rg");
+    let shown = dir.join("main.rg").to_string_lossy().to_string();
+    let interp = Command::new(exe)
+        .args(["run", &shown])
+        .current_dir(&dir)
+        .output()
+        .expect("spawn rg");
+    let llvm_ir = Command::new(exe)
+        .args(["llvm", &shown])
+        .current_dir(repo_root())
+        .output()
+        .expect("spawn rg llvm");
+    let llvm = Command::new(exe)
+        .args(["llvm", "--run", &shown])
+        .current_dir(&dir)
+        .output()
+        .expect("spawn rg llvm --run");
+    let interp_out = normalize_stdout(&String::from_utf8_lossy(&interp.stdout));
+    let llvm_out = normalize_stdout(&String::from_utf8_lossy(&llvm.stdout));
+    let ir = String::from_utf8_lossy(&llvm_ir.stdout);
+    let llvm_err = String::from_utf8_lossy(&llvm.stderr);
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(
+        interp.status.code(),
+        Some(0),
+        "interpreter failed\n{}",
+        String::from_utf8_lossy(&interp.stderr)
+    );
     assert!(
-        stdout.contains("tree-walk") || stdout.contains("not lowered to llvm"),
-        "expected FFI example to stay off the LLVM path\n{stdout}"
+        !ir.contains("tree-walk") && !ir.contains("not lowered to llvm"),
+        "FFI example should lower to LLVM\n{ir}"
+    );
+    assert_eq!(
+        llvm.status.code(),
+        Some(0),
+        "llvm --run failed\nstdout:\n{llvm_out}\nstderr:\n{llvm_err}"
+    );
+    assert_eq!(
+        interp_out, llvm_out,
+        "llvm output differed from interpreter\ninterp:\n{interp_out}\nllvm:\n{llvm_out}\nstderr:\n{llvm_err}"
+    );
+    assert_eq!(
+        llvm_out,
+        "6\n7\n8\n9\nrust hi\n0.5\nvoid\n4\n6\n11\n5\n6\n10\ntrue\n8\nfalse\n9\n6\n4\n2\n4\n8\n9\n5\n15\n7\n0\n2\ntrue\n"
     );
 }
