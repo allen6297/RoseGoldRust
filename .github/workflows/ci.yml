@@ -21,6 +21,17 @@ jobs:
       - name: cargo check
         run: cargo check --workspace --all-targets
 
+      - name: install clang
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v clang >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y clang
+          fi
+          clang --version
+
       - name: cargo test
         run: cargo test --workspace
 
@@ -40,7 +51,7 @@ jobs:
           "$RG" test tests
           "$RG" fmt --check examples
 
-      - name: LLVM hello and Godot host
+      - name: LLVM conformance and Godot host
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -49,5 +60,13 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y clang
           fi
-          ./target/debug/rg llvm --run examples/hello.rg
+          RG=./target/debug/rg
+          "$RG" llvm --run examples/hello.rg
+          "$RG" llvm --run examples/macros/main.rg
+          "$RG" llvm --run examples/macros/derive.rg
+          "$RG" llvm --test --run examples/tests.rg
+          for f in tests/pass/*.rg; do
+            "$RG" llvm --run "$f"
+          done
           clang -std=c11 -c godot/src/rosegold_language.c -I godot/include -o /tmp/rosegold_language.o
+          clang -std=c11 -c native/runtime.c -I native -o /tmp/runtime.o

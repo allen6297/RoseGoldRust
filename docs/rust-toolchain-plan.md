@@ -59,7 +59,7 @@ One pipeline, three ways to run a function that has already typechecked.
 3. **Load and check.** `rosegold_check` resolves imports, flattens class fields through `extends`, records modules, and typechecks. Unused imports are warnings. `check_source` is the entry the CLI, the IDE service, and the Godot editor call.
 4. **Lower, when it can.** The compiler turns each function into register bytecode. If a construct has no opcode path, the function stays on the tree walk.
 5. **Execute.** The interpreter uses bytecode when it exists and walks the AST otherwise. The walk is the complete semantics.
-6. **Native, optional.** LLVM IR is emitted for functions that have bytecode. `rg llvm --run` invokes clang and links `native/`. A file that did not lower falls back to the interpreter during `test --native`.
+6. **Native, optional.** LLVM IR is emitted for functions that have bytecode. `rg llvm --run` invokes clang and links `native/`. The in-repo pass suite and examples lower, including macros and `@derive`. `extern` FFI stays on the tree walk. A file that did not lower falls back to the interpreter during `test --native`.
 
 Module lookup, in order: the `godot` crate when a script asks for it, then `builtin/std` (a project-local `builtin/std` wins over the copy shipped in this repository), then a `modules` path from `project.json`, then `<name>/` or a sibling file that contains `mod name`, searched from the importing file and from the entry file. Dotted names map to directories. A module directory is every `.rg` file in it. Cycles are errors. `from` imports only two path segments.
 
