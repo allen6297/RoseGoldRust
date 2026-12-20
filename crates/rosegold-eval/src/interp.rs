@@ -369,6 +369,15 @@ pub struct Interp {
 }
 
 pub fn run_source(source: &str, path: &str, argv: &[String]) -> Outcome {
+    run_source_mode(source, path, argv, false)
+}
+
+/// Tree-walk execution used by VM parity tests. Bytecode is discarded after lowering.
+pub fn run_source_tree_walk(source: &str, path: &str, argv: &[String]) -> Outcome {
+    run_source_mode(source, path, argv, true)
+}
+
+fn run_source_mode(source: &str, path: &str, argv: &[String], tree: bool) -> Outcome {
     let (program, parse_diags) = rosegold_syntax::parse_source(source, path);
     if let Some(d) = first_error(&parse_diags) {
         let kind = if d.kind.is_empty() {
@@ -399,6 +408,11 @@ pub fn run_source(source: &str, path: &str, argv: &[String]) -> Outcome {
         return fail(&located(kind, file, d.line, d.col, &d.message));
     }
     let mut interp = Interp::new(checker, argv);
+    if tree {
+        for code in interp.compiled.values_mut() {
+            *code = None;
+        }
+    }
     let called = if has_main {
         interp.call_named("main")
     } else {
@@ -543,6 +557,112 @@ pub fn run_file(path: &Path, argv: &[String]) -> Outcome {
         argv
     };
     run_source(&source, &display, args)
+}
+
+pub fn run_file_tree_walk(path: &Path, argv: &[String]) -> Outcome {
+    let source = match fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(err) => return fail(&err.to_string()),
+    };
+    let display = path.display().to_string();
+    let owned;
+    let args: &[String] = if argv.is_empty() {
+        owned = vec![display.clone()];
+        &owned
+    } else {
+        argv
+    };
+    run_source_tree_walk(&source, &display, args)
+}
+
+/// One lowered function: `compiled` is false when the VM falls back to the tree walk.
+#[derive(Clone, Debug)]
+pub struct BytecodeFnStatus {
+    pub name: String,
+    pub file: String,
+    pub compiled: bool,
+    pub is_extern: bool,
+    pub is_abstract: bool,
+}
+
+pub fn bytecode_coverage(source: &str, path: &str) -> Result<Vec<BytecodeFnStatus>, String> {
+    let (program, parse_diags) = rosegold_syntax::parse_source(source, path);
+    if let Some(d) = first_error(&parse_diags) {
+        let kind = if d.kind.is_empty() {
+            "parse error"
+        } else {
+            d.kind.as_str()
+        };
+        let file = if d.file.is_empty() {
+            path
+        } else {
+            d.file.as_str()
+        };
+        return Err(located(kind, file, d.line, d.col, &d.message));
+    }
+    let (checker, diags) = rosegold_check::check_interpreted(program, path);
+    if let Some(d) = first_error(&diags) {
+        let kind = if d.kind.is_empty() {
+            "error"
+        } else {
+            d.kind.as_str()
+        };
+        let file = if d.file.is_empty() {
+            path
+        } else {
+            d.file.as_str()
+        };
+        return Err(located(kind, file, d.line, d.col, &d.message));
+    }
+    let compiled = compile::attach(&checker);
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    let mut push = |func: &FnDecl| {
+        let key = compile::fn_key(func);
+        if !seen.insert(key.clone()) {
+            return;
+        }
+        out.push(BytecodeFnStatus {
+            name: func.name.clone(),
+            file: func.file.clone(),
+            compiled: compiled.get(&key).and_then(|c| c.as_ref()).is_some(),
+            is_extern: func.is_extern(),
+            is_abstract: func.is_abstract,
+        });
+    };
+    for func in checker.fns.borrow().values() {
+        push(func);
+    }
+    for methods in checker.type_methods.borrow().values() {
+        for func in methods.values() {
+            push(func);
+        }
+    }
+    for methods in checker.static_methods.borrow().values() {
+        for func in methods.values() {
+            push(func);
+        }
+    }
+    let loaded = checker.loaded.borrow();
+    for module in loaded.values() {
+        let module = module.borrow();
+        for func in module
+            .fns
+            .values()
+            .chain(module.exports.values())
+            .chain(module.from_fns.values())
+        {
+            push(func);
+        }
+        for group in module.ufcs_fns.values() {
+            for func in group {
+                push(func);
+            }
+        }
+    }
+    drop(loaded);
+    out.sort_by(|a, b| a.file.cmp(&b.file).then(a.name.cmp(&b.name)));
+    Ok(out)
 }
 
 fn fail(message: &str) -> Outcome {
@@ -6251,6 +6371,19 @@ impl Interp {
     ) -> Result<Value, Halt> {
         if module.is_empty() {
             return self.call("", name, args, line, col);
+        }
+        let (_, static_fn) = self.checker.lookup_static(module, name);
+        if static_fn.is_some() && self.checker.find_struct(module).is_some() {
+            let func = static_fn.unwrap();
+            let file = func.file.replace('\\', "/");
+            if file.ends_with("/godot/lib.rg") {
+                return Err(self.runtime(
+                    &format!("'{module}.{name}' is available when the script runs in Godot"),
+                    line,
+                    col,
+                ));
+            }
+            return self.call_user(&func, args, line, col, None, None);
         }
         if self.checker.loaded.borrow().contains_key(module) {
             return self.call_module(module, name, args, line, col);

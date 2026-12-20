@@ -142,6 +142,12 @@ struct Compiler<'a> {
     hidden: i32,
     extra_captures: Vec<String>,
     forced_self: Option<Option<String>>,
+    match_frames: Vec<MatchFrame>,
+}
+
+struct MatchFrame {
+    restores: Vec<(i32, i32)>,
+    loop_depth: usize,
 }
 
 impl<'a> Compiler<'a> {
@@ -169,6 +175,7 @@ impl<'a> Compiler<'a> {
             hidden: 0,
             extra_captures: extra,
             forced_self,
+            match_frames: Vec::new(),
         };
         c.run().ok()
     }
@@ -303,9 +310,6 @@ impl<'a> Compiler<'a> {
         self.emit(Op::Move, scrut, src, 0, "", line, col);
         let mut ends = Vec::new();
         for arm in &stmt.arms {
-            if has_match_binds(arm) && stmts_escape(&arm.body, 0) {
-                return Err(Skip);
-            }
             self.ntemps = 0;
             let next = match arm.pat {
                 Pat::Wildcard => None,
@@ -348,13 +352,16 @@ impl<'a> Compiler<'a> {
                 }
             };
             let restores = self.bind_match_arm(arm, scrut, line, col);
+            self.push_match_frame(restores.clone());
             let body_await = contains_signal_stmts(&arm.body);
-            if body_await {
+            let compiled = if body_await {
                 let seq = concat(&arm.body, follow);
-                self.compile_seq(&seq)?;
+                self.compile_seq(&seq).map(|_| ())
             } else {
-                self.compile_block(&arm.body)?;
-            }
+                self.compile_block(&arm.body)
+            };
+            self.match_frames.pop();
+            compiled?;
             for (slot, saved) in restores {
                 self.emit(Op::Move, slot, saved, 0, "", line, col);
             }
@@ -651,6 +658,7 @@ impl<'a> Compiler<'a> {
             StmtKind::Break => {
                 self.emit(Op::Debug, 0, 0, 0, "", line, col);
                 if self.loop_breaks.last().is_some() {
+                    self.emit_escaping_match_restores(line, col);
                     let at = self.emit(Op::Jump, 0, 0, 0, "", line, col);
                     self.loop_breaks.last_mut().unwrap().push(at);
                     Ok(())
@@ -667,6 +675,7 @@ impl<'a> Compiler<'a> {
             StmtKind::Continue => {
                 self.emit(Op::Debug, 0, 0, 0, "", line, col);
                 if let Some(&target) = self.loop_continue.last() {
+                    self.emit_escaping_match_restores(line, col);
                     if target >= 0 {
                         self.emit(Op::Jump, target, 0, 0, "", line, col);
                     } else if self.loop_continue_fix.last().is_some() {
@@ -885,9 +894,6 @@ impl<'a> Compiler<'a> {
         self.emit(Op::Move, scrut, src, 0, "", line, col);
         let mut ends = Vec::new();
         for arm in &stmt.arms {
-            if has_match_binds(arm) && stmts_escape(&arm.body, 0) {
-                return Err(Skip);
-            }
             self.ntemps = 0;
             let next = match arm.pat {
                 Pat::Wildcard => None,
@@ -930,7 +936,10 @@ impl<'a> Compiler<'a> {
                 }
             };
             let restores = self.bind_match_arm(arm, scrut, line, col);
-            self.compile_block(&arm.body)?;
+            self.push_match_frame(restores.clone());
+            let compiled = self.compile_block(&arm.body);
+            self.match_frames.pop();
+            compiled?;
             for (slot, saved) in restores {
                 self.emit(Op::Move, slot, saved, 0, "", line, col);
             }
@@ -2136,6 +2145,29 @@ impl<'a> Compiler<'a> {
         self.loop_seq += 1;
         format!("{prefix}{}", self.loop_seq)
     }
+
+    fn push_match_frame(&mut self, restores: Vec<(i32, i32)>) {
+        self.match_frames.push(MatchFrame {
+            restores,
+            loop_depth: self.loop_breaks.len(),
+        });
+    }
+
+    fn emit_escaping_match_restores(&mut self, line: u32, col: u32) {
+        let depth = self.loop_breaks.len();
+        let frames: Vec<Vec<(i32, i32)>> = self
+            .match_frames
+            .iter()
+            .rev()
+            .take_while(|frame| frame.loop_depth == depth)
+            .map(|frame| frame.restores.clone())
+            .collect();
+        for restores in frames {
+            for (slot, saved) in restores {
+                self.emit(Op::Move, slot, saved, 0, "", line, col);
+            }
+        }
+    }
 }
 
 fn need<T>(value: Option<T>) -> CResult<T> {
@@ -2224,35 +2256,6 @@ fn contains_signal_await(stmt: &Stmt) -> bool {
 
 fn contains_signal_stmts(stmts: &[Stmt]) -> bool {
     stmts.iter().any(contains_signal_await)
-}
-
-fn has_match_binds(arm: &rosegold_syntax::MatchArm) -> bool {
-    arm.pat == Pat::Variant && arm.binds.iter().any(|name| !name.is_empty() && name != "_")
-}
-
-fn stmts_escape(stmts: &[Stmt], loops: i32) -> bool {
-    for stmt in stmts {
-        match stmt.kind {
-            StmtKind::Break | StmtKind::Continue if loops == 0 => return true,
-            StmtKind::While | StmtKind::For => {
-                if stmts_escape(&stmt.body, loops + 1) || stmts_escape(&stmt.else_body, loops + 1) {
-                    return true;
-                }
-            }
-            StmtKind::If | StmtKind::Do => {
-                if stmts_escape(&stmt.body, loops) || stmts_escape(&stmt.else_body, loops) {
-                    return true;
-                }
-            }
-            StmtKind::Match => {
-                if stmt.arms.iter().any(|arm| stmts_escape(&arm.body, loops)) {
-                    return true;
-                }
-            }
-            _ => {}
-        }
-    }
-    false
 }
 
 fn method_op_id(name: &str) -> i32 {
