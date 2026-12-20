@@ -6,11 +6,11 @@
 class TLRegistry {
     var kind: String = "";
 
-    fn open() {
+    fn open(self) {
         modapi.registry(kind);
     }
 
-    fn register(namespace: String, path: String): String {
+    fn register(self, namespace: String, path: String): String {
         if (kind == "BLOCK") {
             return block.register(namespace, path);
         }
@@ -25,49 +25,49 @@ class TLMod {
     var name: String = "";
     var version: String = "";
 
-    fn log(message: String) {
+    fn log(self, message: String) {
         modapi.note(name + ": " + message);
     }
 
     /// `events.tick` — once a second. `n` starts at 1.
-    fn listenTick(id: String, handler: fn(Int): Void) {
+    fn listenTick(self, id: String, handler: fn(Int): Void) {
         events.tick(id, handler);
     }
 
     /// `events.entity_tick` — every 50 ms for `"player"`, `"sheep"`, `"pig"`, `"zombie"`.
-    fn listenEntityTick(id: String, handler: fn(String): Void) {
+    fn listenEntityTick(self, id: String, handler: fn(String): Void) {
         events.entity_tick(id, handler);
     }
 
     /// `events.use_block` — false consumes the right click on a block.
-    fn listenUseBlock(id: String, handler: fn(String, String, Int, Int, Int): Bool) {
+    fn listenUseBlock(self, id: String, handler: fn(String, String, Int, Int, Int): Bool) {
         events.use_block(id, handler);
     }
 
     /// `events.use_item` — false consumes a right click with the held item.
-    fn listenUseItem(id: String, handler: fn(String): Bool) {
+    fn listenUseItem(self, id: String, handler: fn(String): Bool) {
         events.use_item(id, handler);
     }
 
     /// `events.use_entity` — false consumes a right click on a mob.
-    fn listenUseEntity(id: String, handler: fn(String, String): Bool) {
+    fn listenUseEntity(self, id: String, handler: fn(String, String): Bool) {
         events.use_entity(id, handler);
     }
 
     /// `events.fill_place` — compound fill (`water` / `ember`) entered a host.
-    fn listenFillPlace(id: String, handler: fn(String, Int, Int, Int): Void) {
+    fn listenFillPlace(self, id: String, handler: fn(String, Int, Int, Int): Void) {
         events.fill_place(id, handler);
     }
 
     /// `events.fill_remove` — compound fill left a host.
-    fn listenFillRemove(id: String, handler: fn(String, Int, Int, Int): Void) {
+    fn listenFillRemove(self, id: String, handler: fn(String, Int, Int, Int): Void) {
         events.fill_remove(id, handler);
     }
 
     /// `events.structure_discovered` — first approach of a named landmark.
     /// `structure` is `village`, `ruined_portal`, `desert_temple`, …
     /// Return false to cancel the built-in tip; `chat.say` lines still show.
-    fn listenStructureDiscovered(id: String, handler: fn(String): Bool) {
+    fn listenStructureDiscovered(self, id: String, handler: fn(String): Bool) {
         events.structure_discovered(id, handler);
     }
 }
@@ -87,73 +87,73 @@ class TLRegister {
     var TEXTURE: TLRegistry = TLRegistry {};
     var PARTICLE: TLRegistry = TLRegistry {};
 
-    fn texture(id: String, file: String) {
+    fn texture(self, id: String, file: String) {
         block.texture(id, file);
     }
 
-    fn model(id: String, file: String) {
+    fn model(self, id: String, file: String) {
         block.model(id, file);
     }
 
-    fn hardness(id: String, seconds: Float) {
+    fn hardness(self, id: String, seconds: Float) {
         block.hardness(id, seconds);
     }
 
-    fn light(id: String, level: Int) {
+    fn light(self, id: String, level: Int) {
         block.light(id, level);
     }
 
-    fn places(held: String, target: String) {
+    fn places(self, held: String, target: String) {
         item.places(held, target);
     }
 
-    fn stack(id: String, count: Int) {
+    fn stack(self, id: String, count: Int) {
         item.stack(id, count);
     }
 
-    fn recipe(result: String, ingredient: String) {
+    fn recipe(self, result: String, ingredient: String) {
         recipe.register(result, ingredient);
     }
 
     /// Shapeless pile. `list` is `a+b(+c…)` — same as `recipe.shapeless`.
-    fn shapeless(result: String, list: String) {
+    fn shapeless(self, result: String, list: String) {
         recipe.shapeless(result, list);
     }
 
     /// Shaped 3×3. `grid` is nine comma-separated cells, blanks empty.
-    fn shaped(result: String, grid: String) {
+    fn shaped(self, result: String, grid: String) {
         recipe.shaped(result, grid);
     }
 
     /// Furnace cook line. `input` becomes `result` (also blast when not food/bricks).
-    fn smelt(result: String, input: String) {
+    fn smelt(self, result: String, input: String) {
         recipe.smelt(result, input);
     }
 
     /// Smoker-only cook line.
-    fn smoke(result: String, input: String) {
+    fn smoke(self, result: String, input: String) {
         recipe.smoke(result, input);
     }
 
     /// Blast-furnace-only cook line.
-    fn blast(result: String, input: String) {
+    fn blast(self, result: String, input: String) {
         recipe.blast(result, input);
     }
 
     /// Block-break loot. `list` is `a(+b…)` — every id drops once (equal weight).
     /// Weighted `{id,weight,when}` entries are datapack JSON only.
-    fn blockLoot(block: String, list: String) {
+    fn blockLoot(self, block: String, list: String) {
         loot.block(block, list);
     }
 
     /// Chest table override. `table` is `camp_chest` / `mine_chest` / …; `list`
     /// replaces `drops` with equal-weight ids. Datapack tables may use weights.
-    fn chestLoot(table: String, list: String) {
+    fn chestLoot(self, table: String, list: String) {
         loot.chest(table, list);
     }
 
     /// Guest death loot. `list` is `a(+b…)`; every id drops once at the body.
-    fn entityLoot(entity: String, list: String) {
+    fn entityLoot(self, entity: String, list: String) {
         loot.entity(entity, list);
     }
 }
@@ -167,63 +167,51 @@ fn createMod(name: String, version: String): TLMod {
 }
 
 fn createRegister(owner: TLMod): TLRegister {
-    return TLRegister {
-        owner: owner.name,
-        ITEM: registry("ITEM"),
-        BLOCK: registry("BLOCK"),
-        ENTITY: registry("ENTITY"),
-        BLOCK_ENTITY: registry("BLOCK_ENTITY"),
-        ITEM_GROUP: registry("ITEM_GROUP"),
-        SCREEN: registry("SCREEN"),
-        EVENT: registry("EVENT"),
-        COMMAND: registry("COMMAND"),
-        CONFIG: registry("CONFIG"),
-        RESOURCE: registry("RESOURCE"),
-        TEXTURE: registry("TEXTURE"),
-        PARTICLE: registry("PARTICLE"),
-    };
+    return TLRegister { owner: owner.name, ITEM: registry("ITEM"), BLOCK: registry("BLOCK"), ENTITY: registry("ENTITY"), BLOCK_ENTITY: registry("BLOCK_ENTITY"), ITEM_GROUP: registry("ITEM_GROUP"), SCREEN: registry("SCREEN"), EVENT: registry("EVENT"), COMMAND: registry("COMMAND"), CONFIG: registry("CONFIG"), RESOURCE: registry("RESOURCE"), TEXTURE: registry("TEXTURE"), PARTICLE: registry("PARTICLE") };
 }
 
 /// Once-a-second world pulse (`events.tick`). Implement and bridge with `bindTick`.
 trait Tickable {
     /// `n` is the tick count starting at 1.
-    fn onTick(n: Int);
+    fn onTick(self, n: Int);
 }
 
 /// Right-click use hooks (`events.use_block` / `use_item` / `use_entity`).
 /// Return false to consume the click (Minecraft cancelable interact).
 trait Interactable {
     /// Coarse hand use when a finer hook is not enough. Default: allow.
-    fn interact(player: String, hand: String): Bool;
+    fn interact(self, player: String, hand: String): Bool;
     /// Looking at a block. `item` may be "".
-    fn onUseBlock(item: String, block: String, x: Int, y: Int, z: Int): Bool;
+    fn onUseBlock(self, item: String, block: String, x: Int, y: Int, z: Int): Bool;
     /// Item-only / air click after block hooks pass.
-    fn onUseItem(item: String): Bool;
+    fn onUseItem(self, item: String): Bool;
     /// Looking at a mob (`zombie`, `ember:shade`, …).
-    fn onUseEntity(item: String, kind: String): Bool;
+    fn onUseEntity(self, item: String, kind: String): Bool;
 }
 
 /// No-op base for `Tickable`. Override `onTick`.
 class TickBehavior impl Tickable {
-    fn onTick(n: Int) {
+
+    fn onTick(self, n: Int) {
     }
 }
 
 /// No-op base for `Interactable`. Override the use hooks you need.
 class UseBehavior impl Interactable {
-    fn interact(player: String, hand: String): Bool {
+
+    fn interact(self, player: String, hand: String): Bool {
         return true;
     }
 
-    fn onUseBlock(item: String, block: String, x: Int, y: Int, z: Int): Bool {
+    fn onUseBlock(self, item: String, block: String, x: Int, y: Int, z: Int): Bool {
         return true;
     }
 
-    fn onUseItem(item: String): Bool {
+    fn onUseItem(self, item: String): Bool {
         return true;
     }
 
-    fn onUseEntity(item: String, kind: String): Bool {
+    fn onUseEntity(self, item: String, kind: String): Bool {
         return true;
     }
 }

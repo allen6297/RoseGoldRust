@@ -282,6 +282,7 @@ fn blank_struct(name: &str, span: Span) -> StructDecl {
         field_types: Vec::new(),
         field_optional: Vec::new(),
         field_vis: Vec::new(),
+        field_leading_comments: Vec::new(),
         methods: Vec::new(),
         impl_traits: Vec::new(),
         signals: Vec::new(),
@@ -352,6 +353,24 @@ impl Parser {
         if !self.check(kind) {
             return false;
         }
+        self.i += 1;
+        true
+    }
+
+    /// Look at the next non-comment token without consuming comments.
+    fn check_ahead(&self, kind: Tok) -> bool {
+        let j = self.next_significant(self.i);
+        j < self.tokens.len() && self.tokens[j].kind == kind
+    }
+
+    /// Consume `kind` only when it is the next non-comment token.
+    /// Comments stay in place when the token does not match, so a following
+    /// statement can keep them.
+    fn match_ahead(&mut self, kind: Tok) -> bool {
+        if !self.check_ahead(kind) {
+            return false;
+        }
+        self.discard_comments();
         self.i += 1;
         true
     }
@@ -1176,10 +1195,10 @@ impl Parser {
         self.expect(Tok::LBrace, "expected '{'")?;
         expr.kids.push(self.parse_expr()?);
         self.expect(Tok::RBrace, "expected '}'")?;
-        if self.match_tok(Tok::Elif) {
+        if self.match_ahead(Tok::Elif) {
             let el = self.prev();
             expr.kids.push(self.parse_if_expr(&el)?);
-        } else if self.match_tok(Tok::Else) {
+        } else if self.match_ahead(Tok::Else) {
             self.expect(Tok::LBrace, "expected '{'")?;
             expr.kids.push(self.parse_expr()?);
             self.expect(Tok::RBrace, "expected '}'")?;
@@ -1227,10 +1246,10 @@ impl Parser {
         let mut stmt = Stmt::new(StmtKind::If, span);
         stmt.expr = Some(self.parse_expr()?);
         stmt.body = self.parse_block()?;
-        if self.match_tok(Tok::Elif) {
+        if self.match_ahead(Tok::Elif) {
             let el = self.prev();
             stmt.else_body.push(self.parse_if_at(el.span)?);
-        } else if self.match_tok(Tok::Else) {
+        } else if self.match_ahead(Tok::Else) {
             stmt.else_body = self.parse_block()?;
         }
         Ok(stmt)
@@ -1244,7 +1263,7 @@ impl Parser {
         if self.match_tok(Tok::Do) {
             let mut stmt = Stmt::new(StmtKind::Do, token.span);
             stmt.body = self.parse_block()?;
-            if self.match_tok(Tok::Catch) {
+            if self.match_ahead(Tok::Catch) {
                 stmt.name = self.expect(Tok::Identifier, "expected catch binding")?.text;
                 stmt.else_body = self.parse_block()?;
             }
@@ -1443,7 +1462,7 @@ impl Parser {
             stmt.arms.push(self.parse_match_arm()?);
         }
         self.expect(Tok::RBrace, "expected '}' after match arms")?;
-        self.match_tok(Tok::Semi);
+        self.match_ahead(Tok::Semi);
         Ok(stmt)
     }
 
@@ -1471,7 +1490,11 @@ impl Parser {
             }
         }
         self.expect(Tok::LBrace, "expected '{'")?;
-        while !self.check(Tok::RBrace) && !self.check(Tok::Eof) {
+        loop {
+            let leading = self.take_leading_comments();
+            if self.check(Tok::RBrace) || self.check(Tok::Eof) {
+                break;
+            }
             self.match_tok(Tok::Pub);
             let vname = self.expect(Tok::Identifier, "expected variant name")?;
             let mut variant = EnumVariant {
@@ -1479,6 +1502,7 @@ impl Parser {
                 field_names: Vec::new(),
                 field_types: Vec::new(),
                 arity: 0,
+                leading_comments: leading,
             };
             if self.match_tok(Tok::LParen) {
                 if !self.check(Tok::RParen) {
@@ -1879,6 +1903,7 @@ impl Parser {
     }
 
     fn parse_method(&mut self, trait_impl: bool) -> Result<FnDecl, ParseError> {
+        let leading = self.take_leading_comments();
         let mut prefix = MemberPrefix::default();
         self.parse_member_prefix(&mut prefix)?;
         self.reject_class_mods(prefix.is_abstract, prefix.is_final, "impl method");
@@ -1888,6 +1913,7 @@ impl Parser {
         self.reject_method_attrs(&prefix.attrs);
         let mut func = self.parse_fn(&prefix.attrs, true, false)?;
         func.vis = prefix.vis;
+        func.leading_comments = leading;
         bind_self(&mut func);
         Ok(func)
     }
@@ -1919,8 +1945,12 @@ impl Parser {
             }
         }
         self.expect(Tok::LBrace, "expected '{'")?;
-        while !self.check(Tok::RBrace) && !self.check(Tok::Eof) {
-            if let Err(_) = self.parse_struct_member(&mut decl, is_data, kind) {
+        loop {
+            let leading = self.take_leading_comments();
+            if self.check(Tok::RBrace) || self.check(Tok::Eof) {
+                break;
+            }
+            if let Err(_) = self.parse_struct_member(&mut decl, is_data, kind, leading) {
                 self.synchronize_stmt();
             }
         }
@@ -1933,6 +1963,7 @@ impl Parser {
         decl: &mut StructDecl,
         is_data: bool,
         kind: &str,
+        leading: Vec<String>,
     ) -> Result<(), ParseError> {
         let mut prefix = MemberPrefix::default();
         self.parse_member_prefix(&mut prefix)?;
@@ -1951,6 +1982,7 @@ impl Parser {
             self.reject_method_attrs(&prefix.attrs);
             let mut func = self.parse_fn(&prefix.attrs, true, false)?;
             func.vis = prefix.vis;
+            func.leading_comments = leading;
             bind_self(&mut func);
             self.check_method_name(&decl.fields, &decl.methods, &func.name);
             if decl.signals.iter().any(|sig| sig.name == func.name) {
@@ -1971,7 +2003,8 @@ impl Parser {
             if is_data {
                 self.error_note("data cannot declare signals");
             }
-            let sig = self.parse_signal()?;
+            let mut sig = self.parse_signal()?;
+            sig.leading_comments = leading;
             self.check_signal_decl(&decl.fields, &decl.methods, &decl.signals, &sig.name);
             if !is_data {
                 decl.signals.push(sig);
@@ -2011,6 +2044,7 @@ impl Parser {
         decl.field_types.push(ty);
         decl.field_optional.push(prefix.attrs.is_optional);
         decl.field_vis.push(prefix.vis);
+        decl.field_leading_comments.push(leading);
         Ok(())
     }
 
@@ -2031,7 +2065,14 @@ impl Parser {
             decl.type_name = first;
         }
         self.expect(Tok::LBrace, "expected '{'")?;
-        while !self.check(Tok::RBrace) && !self.check(Tok::Eof) {
+        loop {
+            let j = self.next_significant(self.i);
+            if j >= self.tokens.len()
+                || self.tokens[j].kind == Tok::Eof
+                || self.tokens[j].kind == Tok::RBrace
+            {
+                break;
+            }
             match self.parse_method(!decl.trait_name.is_empty()) {
                 Ok(func) => {
                     self.check_method_name(&[], &decl.methods, &func.name);
@@ -2055,6 +2096,7 @@ impl Parser {
             return_type: String::new(),
             throws_ex: false,
             span: fn_tok.span,
+            leading_comments: Vec::new(),
         };
         if !self.check(Tok::RParen) {
             loop {
@@ -2092,8 +2134,12 @@ impl Parser {
             span: trait_tok.span,
         };
         self.expect(Tok::LBrace, "expected '{'")?;
-        while !self.check(Tok::RBrace) && !self.check(Tok::Eof) {
-            if let Err(_) = self.parse_trait_item(&mut decl) {
+        loop {
+            let leading = self.take_leading_comments();
+            if self.check(Tok::RBrace) || self.check(Tok::Eof) {
+                break;
+            }
+            if let Err(_) = self.parse_trait_item(&mut decl, leading) {
                 self.synchronize_stmt();
             }
         }
@@ -2101,14 +2147,21 @@ impl Parser {
         Ok(decl)
     }
 
-    fn parse_trait_item(&mut self, decl: &mut TraitDecl) -> Result<(), ParseError> {
+    fn parse_trait_item(
+        &mut self,
+        decl: &mut TraitDecl,
+        leading: Vec<String>,
+    ) -> Result<(), ParseError> {
         self.match_tok(Tok::Pub);
         if self.check(Tok::Signal) {
-            decl.signals.push(self.parse_signal()?);
+            let mut sig = self.parse_signal()?;
+            sig.leading_comments = leading;
+            decl.signals.push(sig);
             return Ok(());
         }
         if self.check(Tok::Function) {
-            let method = self.parse_trait_method()?;
+            let mut method = self.parse_trait_method()?;
+            method.leading_comments = leading;
             if decl.methods.iter().any(|prev| prev.name == method.name) {
                 self.error_note(&format!("duplicate method '{}'", method.name));
             }
@@ -2118,6 +2171,7 @@ impl Parser {
         if self.check(Tok::Variable) || self.check(Tok::Constant) {
             self.error_note("traits cannot declare vars or consts");
             self.synchronize_stmt();
+            let _ = leading;
             return Ok(());
         }
         Err(self.error_here("expected fn signature or signal in trait"))
@@ -2131,6 +2185,7 @@ impl Parser {
             type_name: self.parse_optional_type()?,
             value: None,
             span: name.span,
+            leading_comments: Vec::new(),
         };
         self.expect(Tok::Eq, "expected '='")?;
         decl.value = Some(self.parse_expr()?);
@@ -2148,6 +2203,7 @@ impl Parser {
             param_types: Vec::new(),
             is_pub: true,
             span: sig_tok.span,
+            leading_comments: Vec::new(),
         };
         if !self.check(Tok::RParen) {
             loop {
@@ -2209,6 +2265,7 @@ impl Parser {
             registered,
             classes: Vec::new(),
             span: class_tok.span,
+            leading_comments: Vec::new(),
         };
         if self.match_tok(Tok::Extends) {
             decl.parent = self.parse_type()?;
@@ -2223,8 +2280,12 @@ impl Parser {
         }
         self.expect(Tok::LBrace, "expected '{'")?;
         let mut field_names = Vec::new();
-        while !self.check(Tok::RBrace) && !self.check(Tok::Eof) {
-            if let Err(_) = self.parse_class_item(&mut decl, &mut field_names) {
+        loop {
+            let leading = self.take_leading_comments();
+            if self.check(Tok::RBrace) || self.check(Tok::Eof) {
+                break;
+            }
+            if let Err(_) = self.parse_class_item(&mut decl, &mut field_names, leading) {
                 self.synchronize_stmt();
             }
         }
@@ -2314,6 +2375,7 @@ impl Parser {
         &mut self,
         decl: &mut ClassDecl,
         field_names: &mut Vec<String>,
+        leading: Vec<String>,
     ) -> Result<(), ParseError> {
         let mut prefix = MemberPrefix::default();
         self.parse_member_prefix(&mut prefix)?;
@@ -2331,7 +2393,8 @@ impl Parser {
             if prefix.vis != Vis::Pub {
                 self.error_note("const is public");
             }
-            let constant = self.parse_const_decl()?;
+            let mut constant = self.parse_const_decl()?;
+            constant.leading_comments = leading;
             if decl.consts.iter().any(|prev| prev.name == constant.name) {
                 self.error_note(&format!("duplicate const '{}'", constant.name));
             }
@@ -2373,13 +2436,21 @@ impl Parser {
                 type_params: self.parse_type_params()?,
                 trait_name: String::new(),
                 methods: Vec::new(),
+                leading_comments: leading,
             };
             block.trait_name = self.parse_type()?;
             if self.match_tok(Tok::For) {
                 self.error_note("impl inside a class is `impl Trait { … }` (no `for`)");
             }
             self.expect(Tok::LBrace, "expected '{' after trait name")?;
-            while !self.check(Tok::RBrace) && !self.check(Tok::Eof) {
+            loop {
+                let j = self.next_significant(self.i);
+                if j >= self.tokens.len()
+                    || self.tokens[j].kind == Tok::Eof
+                    || self.tokens[j].kind == Tok::RBrace
+                {
+                    break;
+                }
                 let func = self.parse_method(true)?;
                 self.check_method_name(field_names, &decl.methods, &func.name);
                 for existing in &decl.trait_impls {
@@ -2403,6 +2474,7 @@ impl Parser {
             func.is_final = prefix.is_final;
             func.is_static = prefix.is_static;
             func.vis = prefix.vis;
+            func.leading_comments = leading;
             if prefix.is_static && prefix.is_abstract {
                 self.error_note("static method cannot be abstract");
             }
@@ -2429,7 +2501,8 @@ impl Parser {
             if prefix.attrs.any() {
                 self.error_note("attributes cannot apply to signal");
             }
-            let sig = self.parse_signal()?;
+            let mut sig = self.parse_signal()?;
+            sig.leading_comments = leading;
             self.check_signal_decl(field_names, &decl.methods, &decl.signals, &sig.name);
             for block in &decl.trait_impls {
                 if block.methods.iter().any(|method| method.name == sig.name) {
@@ -2462,6 +2535,7 @@ impl Parser {
             nested.derives = prefix.attrs.derives.clone();
             nested.is_abstract = prefix.is_abstract;
             nested.is_final = prefix.is_final;
+            nested.leading_comments = leading;
             if prefix.saw_vis {
                 nested.is_pub = prefix.vis != Vis::Private;
             }
@@ -2503,6 +2577,7 @@ impl Parser {
             setter: None,
             getter: None,
             span: field_tok.span,
+            leading_comments: leading,
         };
         if self.match_tok(Tok::Eq) {
             field.has_default = true;

@@ -1,29 +1,27 @@
 trait Widget {
-    fn min_width(): Int;
-    fn height(w: Int): Int;
-    fn flex(): Int;
-    fn paint(win_id: Int, x: Int, y: Int, w: Int);
-    fn handle_click(lx: Int, ly: Int, w: Int, h: Int): Bool;
-    fn handle_right_click(lx: Int, ly: Int, w: Int, h: Int): Bool;
-    fn handle_key(code: Int, text: String): Bool;
-    fn handle_scroll(dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool;
-    fn clear_focus();
-    fn append_focusables(out: Array[Widget]);
-    fn focus_enter();
-    fn has_focus(): Bool;
-    fn hover_cursor(lx: Int, ly: Int, w: Int, h: Int): Int;
+    fn min_width(self): Int;
+    fn height(self, w: Int): Int;
+    fn flex(self): Int;
+    fn paint(self, win_id: Int, x: Int, y: Int, w: Int);
+    fn handle_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool;
+    fn handle_right_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool;
+    fn handle_key(self, code: Int, text: String): Bool;
+    fn handle_scroll(self, dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool;
+    fn clear_focus(self);
+    fn append_focusables(self, out: Array[Widget]);
+    fn focus_enter(self);
+    fn has_focus(self): Bool;
+    fn hover_cursor(self, lx: Int, ly: Int, w: Int, h: Int): Int;
 }
 
 trait LazyRows {
-    fn count(): Int;
-    fn row(i: Int): Widget;
+    fn count(self): Int;
+    fn row(self, i: Int): Widget;
 }
 
 class Style {
-    @optional
-    var fill: Color;
-    @optional
-    var ink: Color;
+    @optional var fill: Color;
+    @optional var ink: Color;
     var pad: Int = 0;
 }
 
@@ -31,11 +29,11 @@ class Pad impl Widget {
     var child: Widget;
     var amount: Int = 0;
 
-    fn min_width(): Int {
+    fn min_width(self): Int {
         return child.min_width() + amount * 2;
     }
 
-    fn height(w: Int): Int {
+    fn height(self, w: Int): Int {
         var inner = w - amount * 2;
         if (inner < 0) {
             inner = 0;
@@ -43,11 +41,11 @@ class Pad impl Widget {
         return child.height(inner) + amount * 2;
     }
 
-    fn flex(): Int {
+    fn flex(self): Int {
         return child.flex();
     }
 
-    fn paint(win_id: Int, x: Int, y: Int, w: Int) {
+    fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
         var inner = w - amount * 2;
         if (inner < 0) {
             inner = 0;
@@ -55,7 +53,7 @@ class Pad impl Widget {
         child.paint(win_id, x + amount, y + amount, inner);
     }
 
-    fn handle_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         if (lx < amount || ly < amount) {
             return false;
         }
@@ -73,7 +71,7 @@ class Pad impl Widget {
         return child.handle_click(lx - amount, ly - amount, inner_w, inner_h);
     }
 
-    fn handle_right_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_right_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         if (lx < amount || ly < amount) {
             return false;
         }
@@ -91,11 +89,11 @@ class Pad impl Widget {
         return child.handle_right_click(lx - amount, ly - amount, inner_w, inner_h);
     }
 
-    fn handle_key(code: Int, text: String): Bool {
+    fn handle_key(self, code: Int, text: String): Bool {
         return child.handle_key(code, text);
     }
 
-    fn handle_scroll(dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_scroll(self, dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
         if (lx < amount || ly < amount) {
             return false;
         }
@@ -113,23 +111,23 @@ class Pad impl Widget {
         return child.handle_scroll(dx, dy, lx - amount, ly - amount, inner_w, inner_h);
     }
 
-    fn clear_focus() {
+    fn clear_focus(self) {
         child.clear_focus();
     }
 
-    fn append_focusables(out: Array[Widget]) {
+    fn append_focusables(self, out: Array[Widget]) {
         child.append_focusables(out);
     }
 
-    fn focus_enter() {
+    fn focus_enter(self) {
         child.focus_enter();
     }
 
-    fn has_focus(): Bool {
+    fn has_focus(self): Bool {
         return child.has_focus();
     }
 
-    fn hover_cursor(lx: Int, ly: Int, w: Int, h: Int): Int {
+    fn hover_cursor(self, lx: Int, ly: Int, w: Int, h: Int): Int {
         var inner_w = w - amount * 2;
         var inner_h = h - amount * 2;
         if (inner_w < 0) {
@@ -146,56 +144,56 @@ class Backdrop impl Widget {
     var child: Widget;
     var color: Color = Color.Black;
 
-    fn min_width(): Int {
+    fn min_width(self): Int {
         return child.min_width();
     }
 
-    fn height(w: Int): Int {
+    fn height(self, w: Int): Int {
         return child.height(w);
     }
 
-    fn flex(): Int {
+    fn flex(self): Int {
         return child.flex();
     }
 
-    fn paint(win_id: Int, x: Int, y: Int, w: Int) {
+    fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
         __ui.fill(win_id, x, y, w, child.height(w), color.value());
         child.paint(win_id, x, y, w);
     }
 
-    fn handle_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return child.handle_click(lx, ly, w, h);
     }
 
-    fn handle_right_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_right_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return child.handle_right_click(lx, ly, w, h);
     }
 
-    fn handle_key(code: Int, text: String): Bool {
+    fn handle_key(self, code: Int, text: String): Bool {
         return child.handle_key(code, text);
     }
 
-    fn handle_scroll(dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_scroll(self, dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return child.handle_scroll(dx, dy, lx, ly, w, h);
     }
 
-    fn clear_focus() {
+    fn clear_focus(self) {
         child.clear_focus();
     }
 
-    fn append_focusables(out: Array[Widget]) {
+    fn append_focusables(self, out: Array[Widget]) {
         child.append_focusables(out);
     }
 
-    fn focus_enter() {
+    fn focus_enter(self) {
         child.focus_enter();
     }
 
-    fn has_focus(): Bool {
+    fn has_focus(self): Bool {
         return child.has_focus();
     }
 
-    fn hover_cursor(lx: Int, ly: Int, w: Int, h: Int): Int {
+    fn hover_cursor(self, lx: Int, ly: Int, w: Int, h: Int): Int {
         return child.hover_cursor(lx, ly, w, h);
     }
 }
@@ -292,7 +290,7 @@ fn paint_vscroll(win_id: Int, x: Int, y: Int, w: Int, vh: Int, offset: Int, cont
     var bw = sb_width();
     var tx = x + w - bw;
     fill_round(win_id, tx + 1, y + 1, bw - 2, vh - 2, 5, Color.Rgb(236, 236, 240).value());
-    var thumb = (vh * vh) / content_h;
+    var thumb = vh * vh / content_h;
     if (thumb < 24) {
         thumb = 24;
     }
@@ -302,7 +300,7 @@ fn paint_vscroll(win_id: Int, x: Int, y: Int, w: Int, vh: Int, offset: Int, cont
     var track = vh - 4 - thumb;
     var ty = y + 2;
     if (track > 0 && max > 0) {
-        ty = y + 2 + (offset * track) / max;
+        ty = y + 2 + offset * track / max;
     }
     fill_round(win_id, tx + 3, ty, bw - 6, thumb, 4, Color.Rgb(160, 160, 168).value());
 }
@@ -316,7 +314,7 @@ fn vscroll_offset_at(ly: Int, vh: Int, content_h: Int): Int {
     if (max <= 0 || vh < 1) {
         return 0;
     }
-    var thumb = (vh * vh) / content_h;
+    var thumb = vh * vh / content_h;
     if (thumb < 24) {
         thumb = 24;
     }
@@ -334,7 +332,7 @@ fn vscroll_offset_at(ly: Int, vh: Int, content_h: Int): Int {
     if (y > track) {
         y = track;
     }
-    return (y * max) / track;
+    return y * max / track;
 }
 
 fn wrap_lines(text: String, max_w: Int): Array[String] {
@@ -441,11 +439,11 @@ class PopupMenu {
     var select_fill: Color = Color.Rgb(200, 220, 255);
     signal chosen();
 
-    fn item_h(): Int {
+    fn item_h(self): Int {
         return control_height(28, 8);
     }
 
-    fn menu_w(): Int {
+    fn menu_w(self): Int {
         var mw = 120;
         var i = 0;
         while (i < len(items)) {
@@ -458,7 +456,7 @@ class PopupMenu {
         return mw;
     }
 
-    fn menu_h(): Int {
+    fn menu_h(self): Int {
         var n = len(items);
         if (n < 1) {
             return item_h();
@@ -466,7 +464,7 @@ class PopupMenu {
         return n * item_h();
     }
 
-    fn open_at(x: Int, y: Int) {
+    fn open_at(self, x: Int, y: Int) {
         at_x = x;
         at_y = y;
         open = true;
@@ -477,18 +475,18 @@ class PopupMenu {
         }
     }
 
-    fn dismiss() {
+    fn dismiss(self) {
         open = false;
     }
 
-    fn contains(mx: Int, my: Int): Bool {
+    fn contains(self, mx: Int, my: Int): Bool {
         if (!open) {
             return false;
         }
         return hit_test(mx - at_x, my - at_y, menu_w(), menu_h());
     }
 
-    fn paint(win_id: Int) {
+    fn paint(self, win_id: Int) {
         if (!open || len(items) < 1) {
             return;
         }
@@ -509,7 +507,7 @@ class PopupMenu {
         }
     }
 
-    fn handle_click(mx: Int, my: Int): Bool {
+    fn handle_click(self, mx: Int, my: Int): Bool {
         if (!open) {
             return false;
         }
@@ -527,7 +525,7 @@ class PopupMenu {
         return true;
     }
 
-    fn handle_key(code: Int, text: String): Bool {
+    fn handle_key(self, code: Int, text: String): Bool {
         if (!open) {
             return false;
         }
@@ -567,7 +565,7 @@ class PopupMenu {
         return false;
     }
 
-    fn hover_cursor(mx: Int, my: Int): Int {
+    fn hover_cursor(self, mx: Int, my: Int): Int {
         if (contains(mx, my)) {
             return 1;
         }
@@ -597,23 +595,23 @@ class Dialog {
     signal chosen();
     signal cancelled();
 
-    fn pad(): Int {
+    fn pad(self): Int {
         return 16;
     }
 
-    fn btn_h(): Int {
+    fn btn_h(self): Int {
         return control_height(32, 12);
     }
 
-    fn field_h(): Int {
+    fn field_h(self): Int {
         return control_height(28, 10);
     }
 
-    fn has_field(): Bool {
+    fn has_field(self): Bool {
         return len(field_placeholder) > 0;
     }
 
-    fn content_w(): Int {
+    fn content_w(self): Int {
         var w = panel_w - pad() * 2;
         if (w < 1) {
             return 1;
@@ -621,7 +619,7 @@ class Dialog {
         return w;
     }
 
-    fn btn_w(i: Int): Int {
+    fn btn_w(self, i: Int): Int {
         var tw = text_width(buttons[i]) + 24;
         if (tw < 72) {
             return 72;
@@ -629,7 +627,7 @@ class Dialog {
         return tw;
     }
 
-    fn layout(win_w: Int, win_h: Int) {
+    fn layout(self, win_w: Int, win_h: Int) {
         panel_w = 360;
         if (panel_w > win_w - 40) {
             panel_w = win_w - 40;
@@ -660,7 +658,7 @@ class Dialog {
         }
     }
 
-    fn open_centered(win_w: Int, win_h: Int) {
+    fn open_centered(self, win_w: Int, win_h: Int) {
         layout(win_w, win_h);
         open = true;
         selected = -1;
@@ -672,12 +670,12 @@ class Dialog {
         field_focused = has_field();
     }
 
-    fn dismiss() {
+    fn dismiss(self) {
         open = false;
         field_focused = false;
     }
 
-    fn choose(i: Int) {
+    fn choose(self, i: Int) {
         if (i < 0 || i >= len(buttons)) {
             return;
         }
@@ -687,18 +685,18 @@ class Dialog {
         chosen.emit();
     }
 
-    fn cancel() {
+    fn cancel(self) {
         selected = -1;
         open = false;
         field_focused = false;
         cancelled.emit();
     }
 
-    fn panel_contains(mx: Int, my: Int): Bool {
+    fn panel_contains(self, mx: Int, my: Int): Bool {
         return hit_test(mx - panel_x, my - panel_y, panel_w, panel_h);
     }
 
-    fn field_rect_y(): Int {
+    fn field_rect_y(self): Int {
         var y = panel_y + pad();
         if (len(title) > 0) {
             y = y + font_height() + 10;
@@ -709,11 +707,11 @@ class Dialog {
         return y;
     }
 
-    fn buttons_y(): Int {
+    fn buttons_y(self): Int {
         return panel_y + panel_h - pad() - btn_h();
     }
 
-    fn button_x(i: Int): Int {
+    fn button_x(self, i: Int): Int {
         var x = panel_x + panel_w - pad();
         var j = len(buttons) - 1;
         while (j >= i) {
@@ -726,7 +724,7 @@ class Dialog {
         return x;
     }
 
-    fn button_at(mx: Int, my: Int): Int {
+    fn button_at(self, mx: Int, my: Int): Int {
         var bi = 0;
         while (bi < len(buttons)) {
             if (hit_test(mx - button_x(bi), my - buttons_y(), btn_w(bi), btn_h())) {
@@ -737,7 +735,7 @@ class Dialog {
         return -1;
     }
 
-    fn paint(win_id: Int, win_w: Int, win_h: Int) {
+    fn paint(self, win_id: Int, win_w: Int, win_h: Int) {
         if (!open) {
             return;
         }
@@ -745,8 +743,7 @@ class Dialog {
         __ui.fill(win_id, 0, 0, win_w, win_h, scrim.value());
         var r = corner_r();
         fill_round(win_id, panel_x, panel_y, panel_w, panel_h, r, fill.value());
-        stroke_round(win_id, panel_x, panel_y, panel_w, panel_h, r,
-                     Color.Rgb(47, 111, 196).value());
+        stroke_round(win_id, panel_x, panel_y, panel_w, panel_h, r, Color.Rgb(47, 111, 196).value());
         var cw = content_w();
         var x = panel_x + pad();
         var y = panel_y + pad();
@@ -782,8 +779,7 @@ class Dialog {
             __ui.text(win_id, x + 8, ty, shown, col.value());
             if (field_focused && len(field_text) > 0) {
                 var cx = x + 8 + text_width(field_text) + 1;
-                __ui.fill(win_id, cx, y + (fh - font_height()) / 2, 1, font_height(),
-                          ink.value());
+                __ui.fill(win_id, cx, y + (fh - font_height()) / 2, 1, font_height(), ink.value());
             }
             y = y + fh + 12;
         }
@@ -809,12 +805,10 @@ class Dialog {
                 } elif (hot) {
                     bg = Color.Rgb(66, 133, 220);
                 }
-            } else {
-                if (hot && down) {
-                    bg = Color.Rgb(200, 200, 210);
-                } elif (hot) {
-                    bg = Color.Rgb(242, 242, 248);
-                }
+            } elif (hot && down) {
+                bg = Color.Rgb(200, 200, 210);
+            } elif (hot) {
+                bg = Color.Rgb(242, 242, 248);
             }
             fill_round(win_id, bx, by, bw, bh, r, bg.value());
             if (bi == btn_focus && !field_focused) {
@@ -828,7 +822,7 @@ class Dialog {
         }
     }
 
-    fn handle_click(mx: Int, my: Int, win_w: Int, win_h: Int): Bool {
+    fn handle_click(self, mx: Int, my: Int, win_w: Int, win_h: Int): Bool {
         if (!open) {
             return false;
         }
@@ -855,7 +849,7 @@ class Dialog {
         return true;
     }
 
-    fn handle_key(code: Int, text_in: String): Bool {
+    fn handle_key(self, code: Int, text_in: String): Bool {
         if (!open) {
             return false;
         }
@@ -901,12 +895,10 @@ class Dialog {
                 } else {
                     btn_focus = btn_focus - 1;
                 }
+            } elif (btn_focus >= len(buttons) - 1) {
+                btn_focus = 0;
             } else {
-                if (btn_focus >= len(buttons) - 1) {
-                    btn_focus = 0;
-                } else {
-                    btn_focus = btn_focus + 1;
-                }
+                btn_focus = btn_focus + 1;
             }
             return true;
         }
@@ -929,7 +921,7 @@ class Dialog {
         return true;
     }
 
-    fn hover_cursor(mx: Int, my: Int, win_w: Int, win_h: Int): Int {
+    fn hover_cursor(self, mx: Int, my: Int, win_w: Int, win_h: Int): Int {
         if (!open) {
             return 0;
         }
@@ -954,8 +946,7 @@ class Window {
     var height: Int = 600;
     var visible: Bool = true;
     var theme: Theme = Theme {};
-    @optional
-    var children: Array[Widget];
+    @optional var children: Array[Widget];
     var menus: Array[PopupMenu] = [];
     var dialogs: Array[Dialog] = [];
     var last_click_x: Int = 0;
@@ -966,27 +957,27 @@ class Window {
     var tip_on: Bool = false;
     var dirty: Bool = false;
 
-    fn mark_dirty() {
+    fn mark_dirty(self) {
         dirty = true;
     }
 
-    fn mark_clean() {
+    fn mark_clean(self) {
         dirty = false;
     }
 
-    fn clear_tip() {
+    fn clear_tip(self) {
         tip_on = false;
         tip_text = "";
     }
 
-    fn offer_tip(text: String, x: Int, y: Int) {
+    fn offer_tip(self, text: String, x: Int, y: Int) {
         tip_on = true;
         tip_text = text;
         tip_x = x;
         tip_y = y;
     }
 
-    fn paint_tip(win_id: Int) {
+    fn paint_tip(self, win_id: Int) {
         if (!tip_on || len(tip_text) == 0) {
             return;
         }
@@ -1013,15 +1004,17 @@ class Window {
         __ui.text(win_id, bx + pad, by + pad, tip_text, Color.White.value());
     }
 
-    fn bind_frame() {
-        __ui.set_frame(id, fn () { self.tick(); });
+    fn bind_frame(self) {
+        __ui.set_frame(id, fn () {
+            self.tick();
+        });
     }
 
-    fn root_widget(): Widget {
+    fn root_widget(self): Widget {
         return VStack { spacing: 8, children: children }.padding(12);
     }
 
-    fn dismiss_menus() {
+    fn dismiss_menus(self) {
         var i = 0;
         while (i < len(menus)) {
             menus[i].dismiss();
@@ -1030,7 +1023,7 @@ class Window {
         menus = [];
     }
 
-    fn dismiss_dialogs() {
+    fn dismiss_dialogs(self) {
         var i = 0;
         while (i < len(dialogs)) {
             dialogs[i].dismiss();
@@ -1039,7 +1032,7 @@ class Window {
         dialogs = [];
     }
 
-    fn show_menu(m: PopupMenu, x: Int, y: Int) {
+    fn show_menu(self, m: PopupMenu, x: Int, y: Int) {
         if (has_dialog()) {
             return;
         }
@@ -1064,59 +1057,47 @@ class Window {
         menus.push(m);
     }
 
-    fn show_menu_at_pointer(m: PopupMenu) {
+    fn show_menu_at_pointer(self, m: PopupMenu) {
         show_menu(m, last_click_x, last_click_y);
     }
 
-    fn has_menu(): Bool {
+    fn has_menu(self): Bool {
         return len(menus) > 0;
     }
 
-    fn show_dialog(d: Dialog) {
+    fn show_dialog(self, d: Dialog) {
         dismiss_menus();
         dismiss_dialogs();
         d.open_centered(width, height);
         dialogs.push(d);
     }
 
-    fn has_dialog(): Bool {
+    fn has_dialog(self): Bool {
         return len(dialogs) > 0;
     }
 
-    fn confirm(title: String, message: String, ok: String): Dialog {
-        var d = Dialog {
-            title: title,
-            message: message,
-            buttons: ["Cancel", ok]
-        };
+    fn confirm(self, title: String, message: String, ok: String): Dialog {
+        var d = Dialog { title: title, message: message, buttons: ["Cancel", ok] };
         show_dialog(d);
         return d;
     }
 
-    fn alert(title: String, message: String): Dialog {
-        var d = Dialog {
-            title: title,
-            message: message,
-            buttons: ["OK"]
-        };
+    fn alert(self, title: String, message: String): Dialog {
+        var d = Dialog { title: title, message: message, buttons: ["OK"] };
         show_dialog(d);
         return d;
     }
 
-    fn menu(items: Array[String]): PopupMenu {
+    fn menu(self, items: Array[String]): PopupMenu {
         return PopupMenu { items: items };
     }
 
-    fn request_close() {
+    fn request_close(self) {
         if (!dirty) {
             close();
             return;
         }
-        var d = Dialog {
-            title: "Close",
-            message: "Discard unsaved changes?",
-            buttons: ["Cancel", "Close"]
-        };
+        var d = Dialog { title: "Close", message: "Discard unsaved changes?", buttons: ["Cancel", "Close"] };
         d.chosen.connect(fn () {
             if (d.selected == 1) {
                 dirty = false;
@@ -1126,7 +1107,7 @@ class Window {
         show_dialog(d);
     }
 
-    fn show() throws {
+    fn show(self) throws {
         if (id == 0) {
             id = try __ui.open(title, width, height, visible);
             title = __ui.title(id);
@@ -1141,7 +1122,7 @@ class Window {
         tick();
     }
 
-    fn hide() {
+    fn hide(self) {
         visible = false;
         if (id == 0) {
             return;
@@ -1149,7 +1130,7 @@ class Window {
         __ui.hide(id);
     }
 
-    fn close() {
+    fn close(self) {
         if (id == 0) {
             return;
         }
@@ -1157,7 +1138,7 @@ class Window {
         id = 0;
     }
 
-    fn poll(): Bool {
+    fn poll(self): Bool {
         if (id == 0) {
             return false;
         }
@@ -1168,7 +1149,7 @@ class Window {
         return ok;
     }
 
-    async fn next_frame(): Bool {
+    async fn next_frame(self): Bool {
         if (id == 0) {
             return false;
         }
@@ -1179,21 +1160,21 @@ class Window {
         return ok;
     }
 
-    fn alive(): Bool {
+    fn alive(self): Bool {
         if (id == 0) {
             return false;
         }
         return __ui.alive(id);
     }
 
-    fn set_title(s: String) {
+    fn set_title(self, s: String) {
         title = s;
         if (id != 0) {
             __ui.set_title(id, s);
         }
     }
 
-    fn set_size(w: Int, h: Int) {
+    fn set_size(self, w: Int, h: Int) {
         width = w;
         height = h;
         if (id != 0) {
@@ -1204,13 +1185,13 @@ class Window {
         }
     }
 
-    fn add(w: Widget): Window {
+    fn add(self, w: Widget): Window {
         children.push(w);
         tick();
         return self;
     }
 
-    fn focus_step(back: Bool) {
+    fn focus_step(self, back: Bool) {
         if (len(children) == 0) {
             return;
         }
@@ -1236,18 +1217,16 @@ class Window {
             } else {
                 next = cur - 1;
             }
+        } elif (cur < 0 || cur >= n - 1) {
+            next = 0;
         } else {
-            if (cur < 0 || cur >= n - 1) {
-                next = 0;
-            } else {
-                next = cur + 1;
-            }
+            next = cur + 1;
         }
         root.clear_focus();
         xs[next].focus_enter();
     }
 
-    fn tick() {
+    fn tick(self) {
         if (id == 0) {
             return;
         }
@@ -1396,8 +1375,7 @@ class Window {
             } elif (len(menus) > 0) {
                 dismiss_menus();
             } else {
-                root.handle_scroll(__ui.scroll_dx(id), __ui.scroll_dy(id),
-                                   mx, my, width, rh);
+                root.handle_scroll(__ui.scroll_dx(id), __ui.scroll_dy(id), mx, my, width, rh);
             }
         }
         __ui.clear(id, theme.window_bg.value());
@@ -1426,7 +1404,7 @@ class Window {
         __ui.present(id);
     }
 
-    fn hover_at(x: Int, y: Int) {
+    fn hover_at(self, x: Int, y: Int) {
         if (id == 0) {
             return;
         }
@@ -1434,7 +1412,7 @@ class Window {
         tick();
     }
 
-    fn drag_to(x: Int, y: Int) {
+    fn drag_to(self, x: Int, y: Int) {
         if (id == 0) {
             return;
         }
@@ -1443,7 +1421,7 @@ class Window {
         tick();
     }
 
-    fn drag_end(x: Int, y: Int) {
+    fn drag_end(self, x: Int, y: Int) {
         if (id == 0) {
             return;
         }
@@ -1452,7 +1430,7 @@ class Window {
         tick();
     }
 
-    fn click_at(x: Int, y: Int) {
+    fn click_at(self, x: Int, y: Int) {
         if (id == 0) {
             return;
         }
@@ -1460,7 +1438,7 @@ class Window {
         tick();
     }
 
-    fn right_click_at(x: Int, y: Int) {
+    fn right_click_at(self, x: Int, y: Int) {
         if (id == 0) {
             return;
         }
@@ -1468,7 +1446,7 @@ class Window {
         tick();
     }
 
-    fn key_at(code: Int, text: String) {
+    fn key_at(self, code: Int, text: String) {
         if (id == 0) {
             return;
         }
@@ -1476,7 +1454,7 @@ class Window {
         tick();
     }
 
-    fn scroll_at(dx: Int, dy: Int, x: Int, y: Int) {
+    fn scroll_at(self, dx: Int, dy: Int, x: Int, y: Int) {
         if (id == 0) {
             return;
         }
@@ -1486,7 +1464,7 @@ class Window {
         tick();
     }
 
-    fn run() {
+    fn run(self) {
         while (alive()) {
             __ui.wait();
             poll();
@@ -1496,12 +1474,7 @@ class Window {
 
 fn open(title: String, width: Int, height: Int) throws: Window {
     var id = try __ui.open(title, width, height, true);
-    var w = Window {
-        id: id,
-        title: __ui.title(id),
-        width: __ui.width(id),
-        height: __ui.height(id)
-    };
+    var w = Window { id: id, title: __ui.title(id), width: __ui.width(id), height: __ui.height(id) };
     w.bind_frame();
     return w;
 }
@@ -1514,12 +1487,7 @@ fn open_theme(title: String, width: Int, height: Int, theme: Theme) throws: Wind
 
 fn open_hidden(title: String, width: Int, height: Int) throws: Window {
     var id = try __ui.open(title, width, height, false);
-    var w = Window {
-        id: id,
-        title: __ui.title(id),
-        width: __ui.width(id),
-        height: __ui.height(id)
-    };
+    var w = Window { id: id, title: __ui.title(id), width: __ui.width(id), height: __ui.height(id) };
     w.bind_frame();
     return w;
 }

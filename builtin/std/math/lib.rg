@@ -1,39 +1,39 @@
 fn abs(n: Int): Int {
-    if n < 0 {
+    if (n < 0) {
         return -n;
     }
     return n;
 }
 
 fn sign(n: Int): Int {
-    if n > 0 {
+    if (n > 0) {
         return 1;
     }
-    if n < 0 {
+    if (n < 0) {
         return -1;
     }
     return 0;
 }
 
 fn min(a: Int, b: Int): Int {
-    if a < b {
+    if (a < b) {
         return a;
     }
     return b;
 }
 
 fn max(a: Int, b: Int): Int {
-    if a > b {
+    if (a > b) {
         return a;
     }
     return b;
 }
 
 fn clamp(v: Int, lo: Int, hi: Int): Int {
-    if v < lo {
+    if (v < lo) {
         return lo;
     }
-    if v > hi {
+    if (v > hi) {
         return hi;
     }
     return v;
@@ -42,13 +42,13 @@ fn clamp(v: Int, lo: Int, hi: Int): Int {
 fn gcd(a: Int, b: Int): Int {
     var x = a;
     var y = b;
-    if x < 0 {
+    if (x < 0) {
         x = -x;
     }
-    if y < 0 {
+    if (y < 0) {
         y = -y;
     }
-    while y != 0 {
+    while (y != 0) {
         var t = y;
         y = x % y;
         x = t;
@@ -110,17 +110,17 @@ fn lerp(a: Float, b: Float, t: Float): Float {
 
 fn move_toward(current: Float, target: Float, delta: Float): Float {
     var step = delta;
-    if step < 0 {
+    if (step < 0) {
         step = -step;
     }
     var d = target - current;
-    if d < 0 {
+    if (d < 0) {
         d = -d;
     }
-    if d <= step {
+    if (d <= step) {
         return target;
     }
-    if target > current {
+    if (target > current) {
         return current + step;
     }
     return current - step;

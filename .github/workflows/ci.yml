@@ -48,6 +48,19 @@ jobs:
       - name: build rg
         run: cargo build -p rosegold-cli
 
+      - name: rg fmt --check
+        shell: bash
+        run: |
+          set -euo pipefail
+          RG=./target/debug/rg
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            RG=./target/debug/rg.exe
+          fi
+          "$RG" fmt --check builtin
+          "$RG" fmt --check tests/pass
+          "$RG" fmt --check examples
+          "$RG" fmt --check godot/demo
+
       - name: CLI examples
         shell: bash
         run: |
@@ -59,8 +72,6 @@ jobs:
           "$RG" run examples/hello.rg
           "$RG" test examples
           "$RG" test tests
-          "$RG" fmt --check examples
-          "$RG" fmt --check godot/demo
 
       - name: LLVM conformance
         if: runner.os == 'Linux'
