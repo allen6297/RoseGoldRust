@@ -51,10 +51,16 @@ fn rel(path: &Path) -> String {
         .replace('\\', "/")
 }
 
+fn normalize_stdout(text: &str) -> String {
+    text.replace("\r\n", "\n")
+}
+
 fn assert_llvm_parity(path: &Path) {
     let shown = rel(path);
     let (ic, interp, ierr) = rg(&["run", &shown]);
     let (lc, llvm, lerr) = rg(&["llvm", "--run", &shown]);
+    let interp = normalize_stdout(&interp);
+    let llvm = normalize_stdout(&llvm);
     assert_eq!(
         ic, 0,
         "{shown}: interpreter failed\nstdout:\n{interp}\nstderr:\n{ierr}"
@@ -99,6 +105,7 @@ fn llvm_examples_match_interpreter() {
         assert_llvm_parity(&repo_root().join(rel));
     }
     let (code, stdout, stderr) = rg(&["llvm", "--test", "--run", "examples/tests.rg"]);
+    let stdout = normalize_stdout(&stdout);
     assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
     assert!(stdout.contains("ok add"), "{stdout}");
     assert!(stdout.contains("tests passed"), "{stdout}");
