@@ -50,7 +50,7 @@ fn value(c: Color): Int {
             return r * 65536 + g * 256 + b;
         }
         Argb(a, r, g, b) {
-            return a * 65536 + r * 256 + g * 256 + b;
+            return r * 65536 + g * 256 + b;
         }
     }
     return 0;
