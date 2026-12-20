@@ -107,13 +107,22 @@ jobs:
           else
             clang -std=c11 -Wall -Wextra -Werror -shared -fPIC -I godot/include -o "$HOST.check" godot/src/rosegold_language.c -ldl
           fi
-          if command -v llvm-nm >/dev/null 2>&1; then
-            llvm-nm --defined-only "$HOST" | grep -q "rosegold_library_init"
-            llvm-nm --defined-only "$HOST.check" | grep -q "rosegold_library_init"
-          elif command -v nm >/dev/null 2>&1; then
-            nm -D "$HOST" | grep -q "rosegold_library_init"
-            nm -D "$HOST.check" | grep -q "rosegold_library_init"
-          else
-            echo "nm or llvm-nm is required to verify rosegold_library_init" >&2
-            exit 1
-          fi
+          has_entry() {
+            local lib="$1"
+            if command -v llvm-objdump >/dev/null 2>&1 && llvm-objdump -p "$lib" | grep -q "rosegold_library_init"; then
+              return 0
+            fi
+            if command -v llvm-nm >/dev/null 2>&1 && llvm-nm --defined-only "$lib" | grep -q "rosegold_library_init"; then
+              return 0
+            fi
+            if command -v nm >/dev/null 2>&1 && nm -D "$lib" | grep -q "rosegold_library_init"; then
+              return 0
+            fi
+            if command -v dumpbin >/dev/null 2>&1 && dumpbin /exports "$lib" | grep -q "rosegold_library_init"; then
+              return 0
+            fi
+            echo "rosegold_library_init not found in $lib" >&2
+            return 1
+          }
+          has_entry "$HOST"
+          has_entry "$HOST.check"

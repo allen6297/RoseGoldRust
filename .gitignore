@@ -20,6 +20,7 @@ godot/demo/bin/
 *.so
 *.exe
 *.pdb
+*.exp
 
 # Secrets / credentials (never invent values — just ignore patterns)
 .env
