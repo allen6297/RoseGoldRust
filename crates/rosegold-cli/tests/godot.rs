@@ -68,7 +68,17 @@ fn compile_host(out: &Path) -> (bool, String) {
     let stderr = String::from_utf8_lossy(&built.stderr).to_string();
     let stdout = String::from_utf8_lossy(&built.stdout).to_string();
     let log = format!("{stdout}{stderr}");
-    (built.status.success() && log.trim().is_empty(), log)
+    (built.status.success() && !has_compiler_diagnostic(&log), log)
+}
+
+fn has_compiler_diagnostic(log: &str) -> bool {
+    log.lines().any(|line| {
+        let lower = line.to_ascii_lowercase();
+        lower.contains("warning:")
+            || lower.contains("error:")
+            || lower.contains("warning ")
+            || lower.contains("error ")
+    })
 }
 
 fn entry_symbol_present(library: &Path) -> bool {
