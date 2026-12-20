@@ -121,6 +121,42 @@ pub fn check_interpreted(mut program: Program, file: &str) -> (Checker, Vec<Diag
     (checker, diags)
 }
 
+pub const REPL_FN: &str = "__rg_repl";
+
+/// Session declaration check plus optional REPL statements bound to `globals`.
+/// Returns the checker, expanded REPL statements, and diagnostics.
+pub fn check_interpreted_repl(
+    mut program: Program,
+    file: &str,
+    globals: &[(String, String, bool)],
+    stmts: &[rosegold_syntax::Stmt],
+) -> (Checker, Vec<rosegold_syntax::Stmt>, Vec<Diagnostic>) {
+    if !stmts.is_empty() {
+        let mut func = rosegold_syntax::FnDecl::new(REPL_FN, rosegold_syntax::Span::new(1, 1, 0));
+        func.body = stmts.to_vec();
+        func.file = file.to_string();
+        program.push(
+            rosegold_syntax::Decl::Fn(func),
+            Vec::new(),
+        );
+    }
+    let expanded = crate::expand::expand(&mut program, file);
+    let checker = Checker::new(program, file, expanded);
+    checker.ingest(false);
+    let expanded_stmts = crate::typecheck::run_with_repl(&checker, globals);
+    let diags = checker.diags.borrow().clone();
+    (checker, expanded_stmts, diags)
+}
+
+/// Infer the type of `expr` with session declarations and REPL globals.
+pub fn infer_repl_expr(
+    checker: &Checker,
+    globals: &[(String, String, bool)],
+    expr: &rosegold_syntax::Expr,
+) -> String {
+    crate::typecheck::infer_repl_expr(checker, globals, expr)
+}
+
 impl Checker {
     fn new(program: Program, file: &str, diags: Vec<Diagnostic>) -> Self {
         Self {
@@ -159,6 +195,11 @@ impl Checker {
     }
 
     fn run(&self, godot: bool) {
+        self.ingest(godot);
+        crate::typecheck::run(self);
+    }
+
+    fn ingest(&self, godot: bool) {
         self.ingest_entry();
         if godot {
             self.load_module("godot", &self.file.clone(), 1, 1, true, true);
@@ -173,7 +214,6 @@ impl Checker {
         self.check_abstract_final();
         self.bind_trait_signals();
         self.check_constexpr_fns();
-        crate::typecheck::run(self);
     }
 
     pub fn record_diag(&self, kind: &str, at_file: &str, line: u32, col: u32, msg: &str) {

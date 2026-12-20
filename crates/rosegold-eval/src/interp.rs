@@ -563,7 +563,7 @@ fn fail_code(message: &str) -> Outcome {
     }
 }
 
-fn first_error(diags: &[rosegold_syntax::Diagnostic]) -> Option<&rosegold_syntax::Diagnostic> {
+pub(crate) fn first_error(diags: &[rosegold_syntax::Diagnostic]) -> Option<&rosegold_syntax::Diagnostic> {
     diags.iter().find(|d| d.severity == "error")
 }
 
@@ -578,7 +578,7 @@ fn located_throw(fallback: &str, file: &str, line: u32, col: u32, value: &Value)
     )
 }
 
-fn located(kind: &str, file: &str, line: u32, col: u32, msg: &str) -> String {
+pub(crate) fn located(kind: &str, file: &str, line: u32, col: u32, msg: &str) -> String {
     let mut s = kind.to_string();
     if !file.is_empty() {
         s.push_str(" in ");
@@ -910,7 +910,7 @@ fn format_with(fmt: &str, args: &[String]) -> Result<String, String> {
 }
 
 impl Interp {
-    fn new(checker: Checker, argv: &[String]) -> Self {
+    pub(crate) fn new(checker: Checker, argv: &[String]) -> Self {
         let file = checker.file.clone();
         let mut argv = argv.to_vec();
         if argv.is_empty() && !file.is_empty() {
@@ -958,6 +958,78 @@ impl Interp {
             clone_depth: 0,
             eq_seen: HashSet::new(),
             eq_depth: 0,
+        }
+    }
+
+    pub(crate) fn reload_checker(&mut self, checker: Checker) {
+        self.file = checker.file.clone();
+        self.fns = checker.fns.borrow().clone();
+        self.compiled = compile::attach(&checker);
+        for sig in checker.signal_arity.borrow().keys() {
+            self.listeners.entry(sig.clone()).or_default();
+        }
+        self.checker = checker;
+    }
+
+    pub(crate) fn snapshot_globals(&self) -> HashMap<String, Binding> {
+        self.env.first().cloned().unwrap_or_default()
+    }
+
+    pub(crate) fn restore_globals(&mut self, globals: HashMap<String, Binding>) {
+        if let Some(frame) = self.env.first_mut() {
+            *frame = globals;
+        }
+        self.loop_depth = 0;
+        self.call_depth = 0;
+        self.calls.clear();
+    }
+
+    pub(crate) fn take_out(&mut self) -> String {
+        std::mem::take(&mut self.out)
+    }
+
+    pub(crate) fn exec_repl_stmt(
+        &mut self,
+        stmt: &rosegold_syntax::Stmt,
+    ) -> Result<Option<Value>, Halt> {
+        match stmt.kind {
+            rosegold_syntax::StmtKind::Expr => {
+                if let Some(expr) = &stmt.expr {
+                    let value = self.eval(expr)?;
+                    self.flush_deferred()?;
+                    self.drain_event_loop()?;
+                    return Ok(Some(value));
+                }
+                Ok(Some(Value::Void))
+            }
+            _ => match self.exec_stmt(stmt)? {
+                Flow::Throw(value, line, col) => Err(Halt::Throw {
+                    value,
+                    line,
+                    col,
+                    file: self.file.clone(),
+                }),
+                Flow::Return(_) | Flow::Next => Ok(None),
+                Flow::Break => {
+                    Err(self.runtime("break outside loop", stmt.span.line, stmt.span.col))
+                }
+                Flow::Continue => {
+                    Err(self.runtime("continue outside loop", stmt.span.line, stmt.span.col))
+                }
+            },
+        }
+    }
+
+    pub(crate) fn display_value(
+        &mut self,
+        value: &Value,
+        line: u32,
+        col: u32,
+    ) -> Result<String, Halt> {
+        if self.has_debug(value) {
+            self.call_debug(value, line, col)
+        } else {
+            Ok(value.to_print())
         }
     }
 

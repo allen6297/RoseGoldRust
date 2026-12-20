@@ -8,8 +8,8 @@ mod types;
 mod unused;
 
 pub use checker::{
-    check_interpreted, check_owned, godot_project, Checker, EnumRc, FieldHit, FnRc, LoadedMod,
-    ModRc, StructRc, TraitRc,
+    check_interpreted, check_interpreted_repl, check_owned, godot_project, infer_repl_expr, Checker,
+    EnumRc, FieldHit, FnRc, LoadedMod, ModRc, StructRc, TraitRc, REPL_FN,
 };
 pub use json::{parse as parse_json, stringify as stringify_json, Value as JsonValue};
 pub use project::{Project, PROJECT_FILE};

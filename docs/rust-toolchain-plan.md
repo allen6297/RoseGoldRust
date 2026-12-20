@@ -1,6 +1,6 @@
 # RoseGold Rust toolchain
 
-This repository is the RoseGold toolchain: parser, checker, interpreter, LLVM backend, language service, and `rg` CLI. Current build and test commands are in the root `README.md`. RoseGoldJava remains an optional language oracle when `ROSEGOLD_JAVA` (or a sibling `RoseGoldJava` checkout) is present.
+This repository is the RoseGold toolchain: parser, checker, interpreter, LLVM backend, language service, and `rg` CLI (`run`, `repl`, `check`, `test`, `fmt`). Current build and test commands are in the root `README.md`. RoseGoldJava remains an optional language oracle when `ROSEGOLD_JAVA` (or a sibling `RoseGoldJava` checkout) is present.
 
 ## What the language is
 

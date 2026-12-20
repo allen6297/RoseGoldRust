@@ -23,22 +23,25 @@ impl BoundHit {
 }
 
 pub fn run(env: &Checker) {
-    let mut tc = TypeChecker {
-        env,
-        scopes: Vec::new(),
-        current_return: String::new(),
-        current_self: String::new(),
-        current_super: String::new(),
-        current_throws: false,
-        current_async: false,
-        in_try: false,
-        throwing_try: false,
-        generic_params: HashSet::new(),
-        generic_bounds: HashMap::new(),
-        loop_depth: 0,
-        current_file: String::new(),
-    };
+    let mut tc = TypeChecker::new(env);
     tc.run_all();
+}
+
+pub fn run_with_repl(env: &Checker, globals: &[(String, String, bool)]) -> Vec<Stmt> {
+    let mut tc = TypeChecker::new(env);
+    tc.run_all();
+    tc.check_repl_body(globals)
+}
+
+pub fn infer_repl_expr(
+    env: &Checker,
+    globals: &[(String, String, bool)],
+    expr: &Expr,
+) -> String {
+    let mut tc = TypeChecker::new(env);
+    tc.bind_repl_globals(globals);
+    tc.walk_expr(expr);
+    tc.infer(expr)
 }
 
 struct TypeChecker<'a> {
@@ -55,6 +58,69 @@ struct TypeChecker<'a> {
     generic_bounds: HashMap<String, Vec<String>>,
     loop_depth: i32,
     current_file: String,
+    repl_consts: HashSet<String>,
+}
+
+impl<'a> TypeChecker<'a> {
+    fn new(env: &'a Checker) -> Self {
+        Self {
+            env,
+            scopes: Vec::new(),
+            current_return: String::new(),
+            current_self: String::new(),
+            current_super: String::new(),
+            current_throws: false,
+            current_async: false,
+            in_try: false,
+            throwing_try: false,
+            generic_params: HashSet::new(),
+            generic_bounds: HashMap::new(),
+            loop_depth: 0,
+            current_file: String::new(),
+            repl_consts: HashSet::new(),
+        }
+    }
+
+    fn bind_repl_globals(&mut self, globals: &[(String, String, bool)]) {
+        self.scopes.clear();
+        self.repl_consts.clear();
+        let mut scope = HashMap::new();
+        for (name, ty, is_const) in globals {
+            scope.insert(name.clone(), ty.clone());
+            if *is_const {
+                self.repl_consts.insert(name.clone());
+            }
+        }
+        self.scopes.push(scope);
+    }
+
+    fn check_repl_body(&mut self, globals: &[(String, String, bool)]) -> Vec<Stmt> {
+        let Some(mut func) = self
+            .env
+            .program
+            .fns
+            .iter()
+            .find(|f| f.name == crate::checker::REPL_FN)
+            .cloned()
+        else {
+            return Vec::new();
+        };
+        self.bind_repl_globals(globals);
+        let prev_ret = self.current_return.clone();
+        self.current_return = String::new();
+        self.walk_block(&mut func.body);
+        self.current_return = prev_ret;
+        self.scopes.clear();
+        self.repl_consts.clear();
+        func.body
+    }
+
+    fn repl_const_shadowed(&self, name: &str) -> bool {
+        self.scopes
+            .iter()
+            .skip(1)
+            .any(|scope| scope.contains_key(name))
+    }
 }
 
 impl<'a> TypeChecker<'a> {
@@ -3488,6 +3554,14 @@ impl<'a> TypeChecker<'a> {
                     );
                     return;
                 }
+                if self.repl_consts.contains(&stmt.name) && !self.repl_const_shadowed(&stmt.name) {
+                    self.fail(
+                        stmt.span.line,
+                        stmt.span.col,
+                        &format!("cannot assign to const '{}'", stmt.name),
+                    );
+                    return;
+                }
                 if !self.is_local(&stmt.name) && !self.current_self.is_empty() {
                     let found = self.env.lookup_field(&self.current_self, &stmt.name);
                     if !found.defined_on.is_empty() {
@@ -4046,6 +4120,9 @@ impl<'a> TypeChecker<'a> {
         }
         let mut fns = self.env.program.fns.clone();
         for func in &mut fns {
+            if func.name == crate::checker::REPL_FN {
+                continue;
+            }
             self.check_fn(func, "");
             self.store_checked_fn(func);
         }
