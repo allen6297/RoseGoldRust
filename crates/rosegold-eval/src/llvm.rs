@@ -3651,6 +3651,9 @@ fn build_rose_host() -> Result<PathBuf, String> {
     fs::write(dir.join("rosegold_rg_path.h"), header).map_err(|err| err.to_string())?;
     let mut cmd = Command::new(&clang);
     cmd.arg("-std=c11")
+        .arg("-Wall")
+        .arg("-Wextra")
+        .arg("-Werror")
         .arg("-O0")
         .arg("-g")
         .arg("-shared")
@@ -3682,6 +3685,78 @@ fn build_rose_host() -> Result<PathBuf, String> {
     Ok(out)
 }
 
+/// Build the C11 GDExtension host (`godot/src/rosegold_language.c`) as a shared library.
+pub fn build_godot_host() -> Result<PathBuf, String> {
+    build_rose_host()
+}
+
+/// Copy the built host library into `bin_dir` using the platform GDExtension name.
+pub fn install_godot_host(bin_dir: &Path) -> Result<PathBuf, String> {
+    let host = build_rose_host()?;
+    fs::create_dir_all(bin_dir).map_err(|err| err.to_string())?;
+    let dest = bin_dir.join(host_library_name());
+    fs::copy(&host, &dest).map_err(|err| err.to_string())?;
+    Ok(dest)
+}
+
+/// Directory that contains `project.godot` for `script`, walking up to 8 parents.
+pub fn godot_project_dir(script: &Path) -> Option<PathBuf> {
+    let mut dir = if script.is_dir() {
+        script.to_path_buf()
+    } else {
+        script.parent()?.to_path_buf()
+    };
+    for _ in 0..8 {
+        if dir.join("project.godot").is_file() {
+            return Some(dir);
+        }
+        if !dir.pop() {
+            break;
+        }
+    }
+    None
+}
+
+/// Start Godot on an existing project directory.
+pub fn launch_godot_project(project: &Path, extra: &[String]) -> Native {
+    let Some(exe) = find_godot() else {
+        return Native {
+            ok: false,
+            exit_code: 1,
+            stdout: format!("{}\n", project.display()),
+            message: "Godot is not installed or not on PATH".to_string(),
+        };
+    };
+    let mut cmd = Command::new(&exe);
+    cmd.arg("--path").arg(project).args(extra).current_dir(project);
+    let mut text = format!("{} --path {}\n", exe.display(), project.display());
+    match cmd.output() {
+        Ok(out) => {
+            text.push_str(&String::from_utf8_lossy(&out.stdout));
+            let err = String::from_utf8_lossy(&out.stderr);
+            if !err.is_empty() {
+                if !text.ends_with('\n') {
+                    text.push('\n');
+                }
+                text.push_str(&err);
+            }
+            let code = out.status.code().unwrap_or(1);
+            Native {
+                ok: out.status.success(),
+                exit_code: code,
+                stdout: text,
+                message: String::new(),
+            }
+        }
+        Err(err) => Native {
+            ok: false,
+            exit_code: 1,
+            stdout: text,
+            message: err.to_string(),
+        },
+    }
+}
+
 fn host_stamp(src: &Path, clang: &Path, compiler: Option<&Path>) -> String {
     let mut hash: u64 = 0xcbf29ce484222325;
     let mix = |hash: &mut u64, bytes: &[u8]| {
@@ -3690,6 +3765,7 @@ fn host_stamp(src: &Path, clang: &Path, compiler: Option<&Path>) -> String {
             *hash = hash.wrapping_mul(0x100000001b3);
         }
     };
+    mix(&mut hash, b"c11-werror");
     mix(&mut hash, src.to_string_lossy().as_bytes());
     if let Ok(meta) = fs::metadata(src) {
         mix(&mut hash, &meta.len().to_le_bytes());
@@ -3975,7 +4051,7 @@ fn run_cache() -> Result<PathBuf, String> {
         PathBuf::from(".").join(".rosegold").join("run")
     };
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir)
+    Ok(absolute(&dir))
 }
 
 #[cfg(test)]

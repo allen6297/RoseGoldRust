@@ -13,6 +13,7 @@ RoseGold is a small statically checked language in `.rg` files. This repository 
 | `crates/rosegold-cli` | `rg` binary |
 | `builtin/std` | Standard library, including `std` (`UUID`) and TerraLite APIs |
 | `native/` | C runtime linked by `rg llvm --link` / `--run` |
+| `godot/` | Godot 4 GDExtension host and `godot/demo` project |
 | `examples/` | In-repo samples (`project.json`, `hello.rg`) |
 | `tests/pass`, `tests/fail` | In-repo conformance suite (`cargo test --workspace`, `rg test tests`) |
 | `vscode/` | TextMate grammar and editor config |
@@ -37,7 +38,9 @@ Optional sibling checkouts:
 
 If those directories are absent, the matching tests skip. The Windows sibling paths `C:\CODE\RoseGoldJava` and `C:\CODE\TerraLite` are still used when they exist.
 
-`rg llvm --run` needs `clang` on `PATH`. The LLVM backend lowers the in-repo `tests/pass` suite and the `examples/` programs other than `examples/ffi`, including control flow, closures, f-strings, collections, structs/classes/enums, `match`/`switch`, `try`/`throw`/`catch`, macros (`print!`, `assert!`, `vec!`, `@derive`), and the standard library. `extern` FFI stays on the interpreter.
+`rg llvm --run` and `rg godot` need `clang` on `PATH`. The LLVM backend lowers the in-repo `tests/pass` suite and the `examples/` programs other than `examples/ffi`, including control flow, closures, f-strings, collections, structs/classes/enums, `match`/`switch`, `try`/`throw`/`catch`, macros (`print!`, `assert!`, `vec!`, `@derive`), and the standard library. `extern` FFI stays on the interpreter.
+
+Open `godot/demo` in Godot 4.4+ after `rg godot godot/demo/player.rg`. See `godot/README.md`.
 
 `extern` FFI returns structs by value on Windows x64 and Linux (System V AMD64). A 2-slot struct uses the platform ABI: a hidden result pointer on Windows, and register pairs on Linux. Larger aggregates use a hidden result pointer on both.
 
@@ -55,6 +58,7 @@ rg new [dir]
 rg new module <name>
 rg ide
 rg llvm --run [file] [args...]
+rg godot [file] [-o out]
 rg version
 ```
 
@@ -69,5 +73,6 @@ rg test examples
 rg test tests
 rg llvm --run examples/hello.rg
 rg llvm --run tests/pass/macros.rg
+rg godot godot/demo/player.rg
 rg fmt --check examples
 ```

@@ -5,6 +5,11 @@
 # LLVM link cache
 .rosegold/
 
+# Godot editor cache (keep the demo extension list)
+godot/demo/.godot/*
+!godot/demo/.godot/extension_list.cfg
+godot/demo/bin/
+
 # Build / native artifacts
 *.o
 *.obj

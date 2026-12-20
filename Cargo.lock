@@ -289,6 +289,7 @@ dependencies = [
 name = "rosegold-cli"
 version = "0.1.0"
 dependencies = [
+ "libloading",
  "rosegold-check",
  "rosegold-eval",
  "rosegold-ide",

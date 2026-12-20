@@ -22,14 +22,24 @@ jobs:
         run: cargo check --workspace --all-targets
 
       - name: install clang
-        if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
-          if ! command -v clang >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y clang
+          if command -v clang >/dev/null 2>&1; then
+            clang --version
+            exit 0
           fi
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            if [ -x "/c/Program Files/LLVM/bin/clang.exe" ]; then
+              echo "/c/Program Files/LLVM/bin" >> "$GITHUB_PATH"
+              "/c/Program Files/LLVM/bin/clang.exe" --version
+              exit 0
+            fi
+            echo "clang is required for the Godot GDExtension build" >&2
+            exit 1
+          fi
+          sudo apt-get update
+          sudo apt-get install -y clang
           clang --version
 
       - name: cargo test
@@ -50,8 +60,9 @@ jobs:
           "$RG" test examples
           "$RG" test tests
           "$RG" fmt --check examples
+          "$RG" fmt --check godot/demo
 
-      - name: LLVM conformance and Godot host
+      - name: LLVM conformance
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -68,5 +79,41 @@ jobs:
           for f in tests/pass/*.rg; do
             "$RG" llvm --run "$f"
           done
-          clang -std=c11 -c godot/src/rosegold_language.c -I godot/include -o /tmp/rosegold_language.o
           clang -std=c11 -c native/runtime.c -I native -o /tmp/runtime.o
+
+      - name: Godot GDExtension demo
+        shell: bash
+        run: |
+          set -euo pipefail
+          RG=./target/debug/rg
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            RG=./target/debug/rg.exe
+            if ! command -v clang >/dev/null 2>&1 && [ -x "/c/Program Files/LLVM/bin/clang.exe" ]; then
+              export PATH="/c/Program Files/LLVM/bin:$PATH"
+            fi
+          fi
+          OUT="${RUNNER_TEMP:-/tmp}/rg-godot-player"
+          "$RG" godot godot/demo/player.rg -o "$OUT"
+          HOST=godot/demo/bin/rosegold_godot.so
+          LIB="$OUT.so"
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            HOST=godot/demo/bin/rosegold_godot.dll
+            LIB="$OUT.dll"
+          fi
+          test -f "$HOST"
+          test -f "$LIB"
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            clang -std=c11 -Wall -Wextra -Werror -shared -I godot/include -o "$HOST.check" godot/src/rosegold_language.c
+          else
+            clang -std=c11 -Wall -Wextra -Werror -shared -fPIC -I godot/include -o "$HOST.check" godot/src/rosegold_language.c -ldl
+          fi
+          if command -v llvm-nm >/dev/null 2>&1; then
+            llvm-nm --defined-only "$HOST" | grep -q "rosegold_library_init"
+            llvm-nm --defined-only "$HOST.check" | grep -q "rosegold_library_init"
+          elif command -v nm >/dev/null 2>&1; then
+            nm -D "$HOST" | grep -q "rosegold_library_init"
+            nm -D "$HOST.check" | grep -q "rosegold_library_init"
+          else
+            echo "nm or llvm-nm is required to verify rosegold_library_init" >&2
+            exit 1
+          fi

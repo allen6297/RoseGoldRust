@@ -2,7 +2,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use rosegold_check::{check_owned, check_source};
-use rosegold_eval::{dump_ir, emit_llvm, link_godot, link_native, open_godot, run_file, Outcome};
+use rosegold_eval::{
+    dump_ir, emit_llvm, godot_project_dir, install_godot_host, launch_godot_project, link_godot,
+    link_native, open_godot, run_file, Outcome,
+};
 use rosegold_syntax::Diagnostic;
 
 use crate::format::{self, list_rg_files, Options};
@@ -57,12 +60,15 @@ pub fn execute(args: &[String], cwd: &Path, stdin: &str) -> i32 {
     if is_command(cmd, "llvm") {
         return llvm_program(rest, cwd);
     }
+    if is_command(cmd, "godot") {
+        return godot_program(rest, cwd);
+    }
     if is_command(cmd, "version") {
         println!("version : {VERSION}");
         return 0;
     }
     eprintln!("Unknown command: {cmd}");
-    eprintln!("Commands: check, run, repl, test, fmt, new, ide, ir, llvm, version, help");
+    eprintln!("Commands: check, run, repl, test, fmt, new, ide, ir, llvm, godot, version, help");
     2
 }
 
@@ -100,6 +106,156 @@ fn ir_program(args: &[String], cwd: &Path) -> i32 {
             1
         }
     }
+}
+
+fn godot_program(args: &[String], cwd: &Path) -> i32 {
+    let usage = "Usage: godot [file] [-o out] | godot --run [file]";
+    let mut run = false;
+    let mut out_arg = String::new();
+    let mut path = String::new();
+    let mut extra = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if a == "--run" {
+            run = true;
+        } else if a == "-o" {
+            if i + 1 >= args.len() {
+                eprintln!("{usage}");
+                return 2;
+            }
+            i += 1;
+            out_arg = args[i].clone();
+        } else if path.is_empty() {
+            path = a.to_string();
+        } else if run {
+            extra.push(a.to_string());
+        } else {
+            eprintln!("{usage}");
+            return 2;
+        }
+        i += 1;
+    }
+    let file = match resolve_godot_entry(&path, cwd) {
+        Err(err) => {
+            eprintln!("{}", err.to_human());
+            return 1;
+        }
+        Ok(file) => file,
+    };
+    let Some(file) = file else {
+        eprintln!("{usage}");
+        return 2;
+    };
+    let source = match fs::read_to_string(&file) {
+        Ok(source) => source,
+        Err(err) => {
+            eprintln!("{err}");
+            return 1;
+        }
+    };
+    let file_name = file.display().to_string();
+    let (program, diags) = rosegold_syntax::parse_source(&source, &file_name);
+    if !diags.is_empty() {
+        for d in &diags {
+            eprintln!("{}", d.to_human());
+        }
+        return if diags.iter().any(is_error) { 1 } else { 0 };
+    }
+    let (checker, diags) = check_owned(program, &source, &file_name, true);
+    if diags.iter().any(is_error) {
+        for d in &diags {
+            eprintln!("{}", d.to_human());
+        }
+        return 1;
+    }
+    let output = if !out_arg.is_empty() {
+        Some(cwd.join(&out_arg))
+    } else {
+        let stem = file.file_name().and_then(|s| s.to_str()).unwrap_or("a");
+        let stem = match stem.rfind('.') {
+            Some(dot) if dot > 0 => &stem[..dot],
+            _ => stem,
+        };
+        Some(cwd.join("build").join(stem))
+    };
+    let result = link_godot(&checker, output.as_deref(), cwd);
+    if !result.ok {
+        let message = result.message.trim();
+        eprintln!(
+            "{}",
+            if message.is_empty() {
+                "link failed"
+            } else {
+                message
+            }
+        );
+        return if result.exit_code == 0 {
+            1
+        } else {
+            result.exit_code
+        };
+    }
+    print!("{}", result.stdout);
+    let library = result.stdout.lines().next().unwrap_or("").trim();
+    if library.is_empty() {
+        eprintln!("link produced no library");
+        return 1;
+    }
+    let host = if let Some(project) = godot_project_dir(&file) {
+        match install_godot_host(&project.join("bin")) {
+            Ok(path) => path,
+            Err(err) => {
+                eprintln!("{err}");
+                return 1;
+            }
+        }
+    } else {
+        match rosegold_eval::build_godot_host() {
+            Ok(path) => path,
+            Err(err) => {
+                eprintln!("{err}");
+                return 1;
+            }
+        }
+    };
+    println!("{}", host.display());
+    if !run {
+        return 0;
+    }
+    let launched = if let Some(project) = godot_project_dir(&file) {
+        launch_godot_project(&project, &extra)
+    } else {
+        open_godot(&checker, &file, Path::new(library), &extra)
+    };
+    print!("{}", launched.stdout);
+    if !launched.ok {
+        let message = launched.message.trim();
+        if !message.is_empty() {
+            eprintln!("{message}");
+        }
+        return if launched.exit_code == 0 {
+            1
+        } else {
+            launched.exit_code
+        };
+    }
+    launched.exit_code
+}
+
+fn resolve_godot_entry(path: &str, cwd: &Path) -> Result<Option<PathBuf>, Diagnostic> {
+    if !path.is_empty() {
+        return resolve_entry(path, cwd);
+    }
+    let demo = cwd.join("godot").join("demo").join("player.rg");
+    if demo.is_file() {
+        return Ok(Some(demo));
+    }
+    let local = cwd.join("player.rg");
+    if local.is_file() && cwd.join("project.godot").is_file() {
+        return Ok(Some(local));
+    }
+    Ok(None)
 }
 
 fn llvm_program(args: &[String], cwd: &Path) -> i32 {
@@ -732,6 +888,9 @@ fn print_help() {
     println!("      llvm --test --run [file]");
     println!("      llvm --godot [file] [-o out]");
     println!("      llvm --godot --run [file] [-o out]");
+    print_aliases("godot");
+    println!("      godot [file] [-o out]");
+    println!("      godot --run [file]");
     print_aliases("version");
     println!("      version");
 }

@@ -106,11 +106,11 @@ Host calls go through the interpreter host modules `checks`, `process`, `__math`
 
 ## Tools
 
-The CLI binary is `rg` from `crates/rosegold-cli`. Commands: `check`, `run`, `test`, `fmt`, `new`, `ide`, `ir`, `llvm`, `version`, `help`. `check --json` prints diagnostics. `fmt` can `--check`, `--write`, `--compact`, and `--no-comments`. `test` runs `@test` functions, a `project.json` test entry, or `pass` / `fail` directories. `llvm --run` needs `clang` on `PATH`.
+The CLI binary is `rg` from `crates/rosegold-cli`. Commands: `check`, `run`, `test`, `fmt`, `new`, `ide`, `ir`, `llvm`, `godot`, `version`, `help`. `check --json` prints diagnostics. `fmt` can `--check`, `--write`, `--compact`, and `--no-comments`. `test` runs `@test` functions, a `project.json` test entry, or `pass` / `fail` directories. `llvm --run` and `godot` need `clang` on `PATH`.
 
 `ide` is a line-delimited JSON service on stdin. Methods: `ping`, `check`, `hover`, `complete`, `goto`, `signature`, `usages`, `rename`, `format`. The VS Code extension in `vscode/` talks to `rg ide`.
 
-The Godot host is `godot/src/rosegold_language.c`. It compiles against the in-tree `godot/include/gdextension_interface.h`.
+The Godot host is `godot/src/rosegold_language.c`. It compiles against the in-tree `godot/include/gdextension_interface.h`. `rg godot godot/demo/player.rg` builds the host and the demo script libraries. See `godot/README.md`.
 
 ## Workspace
 

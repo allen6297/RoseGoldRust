@@ -6610,7 +6610,8 @@ impl Interp {
 }
 
 pub use llvm::{
-    emit as emit_llvm, exec_native_file, link_and_run as link_native, link_godot, open_godot,
+    build_godot_host, emit as emit_llvm, exec_native_file, godot_project_dir,
+    install_godot_host, launch_godot_project, link_and_run as link_native, link_godot, open_godot,
     Native, NativeFile,
 };
 
