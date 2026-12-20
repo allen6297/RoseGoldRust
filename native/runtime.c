@@ -13,6 +13,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -103,6 +104,7 @@ typedef struct RGFnVal {
     int32_t arity;
     int32_t ncaps;
     RGValue *caps;
+    char *name;
 } RGFnVal;
 
 typedef struct RGSignal {
@@ -376,6 +378,8 @@ static RGFuture *rg_as_future(const RGValue *v);
 static void rg_future_cancel(RGFuture *fut);
 static int32_t rg_ui_alive_id(int64_t id);
 static void rg_ui_call(RGValue *dest, const char *name, RGValue *args, int32_t argc);
+static int32_t rg_eq_op(const RGValue *a, const RGValue *b);
+static char *rg_display_text(const RGValue *v);
 
 static void rg_make_enum(RGValue *dest, const char *type, const char *variant, RGValue *base, int32_t argc);
 
@@ -780,7 +784,20 @@ static int32_t rg_eq_seen(const RGValue *a, const RGValue *b, RGSeen *seen_a, RG
             }
             return 1;
         }
-        case RG_FN:
+        case RG_FN: {
+            RGFnVal *fa = rg_as_fn(a);
+            RGFnVal *fb = rg_as_fn(b);
+            if (fa == NULL || fb == NULL) {
+                return fa == fb;
+            }
+            if (fa->ncaps > 0 || fb->ncaps > 0) {
+                return fa == fb;
+            }
+            if (fa->name != NULL && fa->name[0] != '\0' && fb->name != NULL && fb->name[0] != '\0') {
+                return strcmp(fa->name, fb->name) == 0;
+            }
+            return fa->fn == fb->fn && fa->arity == fb->arity;
+        }
         case RG_FUTURE:
         case RG_SIGNAL:
             return a->p == b->p;
@@ -839,11 +856,11 @@ void rg_bin(RGValue *dest, const RGValue *a, const RGValue *b, int32_t op) {
         return;
     }
     if (op == RG_BIN_EQ) {
-        rg_set_bool(dest, rg_eq(a, b));
+        rg_set_bool(dest, rg_eq_op(a, b));
         return;
     }
     if (op == RG_BIN_NE) {
-        rg_set_bool(dest, !rg_eq(a, b));
+        rg_set_bool(dest, !rg_eq_op(a, b));
         return;
     }
     if (!rg_numeric(a) || !rg_numeric(b)) {
@@ -2150,6 +2167,17 @@ void rg_call_method(RGValue *dest, RGValue *base, int32_t argc, const char *name
             return;
         }
     }
+    if (recv->kind == RG_ENUM) {
+        RGEnum *en = rg_as_enum(recv);
+        const char *type = en != NULL && en->type != NULL ? en->type : "";
+        RGFn fn = rg_lookup_method(type, name);
+        if (fn == NULL) {
+            fprintf(stderr, "enum %s has no method '%s'\n", type, name);
+            exit(1);
+        }
+        fn(dest, base, argc);
+        return;
+    }
     if (recv->kind == RG_ENUM_TYPE) {
         rg_make_enum(dest, recv->p, name, argc > 1 ? &base[1] : NULL, argc - 1);
         return;
@@ -2333,7 +2361,7 @@ void rg_payload(RGValue *dest, const RGValue *value, int32_t index, const char *
     rg_copy(dest, &payload[index]);
 }
 
-void rg_fn_ref(RGValue *dest, void (*fn)(RGValue *, RGValue *, int32_t), int32_t arity) {
+void rg_fn_ref(RGValue *dest, void (*fn)(RGValue *, RGValue *, int32_t), int32_t arity, const char *name) {
     if (dest == NULL) {
         return;
     }
@@ -2345,6 +2373,7 @@ void rg_fn_ref(RGValue *dest, void (*fn)(RGValue *, RGValue *, int32_t), int32_t
     f->arity = arity < 0 ? 0 : arity;
     f->ncaps = 0;
     f->caps = NULL;
+    f->name = rg_strdup(name != NULL ? name : "");
     dest->kind = RG_FN;
     dest->i = 0;
     dest->p = (const char *) f;
@@ -2367,6 +2396,7 @@ void rg_fn_host(RGValue *dest, void (*fn)(RGValue *, RGValue *, int32_t), int64_
     f->arity = -1;
     f->ncaps = 1;
     f->caps = (RGValue *) calloc(1, sizeof(RGValue));
+    f->name = NULL;
     if (f->caps == NULL) {
         rg_die("out of memory");
     }
@@ -2400,6 +2430,7 @@ void rg_closure(RGValue *dest, void (*fn)(RGValue *, RGValue *, int32_t), int32_
     f->arity = arity < 0 ? 0 : arity;
     f->ncaps = ncaps;
     f->caps = NULL;
+    f->name = NULL;
     if (ncaps > 0) {
         f->caps = (RGValue *) malloc((size_t) ncaps * sizeof(RGValue));
         if (f->caps == NULL) {
@@ -4074,6 +4105,7 @@ static void rg_path_call(RGValue *dest, const char *name, RGValue *args, int32_t
 }
 
 #include "host_rest.c"
+#include "host_derive.c"
 
 void rg_host_call(RGValue *dest, const char *module, const char *name, RGValue *args, int32_t argc) {
     if (dest == NULL) {
@@ -4135,6 +4167,28 @@ void rg_host_call(RGValue *dest, const char *module, const char *name, RGValue *
     if (strcmp(module, "checks") == 0) {
         rg_checks_call(dest, name, args, argc);
         return;
+    }
+    if (strcmp(module, "") == 0) {
+        if (strcmp(name, "__fmt") == 0) {
+            rg_fmt(dest, args, argc);
+            return;
+        }
+        if (strcmp(name, "__assert") == 0) {
+            rg_assert_src(dest, args, argc);
+            return;
+        }
+        if (strcmp(name, "__debug") == 0) {
+            rg_debug_derived(dest, args, argc);
+            return;
+        }
+        if (strcmp(name, "__clone") == 0) {
+            rg_clone_derived(dest, args, argc);
+            return;
+        }
+        if (strcmp(name, "__eq") == 0) {
+            rg_eq_derived(dest, args, argc);
+            return;
+        }
     }
     if (strcmp(module, "process") == 0 || strcmp(module, "") == 0) {
         if (strcmp(module, "process") == 0
@@ -4288,9 +4342,15 @@ static void rg_write(const RGValue *v, RGSeen *seen) {
             }
             break;
         }
-        case RG_FN:
-            fputs("<fn>", rg_out());
+        case RG_FN: {
+            RGFnVal *f = rg_as_fn(v);
+            if (f != NULL && f->ncaps == 0 && f->name != NULL && f->name[0] != '\0') {
+                fputs(f->name, rg_out());
+            } else {
+                fputs("<fn>", rg_out());
+            }
             break;
+        }
         case RG_FUTURE:
             fputs("<Future>", rg_out());
             break;
@@ -4313,13 +4373,17 @@ void rg_print(RGValue *base, int32_t argc) {
         }
     }
     for (int32_t i = 0; i < argc; i++) {
-        RGSeen seen;
-        memset(&seen, 0, sizeof(seen));
+        char *shown;
         if (i > 0) {
             fputc(' ', rg_out());
         }
-        rg_write(&base[i], &seen);
-        free(seen.items);
+        shown = rg_display_text(base != NULL ? &base[i] : NULL);
+        if (rg_has_throw()) {
+            free(shown);
+            break;
+        }
+        fputs(shown != NULL ? shown : "", rg_out());
+        free(shown);
     }
     if (cap != NULL) {
         long n;

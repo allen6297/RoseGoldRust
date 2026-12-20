@@ -58,7 +58,12 @@ declare void @rg_register_enum(ptr, ptr, i32, ptr)
 declare void @rg_match_lit(ptr, ptr, ptr)
 declare void @rg_match_var(ptr, ptr, ptr)
 declare void @rg_payload(ptr, ptr, i32, ptr)
-declare void @rg_fn_ref(ptr, ptr, i32)
+declare void @rg_fn_ref(ptr, ptr, i32, ptr)
+declare void @rg_fmt(ptr, ptr, i32)
+declare void @rg_assert_src(ptr, ptr, i32)
+declare void @rg_debug_derived(ptr, ptr, i32)
+declare void @rg_clone_derived(ptr, ptr, i32)
+declare void @rg_eq_derived(ptr, ptr, i32)
 declare void @rg_closure(ptr, ptr, i32, ptr, i32)
 declare void @rg_call_val(ptr, ptr, i32)
 declare void @rg_throw(ptr)
@@ -603,6 +608,31 @@ fn emit_inst(
                     "  call void @rg_assert(ptr {dp}, ptr {bp}, i32 {})\n",
                     inst.c
                 ));
+            } else if inst.module.is_empty() && inst.s == "__fmt" {
+                ir.push_str(&format!(
+                    "  call void @rg_fmt(ptr {dp}, ptr {bp}, i32 {})\n",
+                    inst.c
+                ));
+            } else if inst.module.is_empty() && inst.s == "__assert" {
+                ir.push_str(&format!(
+                    "  call void @rg_assert_src(ptr {dp}, ptr {bp}, i32 {})\n",
+                    inst.c
+                ));
+            } else if inst.module.is_empty() && inst.s == "__debug" {
+                ir.push_str(&format!(
+                    "  call void @rg_debug_derived(ptr {dp}, ptr {bp}, i32 {})\n",
+                    inst.c
+                ));
+            } else if inst.module.is_empty() && inst.s == "__clone" {
+                ir.push_str(&format!(
+                    "  call void @rg_clone_derived(ptr {dp}, ptr {bp}, i32 {})\n",
+                    inst.c
+                ));
+            } else if inst.module.is_empty() && inst.s == "__eq" {
+                ir.push_str(&format!(
+                    "  call void @rg_eq_derived(ptr {dp}, ptr {bp}, i32 {})\n",
+                    inst.c
+                ));
             } else if is_host_call(&inst.module, &inst.s) {
                 let mid = intern(strings, &inst.module);
                 let nid = intern(strings, &inst.s);
@@ -881,8 +911,9 @@ fn emit_inst(
                 .get(&inst.s)
                 .map(|f| f.params.len())
                 .unwrap_or(0);
+            let nid = intern(strings, &inst.s);
             ir.push_str(&format!(
-                "  call void @rg_fn_ref(ptr {dest}, ptr @{}, i32 {arity})\n",
+                "  call void @rg_fn_ref(ptr {dest}, ptr @{}, i32 {arity}, ptr @str{nid})\n",
                 mangle(&inst.s)
             ));
             false
@@ -1514,7 +1545,11 @@ fn is_signal_method(name: &str) -> bool {
 }
 
 fn is_builtin_call(module: &str, name: &str) -> bool {
-    module.is_empty() && matches!(name, "print" | "len" | "assert")
+    module.is_empty()
+        && matches!(
+            name,
+            "print" | "len" | "assert" | "__fmt" | "__assert" | "__debug" | "__clone" | "__eq"
+        )
 }
 
 fn is_host_call(module: &str, name: &str) -> bool {
@@ -1882,6 +1917,7 @@ fn collect_strings(func: &BcFn, strings: &mut Vec<String>) {
                 | Op::LoadSingleton
                 | Op::Call
                 | Op::Static
+                | Op::LoadFn
         ) {
             if !inst.s.is_empty() {
                 intern(strings, &inst.s);
@@ -3337,6 +3373,8 @@ fn godot_stamp(ir: &str, native: &Path, clang: &Path) -> String {
         "host_ui.c",
         "host_img.c",
         "host_godot.c",
+        "host_rest.c",
+        "host_derive.c",
         "rg_value.h",
     ] {
         let path = native.join(name);
@@ -3816,7 +3854,14 @@ fn link_stamp(ir: &str, test: bool, native: &Path, clang: &Path) -> String {
     };
     mix(if test { b"t" } else { b"r" });
     mix(ir.as_bytes());
-    for name in ["runtime.c", "host_ui.c", "host_img.c", "rg_value.h"] {
+    for name in [
+        "runtime.c",
+        "host_ui.c",
+        "host_img.c",
+        "host_rest.c",
+        "host_derive.c",
+        "rg_value.h",
+    ] {
         let path = native.join(name);
         mix(path.display().to_string().as_bytes());
         if let Ok(meta) = fs::metadata(&path) {

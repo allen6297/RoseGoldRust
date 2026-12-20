@@ -37,7 +37,7 @@ Optional sibling checkouts:
 
 If those directories are absent, the matching tests skip. The Windows sibling paths `C:\CODE\RoseGoldJava` and `C:\CODE\TerraLite` are still used when they exist.
 
-`rg llvm --run` needs `clang` on `PATH`.
+`rg llvm --run` needs `clang` on `PATH`. The LLVM backend lowers the in-repo `tests/pass` suite and the `examples/` programs other than `examples/ffi`, including control flow, closures, f-strings, collections, structs/classes/enums, `match`/`switch`, `try`/`throw`/`catch`, macros (`print!`, `assert!`, `vec!`, `@derive`), and the standard library. `extern` FFI stays on the interpreter.
 
 `extern` FFI returns structs by value on Windows x64 and Linux (System V AMD64). A 2-slot struct uses the platform ABI: a hidden result pointer on Windows, and register pairs on Linux. Larger aggregates use a hidden result pointer on both.
 
@@ -64,5 +64,6 @@ rg run examples/hello.rg
 rg test examples
 rg test tests
 rg llvm --run examples/hello.rg
+rg llvm --run tests/pass/macros.rg
 rg fmt --check examples
 ```

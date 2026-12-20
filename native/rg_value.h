@@ -128,7 +128,12 @@ void rg_register_enum(const char *type, const char *variant, int32_t arity, cons
 void rg_match_lit(RGValue *dest, const RGValue *value, const RGValue *pat);
 void rg_match_var(RGValue *dest, const RGValue *value, const char *name);
 void rg_payload(RGValue *dest, const RGValue *value, int32_t index, const char *field);
-void rg_fn_ref(RGValue *dest, void (*fn)(RGValue *, RGValue *, int32_t), int32_t arity);
+void rg_fn_ref(RGValue *dest, void (*fn)(RGValue *, RGValue *, int32_t), int32_t arity, const char *name);
+void rg_fmt(RGValue *dest, RGValue *args, int32_t argc);
+void rg_assert_src(RGValue *dest, RGValue *args, int32_t argc);
+void rg_debug_derived(RGValue *dest, RGValue *args, int32_t argc);
+void rg_clone_derived(RGValue *dest, RGValue *args, int32_t argc);
+void rg_eq_derived(RGValue *dest, RGValue *args, int32_t argc);
 void rg_fn_host(RGValue *dest, void (*fn)(RGValue *, RGValue *, int32_t), int64_t id);
 int64_t rg_fn_host_id(const RGValue *v);
 void rg_closure(RGValue *dest, void (*fn)(RGValue *, RGValue *, int32_t), int32_t arity, RGValue *caps, int32_t ncaps);
