@@ -7,10 +7,12 @@
 //! slots in declaration order. Nested structs and classes are inlined, and
 //! inherited class fields come first. An `Array` is a pointer to one element
 //! layout per item, not an inline C array. A struct or class result is
-//! returned by value. A function result is a C function pointer. A call takes
-//! at most six arguments. Callbacks take at most four arguments of `Int`,
-//! `Float`, `Ptr`, or `String`. The library path stays relative to the script
-//! and cannot contain `..`.
+//! returned by value: one slot in a register, two slots by the platform ABI
+//! (Windows x64 hidden pointer, System V AMD64 register pairs), and larger
+//! aggregates through a hidden result pointer. A function result is a C
+//! function pointer. A call takes at most six arguments. Callbacks take at
+//! most four arguments of `Int`, `Float`, `Ptr`, or `String`. The library path
+//! stays relative to the script and cannot contain `..`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -48,7 +50,13 @@ fn activate(ip: &mut Interp) -> ActiveGuard {
 }
 
 fn active_interp() -> *mut Interp {
-    ACTIVE.with(|stack| stack.borrow().last().copied().unwrap_or(std::ptr::null_mut()))
+    ACTIVE.with(|stack| {
+        stack
+            .borrow()
+            .last()
+            .copied()
+            .unwrap_or(std::ptr::null_mut())
+    })
 }
 
 #[derive(Default)]
@@ -146,6 +154,33 @@ struct Prepared {
     return_lay: Option<Lay>,
 }
 
+/// Two-slot by-value returns. `extern "C"` lets rustc apply the platform ABI:
+/// Windows x64 writes through a hidden pointer; System V AMD64 returns INTEGER
+/// eightbytes in rax/rdx and SSE eightbytes in xmm0/xmm1.
+#[repr(C)]
+struct PairII {
+    a: i64,
+    b: i64,
+}
+
+#[repr(C)]
+struct PairFF {
+    a: f64,
+    b: f64,
+}
+
+#[repr(C)]
+struct PairIF {
+    a: i64,
+    b: f64,
+}
+
+#[repr(C)]
+struct PairFI {
+    a: f64,
+    b: i64,
+}
+
 pub fn call(
     ip: &mut Interp,
     func: &FnDecl,
@@ -172,7 +207,13 @@ pub fn call(
         "rust" | "c" | "cpp" => {
             call_native_any(ip, &path, &func.extern_symbol, &prepared, &func.return_type)
         }
-        "lua" => call_lua(ip, &path, &func.extern_symbol, &mut prepared, &func.return_type),
+        "lua" => call_lua(
+            ip,
+            &path,
+            &func.extern_symbol,
+            &mut prepared,
+            &func.return_type,
+        ),
         other => Err(format!(
             "ffi language must be rust, c, cpp, or lua, got '{other}'"
         )),
@@ -735,7 +776,10 @@ fn split_fn_type(ty: &str) -> Option<(Vec<String>, String)> {
     let params = if params.is_empty() {
         Vec::new()
     } else {
-        params.split(',').map(|part| part.trim().to_string()).collect()
+        params
+            .split(',')
+            .map(|part| part.trim().to_string())
+            .collect()
     };
     Some((params, ret))
 }
@@ -902,32 +946,43 @@ fn call_by_value(
         };
         return value_from_slots(lay, &[bits]);
     }
-    if !by_value_memory(slots) {
-        return Err(
-            "by-value return of a 2-slot struct is implemented for the Windows ABI".to_string(),
-        );
-    }
     let lib = load_lib(ip, path)?;
     let mut name = symbol.as_bytes().to_vec();
     name.push(0);
+    if slots == 2 {
+        let class = pair_class(lay)?;
+        let pair = dispatch_pair(lib, &name, symbol, path, class, args)?;
+        return value_from_slots(lay, &pair);
+    }
     let mut buf = vec![0u64; slots];
     dispatch_sret(lib, &name, symbol, path, buf.as_mut_ptr(), args)?;
     value_from_slots(lay, &buf)
 }
 
-fn by_value_memory(slots: usize) -> bool {
-    if slots <= 1 {
-        return false;
+fn flatten_scalars(lay: &Lay, out: &mut Vec<String>) {
+    match lay {
+        Lay::Scalar(ty) => out.push(ty.clone()),
+        Lay::Struct { fields, .. } => {
+            for field in fields {
+                flatten_scalars(&field.lay, out);
+            }
+        }
+        Lay::Array(_) => {}
     }
-    #[cfg(windows)]
-    {
-        let _ = slots;
-        true
+}
+
+fn pair_class(lay: &Lay) -> Result<u8, String> {
+    let mut slots = Vec::new();
+    flatten_scalars(lay, &mut slots);
+    if slots.len() != 2 {
+        return Err("ffi 2-slot return layout is invalid".to_string());
     }
-    #[cfg(not(windows))]
-    {
-        slots > 2
-    }
+    Ok(match (slots[0] == "Float", slots[1] == "Float") {
+        (false, false) => 0,
+        (true, true) => 1,
+        (false, true) => 2,
+        (true, false) => 3,
+    })
 }
 
 fn load_lib<'a>(ip: &'a mut Interp, path: &Path) -> Result<&'a Library, String> {
@@ -971,7 +1026,10 @@ fn call_native_fn(spec: &str, args: &[Value]) -> Result<Value, String> {
         .unwrap_or("0")
         .parse()
         .map_err(|_| "ffi function return is invalid".to_string())?;
-    let kinds: Vec<u8> = digits.bytes().map(|byte| byte.saturating_sub(b'0')).collect();
+    let kinds: Vec<u8> = digits
+        .bytes()
+        .map(|byte| byte.saturating_sub(b'0'))
+        .collect();
     if args.len() != kinds.len() {
         return Err("ffi function argument count does not match".to_string());
     }
@@ -1154,7 +1212,10 @@ fn call_stored_lua(ip: &mut Interp, spec: &str, args: &[Value]) -> Result<Value,
         .unwrap_or("0")
         .parse()
         .map_err(|_| "ffi function return is invalid".to_string())?;
-    let kinds: Vec<u8> = digits.bytes().map(|byte| byte.saturating_sub(b'0')).collect();
+    let kinds: Vec<u8> = digits
+        .bytes()
+        .map(|byte| byte.saturating_sub(b'0'))
+        .collect();
     if args.len() != kinds.len() {
         return Err("ffi function argument count does not match".to_string());
     }
@@ -1394,7 +1455,9 @@ fn lua_callback(lua: &Lua, func: Value, kinds: &[u8], ret: u8) -> Result<LuaValu
         .create_function(move |lua, vals: MultiValue| -> mlua::Result<LuaValue> {
             let ip = active_interp();
             if ip.is_null() {
-                return Err(mlua::Error::external("ffi callback ran outside an extern call"));
+                return Err(mlua::Error::external(
+                    "ffi callback ran outside an extern call",
+                ));
             }
             let got: Vec<LuaValue> = vals.into_iter().collect();
             let mut values = Vec::new();
@@ -1452,7 +1515,12 @@ fn callback_fire(slot: usize, args: &[CbArg]) -> CbOut {
 
 unsafe fn fire_callback(ip: *mut Interp, slot: usize, args: &[CbArg]) -> CbOut {
     let interp = &mut *ip;
-    let Some(saved) = interp.ffi.callbacks.get(slot).and_then(|item| item.as_ref()) else {
+    let Some(saved) = interp
+        .ffi
+        .callbacks
+        .get(slot)
+        .and_then(|item| item.as_ref())
+    else {
         interp.ffi.callback_error = Some("ffi callback is not active".to_string());
         return CbOut::Int(0);
     };
@@ -1543,8 +1611,7 @@ include!(concat!(env!("OUT_DIR"), "/ffi_call.rs"));
 
 #[cfg(test)]
 mod tests {
-    #[cfg(windows)]
-    use super::run_in;
+    use super::{native_c_script, native_script, run_c, run_in};
     use crate::interp::run_source;
 
     fn run_lua(source_lua: &str, script: &str) -> crate::interp::Outcome {
@@ -1592,32 +1659,64 @@ mod tests {
         assert_eq!(outcome.out, "6\n4\n2\n4\n7\n0\n15\n10\n");
     }
 
-    #[cfg(windows)]
     #[test]
     fn native_layout_bool_class_and_return() {
-        let outcome = run_in(super::NATIVE_RS, super::NATIVE_RG);
+        let outcome = run_in(super::NATIVE_RS, &native_script());
         assert!(outcome.ok, "{}", outcome.message);
         assert_eq!(
             outcome.out,
-            "6\n4\n2\n4\n8\n9\n5\n15\n7\n0\n2\ntrue\n11\n"
+            "6\n4\n2\n4\n8\n9\n5\n15\n7\n0\n2\ntrue\n11\n1.5\n2.5\n3\n4.5\n5.5\n6\n7\n8\n9\n12\n"
         );
+    }
+
+    #[test]
+    fn native_c_two_slot_and_wide_returns() {
+        let Some(outcome) = run_c(super::NATIVE_C, &native_c_script()) else {
+            return;
+        };
+        assert!(outcome.ok, "{}", outcome.message);
+        assert_eq!(outcome.out, "8\n9\n1.5\n2.5\n3\n4.5\n7\n8\n9\n");
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
+fn native_lib_name() -> &'static str {
+    if cfg!(windows) {
+        "native.dll"
+    } else if cfg!(target_os = "macos") {
+        "native.dylib"
+    } else {
+        "native.so"
+    }
+}
+
+#[cfg(test)]
+fn native_script() -> String {
+    NATIVE_RG.replace("native.dll", native_lib_name())
+}
+
+#[cfg(test)]
+fn native_c_script() -> String {
+    NATIVE_C_RG.replace(
+        "native_c.dll",
+        &native_lib_name().replace("native.", "native_c."),
+    )
+}
+
+#[cfg(test)]
 fn run_in(rust_src: &str, script: &str) -> crate::interp::Outcome {
     let dir = std::env::temp_dir().join(format!("rg-ffi-native-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let rs = dir.join("native.rs");
-    let dll = dir.join("native.dll");
+    let lib = dir.join(native_lib_name());
     std::fs::write(&rs, rust_src).unwrap();
     let out = std::process::Command::new("rustc")
         .args([
             "--crate-type",
             "cdylib",
             "-o",
-            &dll.display().to_string(),
+            &lib.display().to_string(),
             &rs.display().to_string(),
         ])
         .output()
@@ -1633,7 +1732,47 @@ fn run_in(rust_src: &str, script: &str) -> crate::interp::Outcome {
     outcome
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
+fn run_c(c_src: &str, script: &str) -> Option<crate::interp::Outcome> {
+    let dir = std::env::temp_dir().join(format!("rg-ffi-native-c-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("native_c.c");
+    let lib = dir.join(native_lib_name().replace("native.", "native_c."));
+    std::fs::write(&src, c_src).unwrap();
+    let compilers: &[&str] = if cfg!(windows) {
+        &["clang", "gcc"]
+    } else {
+        &["clang", "cc", "gcc"]
+    };
+    let mut compiled = None;
+    for compiler in compilers {
+        let mut cmd = std::process::Command::new(compiler);
+        cmd.args(["-shared", "-O0", "-o"])
+            .arg(lib.display().to_string())
+            .arg(src.display().to_string());
+        if !cfg!(windows) {
+            cmd.arg("-fPIC");
+        }
+        match cmd.output() {
+            Ok(out) if out.status.success() => {
+                compiled = Some(out);
+                break;
+            }
+            Ok(_) | Err(_) => continue,
+        }
+    }
+    if compiled.is_none() {
+        let _ = std::fs::remove_dir_all(&dir);
+        return None;
+    }
+    let path = dir.join("main.rg");
+    let outcome = crate::interp::run_source(script, &path.display().to_string(), &[]);
+    let _ = std::fs::remove_dir_all(&dir);
+    Some(outcome)
+}
+
+#[cfg(test)]
 const NATIVE_RS: &str = r#"
 #[repr(C)]
 pub struct Point { pub x: i64, pub y: i64 }
@@ -1641,6 +1780,14 @@ pub struct Point { pub x: i64, pub y: i64 }
 pub struct Point3 { pub p: Point, pub z: i64 }
 #[repr(C)]
 pub struct Button { pub id: i64, pub on: i64 }
+#[repr(C)]
+pub struct Vec2 { pub x: f64, pub y: f64 }
+#[repr(C)]
+pub struct Mixed { pub n: i64, pub f: f64 }
+#[repr(C)]
+pub struct Mixed2 { pub f: f64, pub n: i64 }
+#[repr(C)]
+pub struct OneFloat { pub x: f64 }
 
 #[no_mangle]
 pub extern "C" fn lift(p: *mut Point3, dz: i64) {
@@ -1655,6 +1802,18 @@ pub extern "C" fn bump_all(ps: *mut Point, n: i64) {
 }
 #[no_mangle]
 pub extern "C" fn make_point(x: i64, y: i64) -> Point { Point { x, y } }
+#[no_mangle]
+pub extern "C" fn make_vec2(x: f64, y: f64) -> Vec2 { Vec2 { x, y } }
+#[no_mangle]
+pub extern "C" fn make_mixed(n: i64, f: f64) -> Mixed { Mixed { n, f } }
+#[no_mangle]
+pub extern "C" fn make_mixed2(f: f64, n: i64) -> Mixed2 { Mixed2 { f, n } }
+#[no_mangle]
+pub extern "C" fn make_point3(x: i64, y: i64, z: i64) -> Point3 {
+    Point3 { p: Point { x, y }, z }
+}
+#[no_mangle]
+pub extern "C" fn make_one_float(x: f64) -> OneFloat { OneFloat { x } }
 extern "C" fn c_bin(a: i64, b: i64) -> i64 { a + b }
 #[no_mangle]
 pub extern "C" fn bin_add() -> extern "C" fn(i64, i64) -> i64 { c_bin }
@@ -1675,10 +1834,14 @@ pub extern "C" fn box_int(n: i64) -> *mut i64 {
 pub extern "C" fn unbox_int(p: *mut i64) -> i64 { unsafe { *p } }
 "#;
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 const NATIVE_RG: &str = r#"
 struct Point { x: Int; y: Int; }
 struct Point3 { p: Point; z: Int; }
+struct Vec2 { x: Float; y: Float; }
+struct Mixed { n: Int; f: Float; }
+struct Mixed2 { f: Float; n: Int; }
+struct OneFloat { x: Float; }
 class Widget { var id: Int = 0; }
 class Button extends Widget { var on: Bool = false; }
 extern rust "native.dll" "lift" fn lift(p: Point3, dz: Int);
@@ -1690,6 +1853,11 @@ extern rust "native.dll" "when_on" fn when_on(on: Bool, n: Int): Int;
 extern rust "native.dll" "press" fn press(b: Button);
 extern rust "native.dll" "box_int" fn box_int(n: Int): Ptr;
 extern rust "native.dll" "unbox_int" fn unbox_int(p: Ptr): Int;
+extern rust "native.dll" "make_vec2" fn make_vec2(x: Float, y: Float): Vec2;
+extern rust "native.dll" "make_mixed" fn make_mixed(n: Int, f: Float): Mixed;
+extern rust "native.dll" "make_mixed2" fn make_mixed2(f: Float, n: Int): Mixed2;
+extern rust "native.dll" "make_point3" fn make_point3(x: Int, y: Int, z: Int): Point3;
+extern rust "native.dll" "make_one_float" fn make_one_float(x: Float): OneFloat;
 fn main(): Int {
     var q = Point3 { p: Point { x: 1, y: 2 }, z: 3 };
     lift(q, 4);
@@ -1711,6 +1879,76 @@ fn main(): Int {
     print(b.id);
     print(b.on);
     print(unbox_int(box_int(11)));
+    var v = make_vec2(1.5, 2.5);
+    print(v.x);
+    print(v.y);
+    var m = make_mixed(3, 4.5);
+    print(m.n);
+    print(m.f);
+    var m2 = make_mixed2(5.5, 6);
+    print(m2.f);
+    print(m2.n);
+    var p3 = make_point3(7, 8, 9);
+    print(p3.p.x);
+    print(p3.p.y);
+    print(p3.z);
+    print(make_one_float(12.0).x);
+    return 0;
+}
+"#;
+
+#[cfg(test)]
+const NATIVE_C: &str = r#"
+#include <stdint.h>
+#ifdef _WIN32
+#define RG_EXPORT __declspec(dllexport)
+#else
+#define RG_EXPORT
+#endif
+
+typedef struct { int64_t x; int64_t y; } Point;
+typedef struct { double x; double y; } Vec2;
+typedef struct { int64_t n; double f; } Mixed;
+typedef struct { Point p; int64_t z; } Point3;
+
+RG_EXPORT Point make_point(int64_t x, int64_t y) {
+    Point p; p.x = x; p.y = y; return p;
+}
+RG_EXPORT Vec2 make_vec2(double x, double y) {
+    Vec2 v; v.x = x; v.y = y; return v;
+}
+RG_EXPORT Mixed make_mixed(int64_t n, double f) {
+    Mixed m; m.n = n; m.f = f; return m;
+}
+RG_EXPORT Point3 make_point3(int64_t x, int64_t y, int64_t z) {
+    Point3 p; p.p.x = x; p.p.y = y; p.z = z; return p;
+}
+"#;
+
+#[cfg(test)]
+const NATIVE_C_RG: &str = r#"
+struct Point { x: Int; y: Int; }
+struct Vec2 { x: Float; y: Float; }
+struct Mixed { n: Int; f: Float; }
+struct Point3 { p: Point; z: Int; }
+extern c "native_c.dll" "make_point" fn make_point(x: Int, y: Int): Point;
+extern c "native_c.dll" "make_vec2" fn make_vec2(x: Float, y: Float): Vec2;
+extern c "native_c.dll" "make_mixed" fn make_mixed(n: Int, f: Float): Mixed;
+extern c "native_c.dll" "make_point3" fn make_point3(x: Int, y: Int, z: Int): Point3;
+fn main(): Int {
+    var p = make_point(8, 9);
+    print(p.x);
+    print(p.y);
+    var v = make_vec2(1.5, 2.5);
+    print(v.x);
+    print(v.y);
+    var m = make_mixed(3, 4.5);
+    print(m.n);
+    print(m.f);
+    var p3 = make_point3(7, 8, 9);
+    print(p3.p.x);
+    print(p3.p.y);
+    print(p3.z);
     return 0;
 }
 "#;

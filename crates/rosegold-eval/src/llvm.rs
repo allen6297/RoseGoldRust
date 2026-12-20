@@ -3028,6 +3028,7 @@ pub fn link_and_run(
             ]);
         } else {
             cmd.arg("-lm");
+            cmd.arg("-ldl");
         }
         let link = cmd.output();
         let _ = fs::remove_dir_all(&tmp);
@@ -3223,6 +3224,7 @@ pub fn link_godot(checker: &Checker, output: Option<&Path>, cwd: &Path) -> Nativ
             ]);
         } else {
             cmd.arg("-lm");
+            cmd.arg("-ldl");
         }
         cmd.current_dir(&cache);
         let link = cmd.output();

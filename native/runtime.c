@@ -206,6 +206,8 @@ typedef struct RGWin {
 #if defined(_WIN32)
     HWND hwnd;
     int32_t dpi;
+#else
+    unsigned long hwnd;
 #endif
     struct RGWin *next;
 } RGWin;

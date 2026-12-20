@@ -1,63 +1,21 @@
 //! Win32 window for `__ui`, matching the Swing host in `HostUi` when a desktop exists.
 //! Hidden windows stay invisible. `run` pumps until every native window is closed.
 
-#[cfg(windows)]
+#![cfg(windows)]
+
 use std::cell::RefCell;
-#[cfg(windows)]
 use std::ffi::c_void;
-#[cfg(windows)]
 use std::sync::Once;
 
-#[derive(Clone)]
-#[allow(dead_code)]
-pub(super) enum NativeEvent {
-    Mouse {
-        id: i64,
-        x: i32,
-        y: i32,
-        kind: MouseKind,
-    },
-    Key {
-        id: i64,
-        code: i32,
-        text: String,
-    },
-    Wheel {
-        id: i64,
-        x: i32,
-        y: i32,
-        delta: i32,
-    },
-    Resize {
-        id: i64,
-        w: i32,
-        h: i32,
-    },
-    Close {
-        id: i64,
-    },
-}
-
-#[derive(Clone, Copy)]
-#[allow(dead_code)]
-pub(super) enum MouseKind {
-    Move,
-    LeftDown,
-    LeftUp,
-    RightUp,
-}
+use super::{MouseKind, NativeEvent};
 
 pub(super) fn open(id: i64, title: &str, w: i32, h: i32, visible: bool) -> Option<isize> {
-    if !cfg!(windows) {
-        return None;
-    }
     PENDING.with(|slot| slot.set(id));
     let hwnd = unsafe { create_window(title, w, h, visible) };
     PENDING.with(|slot| slot.set(0));
     hwnd
 }
 
-#[cfg(windows)]
 pub(super) fn destroy(hwnd: isize) {
     if hwnd != 0 {
         unsafe {
@@ -66,10 +24,6 @@ pub(super) fn destroy(hwnd: isize) {
     }
 }
 
-#[cfg(not(windows))]
-pub(super) fn destroy(_hwnd: isize) {}
-
-#[cfg(windows)]
 pub(super) fn show(hwnd: isize, visible: bool) {
     if hwnd == 0 {
         return;
@@ -82,10 +36,6 @@ pub(super) fn show(hwnd: isize, visible: bool) {
     }
 }
 
-#[cfg(not(windows))]
-pub(super) fn show(_hwnd: isize, _visible: bool) {}
-
-#[cfg(windows)]
 pub(super) fn set_title(hwnd: isize, title: &str) {
     if hwnd == 0 {
         return;
@@ -96,10 +46,6 @@ pub(super) fn set_title(hwnd: isize, title: &str) {
     }
 }
 
-#[cfg(not(windows))]
-pub(super) fn set_title(_hwnd: isize, _title: &str) {}
-
-#[cfg(windows)]
 pub(super) fn set_client_size(hwnd: isize, w: i32, h: i32) {
     if hwnd == 0 {
         return;
@@ -126,10 +72,6 @@ pub(super) fn set_client_size(hwnd: isize, w: i32, h: i32) {
     }
 }
 
-#[cfg(not(windows))]
-pub(super) fn set_client_size(_hwnd: isize, _w: i32, _h: i32) {}
-
-#[cfg(windows)]
 pub(super) fn present(hwnd: isize, fb: &[u32], w: i32, h: i32) {
     if hwnd == 0 || w < 1 || h < 1 || fb.len() < (w as usize) * (h as usize) {
         return;
@@ -139,10 +81,6 @@ pub(super) fn present(hwnd: isize, fb: &[u32], w: i32, h: i32) {
     }
 }
 
-#[cfg(not(windows))]
-pub(super) fn present(_hwnd: isize, _fb: &[u32], _w: i32, _h: i32) {}
-
-#[cfg(windows)]
 pub(super) fn set_cursor(hwnd: isize, kind: i32) {
     if hwnd == 0 {
         return;
@@ -161,10 +99,6 @@ pub(super) fn set_cursor(hwnd: isize, kind: i32) {
     }
 }
 
-#[cfg(not(windows))]
-pub(super) fn set_cursor(_hwnd: isize, _kind: i32) {}
-
-#[cfg(windows)]
 pub(super) fn pump() -> Vec<NativeEvent> {
     let mut out = Vec::new();
     unsafe {
@@ -178,19 +112,6 @@ pub(super) fn pump() -> Vec<NativeEvent> {
     out
 }
 
-#[cfg(not(windows))]
-pub(super) fn pump() -> Vec<NativeEvent> {
-    Vec::new()
-}
-
-#[allow(dead_code)]
-pub(super) fn desktop_available() -> bool {
-    open(1, "RoseGold", 32, 32, false)
-        .inspect(|hwnd| destroy(*hwnd))
-        .is_some()
-}
-
-#[cfg(windows)]
 unsafe fn create_window(title: &str, w: i32, h: i32, visible: bool) -> Option<isize> {
     register();
     let wide = wide(title);
@@ -226,12 +147,6 @@ unsafe fn create_window(title: &str, w: i32, h: i32, visible: bool) -> Option<is
     Some(hwnd)
 }
 
-#[cfg(not(windows))]
-unsafe fn create_window(_title: &str, _w: i32, _h: i32, _visible: bool) -> Option<isize> {
-    None
-}
-
-#[cfg(windows)]
 fn register() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| unsafe {
@@ -253,17 +168,14 @@ fn register() {
     });
 }
 
-#[cfg(windows)]
 fn instance() -> isize {
     unsafe { GetModuleHandleW(std::ptr::null()) }
 }
 
-#[cfg(windows)]
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-#[cfg(windows)]
 thread_local! {
     static EVENTS: RefCell<Vec<NativeEvent>> = const { RefCell::new(Vec::new()) };
 }
@@ -272,12 +184,10 @@ thread_local! {
     static PENDING: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(windows)]
 fn push_event(event: NativeEvent) {
     EVENTS.with(|q| q.borrow_mut().push(event));
 }
 
-#[cfg(windows)]
 unsafe extern "system" fn wnd_proc(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize {
     let stored = GetWindowLongPtrW(hwnd, -21);
     let id = if stored == 0 {
@@ -379,7 +289,6 @@ unsafe extern "system" fn wnd_proc(hwnd: isize, msg: u32, wparam: usize, lparam:
     }
 }
 
-#[cfg(windows)]
 fn key_down(vk: i32) -> Option<(i32, String)> {
     let shift = unsafe { GetKeyState(0x10) } < 0;
     let ctrl = unsafe { GetKeyState(0x11) } < 0;
@@ -425,7 +334,6 @@ fn key_down(vk: i32) -> Option<(i32, String)> {
     None
 }
 
-#[cfg(windows)]
 unsafe fn blit(hwnd: isize, fb: &[u32], w: i32, h: i32) {
     let hdc = GetDC(hwnd);
     if hdc == 0 {
@@ -455,7 +363,6 @@ unsafe fn blit(hwnd: isize, fb: &[u32], w: i32, h: i32) {
     ReleaseDC(hwnd, hdc);
 }
 
-#[cfg(windows)]
 const CLASS: &[u16] = &[
     b'R' as u16,
     b'o' as u16,
@@ -470,10 +377,8 @@ const CLASS: &[u16] = &[
     0,
 ];
 
-#[cfg(windows)]
 const WS_OVERLAPPEDWINDOW: u32 = 0x00CF0000;
 
-#[cfg(windows)]
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct Rect {
@@ -483,7 +388,6 @@ struct Rect {
     bottom: i32,
 }
 
-#[cfg(windows)]
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct Point {
@@ -491,7 +395,6 @@ struct Point {
     y: i32,
 }
 
-#[cfg(windows)]
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Msg {
@@ -503,7 +406,6 @@ struct Msg {
     pt: Point,
 }
 
-#[cfg(windows)]
 impl Default for Msg {
     fn default() -> Self {
         Self {
@@ -517,7 +419,6 @@ impl Default for Msg {
     }
 }
 
-#[cfg(windows)]
 #[repr(C)]
 struct WndClassW {
     size: u32,
@@ -534,7 +435,6 @@ struct WndClassW {
     icon_sm: isize,
 }
 
-#[cfg(windows)]
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct Paint {
@@ -546,7 +446,6 @@ struct Paint {
     reserved: [u8; 32],
 }
 
-#[cfg(windows)]
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct BitmapHeader {
@@ -563,7 +462,6 @@ struct BitmapHeader {
     clr_important: u32,
 }
 
-#[cfg(windows)]
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct BitmapInfo {
@@ -571,7 +469,6 @@ struct BitmapInfo {
     colors: [u32; 3],
 }
 
-#[cfg(windows)]
 #[link(name = "user32")]
 #[link(name = "gdi32")]
 unsafe extern "system" {
