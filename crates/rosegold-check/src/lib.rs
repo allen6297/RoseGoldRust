@@ -70,6 +70,28 @@ mod tests {
     }
 
     #[test]
+    fn constexpr_call_can_initialize_const() {
+        let diags = check_source(
+            "@constexpr\nfn twice(n: Int): Int {\n    return n * 2;\n}\nconst k: Int = twice(4);\nfn main(): Int {\n    return k;\n}\n",
+            "constexpr.rg",
+        );
+        let errors: Vec<_> = diags.iter().filter(|d| d.severity == "error").collect();
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn non_constexpr_call_cannot_initialize_const() {
+        let diags = check_source(
+            "fn twice(n: Int): Int {\n    return n * 2;\n}\nconst k: Int = twice(4);\nfn main(): Int {\n    return 0;\n}\n",
+            "constexpr_bad.rg",
+        );
+        assert!(
+            diags.iter().any(|d| d.message.contains("must be an Int")),
+            "{diags:?}"
+        );
+    }
+
+    #[test]
     fn extern_int_call_checks() {
         let diags = check_source(
             "extern rust \"add.dll\" \"add\" fn rust_add(a: Int, b: Int): Int;\nfn main(): Int {\n    return rust_add(2, 3);\n}\n",
