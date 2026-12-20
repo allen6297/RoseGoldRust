@@ -1,0 +1,261 @@
+//! Bytecode VM parity against the tree-walk interpreter.
+//! Covered files must lower to bytecode rather than silently falling back.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+
+use rosegold_eval::{
+    bytecode_coverage, dump_ir, run_file, run_file_tree_walk, run_source, run_source_tree_walk,
+    BytecodeFnStatus, Outcome,
+};
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn cwd_lock() -> MutexGuard<'static, ()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    let guard = LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
+    std::env::set_current_dir(repo_root()).unwrap();
+    guard
+}
+
+fn walk_rg(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<_> = rd.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let path = entry.path();
+        if path.is_dir() {
+            walk_rg(&path, out);
+        } else if path.extension().and_then(|e| e.to_str()) == Some("rg") {
+            out.push(path);
+        }
+    }
+}
+
+fn normalize(text: &str) -> String {
+    text.replace("\r\n", "\n")
+}
+
+fn same_outcome(vm: &Outcome, tree: &Outcome) -> Result<(), String> {
+    if vm.ok != tree.ok
+        || vm.exit_code != tree.exit_code
+        || normalize(&vm.out) != normalize(&tree.out)
+        || normalize(&vm.message) != normalize(&tree.message)
+    {
+        return Err(format!(
+            "vm ok={} exit={} msg={:?} out={:?}\ntree ok={} exit={} msg={:?} out={:?}",
+            vm.ok,
+            vm.exit_code,
+            vm.message,
+            vm.out,
+            tree.ok,
+            tree.exit_code,
+            tree.message,
+            tree.out
+        ));
+    }
+    Ok(())
+}
+
+fn user_file(status: &BytecodeFnStatus, path: &Path) -> bool {
+    let file = status.file.replace('\\', "/");
+    let shown = path.display().to_string().replace('\\', "/");
+    file == shown || file.ends_with(&shown) || Path::new(&status.file).file_name() == path.file_name()
+}
+
+fn unexpected_fallback(status: &[BytecodeFnStatus], path: &Path) -> Vec<String> {
+    status
+        .iter()
+        .filter(|item| user_file(item, path) && !item.compiled && !item.is_extern && !item.is_abstract)
+        .map(|item| item.name.clone())
+        .collect()
+}
+
+fn assert_file_parity(path: &Path, allow_extern_fallback: bool) {
+    let source = fs::read_to_string(path).unwrap();
+    let shown = path.display().to_string();
+    let coverage = bytecode_coverage(&source, &shown).unwrap_or_else(|err| {
+        panic!("{} coverage failed: {err}", path.display());
+    });
+    let fallback = unexpected_fallback(&coverage, path);
+    assert!(
+        fallback.is_empty(),
+        "{} fell back to the tree walk: {:?}",
+        path.display(),
+        fallback
+    );
+    if !allow_extern_fallback {
+        let externs: Vec<_> = coverage
+            .iter()
+            .filter(|item| user_file(item, path) && item.is_extern)
+            .map(|item| item.name.clone())
+            .collect();
+        assert!(
+            externs.is_empty(),
+            "{} has extern functions: {:?}",
+            path.display(),
+            externs
+        );
+    }
+    if coverage.iter().any(|item| user_file(item, path) && item.compiled) {
+        let ir = dump_ir(&source, &shown).unwrap_or_default();
+        assert!(
+            !ir.contains("{ tree-walk }") || allow_extern_fallback,
+            "{} entry IR still has tree-walk functions:\n{ir}",
+            path.display()
+        );
+    }
+    let argv = [shown.clone()];
+    let vm = run_file(path, &argv);
+    let tree = run_file_tree_walk(path, &argv);
+    if let Err(err) = same_outcome(&vm, &tree) {
+        panic!("{} VM/tree-walk mismatch:\n{err}", path.display());
+    }
+}
+
+fn assert_source_parity(source: &str, path: &str) {
+    let coverage = bytecode_coverage(source, path).unwrap_or_else(|err| {
+        panic!("{path} coverage failed: {err}");
+    });
+    let fallback: Vec<_> = coverage
+        .iter()
+        .filter(|item| item.file.replace('\\', "/").ends_with(path) && !item.compiled && !item.is_extern)
+        .map(|item| item.name.clone())
+        .collect();
+    assert!(fallback.is_empty(), "{path} fell back: {fallback:?}");
+    let ir = dump_ir(source, path).unwrap();
+    assert!(
+        !ir.contains("{ tree-walk }"),
+        "{path} entry IR fell back:\n{ir}"
+    );
+    let argv = [path.to_string()];
+    let vm = run_source(source, path, &argv);
+    let tree = run_source_tree_walk(source, path, &argv);
+    if let Err(err) = same_outcome(&vm, &tree) {
+        panic!("{path} VM/tree-walk mismatch:\n{err}");
+    }
+    assert!(vm.ok, "{path} failed: {}\n{}", vm.message, vm.out);
+}
+
+#[test]
+fn pass_suite_runs_on_vm_with_interpreter_parity() {
+    let _cwd = cwd_lock();
+    let root = repo_root().join("tests/pass");
+    let mut files = Vec::new();
+    walk_rg(&root, &mut files);
+    assert!(!files.is_empty(), "no pass files under {}", root.display());
+    for path in files {
+        assert_file_parity(&path, false);
+        let shown = path.display().to_string();
+        let vm = run_file(&path, &[shown]);
+        assert!(
+            vm.ok && vm.exit_code == 0,
+            "{} failed on the VM: {}\n{}",
+            path.display(),
+            vm.message,
+            vm.out
+        );
+    }
+}
+
+#[test]
+fn examples_run_on_vm_with_interpreter_parity() {
+    let _cwd = cwd_lock();
+    let root = repo_root().join("examples");
+    let mut files = Vec::new();
+    walk_rg(&root, &mut files);
+    assert!(!files.is_empty(), "no examples under {}", root.display());
+    for path in files {
+        let ffi = path.ends_with("ffi/main.rg") || path.ends_with("ffi\\main.rg");
+        assert_file_parity(&path, ffi);
+    }
+}
+
+#[test]
+fn static_methods_execute_on_the_vm() {
+    let _cwd = cwd_lock();
+    assert_source_parity(
+        "class C { static fn n(): Int { return 5; } }\nfn main(): Int {\n    print(C.n());\n    return 0;\n}\n",
+        "static_method.rg",
+    );
+    let out = run_source(
+        "class A { static fn n(): Int { return 5; } }\nclass B extends A {}\nclass C { static fn add(a: Int, b: Int = 4): Int { return a + b; } }\nfn main(): Int {\n    print(B.n());\n    print(A.n());\n    print(C.add(1));\n    return 0;\n}\n",
+        "static_inherit.rg",
+        &["static_inherit.rg".into()],
+    );
+    assert!(out.ok, "{}", out.message);
+    assert_eq!(normalize(&out.out), "5\n5\n5\n");
+}
+
+#[test]
+fn match_binds_with_break_and_continue_run_on_the_vm() {
+    let _cwd = cwd_lock();
+    assert_source_parity(
+        "enum E { A(Int), B }\nfn main(): Int {\n    var n = 0;\n    for i in 0..3 {\n        match E.A(i) {\n            A(v) { if v == 1 { break; } n += v; }\n            B { n += 1; }\n        }\n    }\n    print(n);\n    return 0;\n}\n",
+        "match_bind_break.rg",
+    );
+    assert_source_parity(
+        "enum E { A(Int), B }\nfn main(): Int {\n    var n = 0;\n    for i in 0..3 {\n        match E.A(i) {\n            A(v) { if v == 1 { continue; } n += v; }\n            B { n += 1; }\n        }\n    }\n    print(n);\n    return 0;\n}\n",
+        "match_bind_continue.rg",
+    );
+    let shadowed = run_source(
+        "enum E { A(Int) }\nfn main(): Int {\n    var v = 9;\n    for i in 0..3 {\n        match E.A(i) {\n            A(v) { if v == 1 { break; } print(v); }\n        }\n    }\n    print(v);\n    return 0;\n}\n",
+        "match_bind_shadow.rg",
+        &["match_bind_shadow.rg".into()],
+    );
+    assert!(shadowed.ok, "{}", shadowed.message);
+    assert_eq!(normalize(&shadowed.out), "0\n9\n");
+}
+
+#[test]
+fn language_constructs_keep_vm_parity() {
+    let _cwd = cwd_lock();
+    let cases = [
+        (
+            "fn add(a: Int, b: Int = 2): Int { return a + b; }\nfn main(): Int {\n    print(add(3));\n    return 0;\n}\n",
+            "5\n",
+        ),
+        (
+            "class C {\n    var n: Int = 1;\n    fn add(a: Int, b: Int = 4): Int { return a + b; }\n}\nfn main(): Int {\n    var c = C {};\n    print(c.add(1));\n    c.n += 2;\n    print(c.n);\n    return 0;\n}\n",
+            "5\n3\n",
+        ),
+        (
+            "class C {\n    var n: Int = 1 get { return n + 1; } set(v) { n = v * 2; };\n}\nfn main(): Int {\n    var c = C {};\n    print(c.n);\n    c.n = 3;\n    print(c.n);\n    return 0;\n}\n",
+            "1\n3\n",
+        ),
+        (
+            "@ufcs\nfn twice(n: Int): Int { return n * 2; }\nfn main(): Int {\n    print(3.twice());\n    return 0;\n}\n",
+            "6\n",
+        ),
+        (
+            "class A { fn n(): Int { return 1; } }\nclass B extends A { fn n(): Int { return super.n() + 1; } }\nfn main(): Int {\n    var b = B {};\n    print(b.n());\n    return 0;\n}\n",
+            "2\n",
+        ),
+        (
+            "async fn work(): Int { return 7; }\nasync fn main(): Int {\n    print(await work());\n    return 0;\n}\n",
+            "7\n",
+        ),
+        (
+            "fn main(): Int {\n    var m = { \"a\": 1 };\n    m[\"a\"] += 3;\n    print(m[\"a\"]);\n    for k in m { print(k); }\n    return 0;\n}\n",
+            "4\na\n",
+        ),
+        (
+            "from vec import Vec2;\nfn main(): Int {\n    var p = Vec2 { x: 3.0, y: 4.0 };\n    print(p.length());\n    return 0;\n}\n",
+            "5\n",
+        ),
+    ];
+    for (i, (source, expected)) in cases.iter().enumerate() {
+        let path = format!("construct_{i}.rg");
+        assert_source_parity(source, &path);
+        let vm = run_source(source, &path, &[path.clone()]);
+        assert_eq!(normalize(&vm.out), *expected, "{path}");
+    }
+}
