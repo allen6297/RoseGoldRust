@@ -1,0 +1,476 @@
+# RoseGold standard library
+
+`builtin/std` is RoseGold source plus host modules. `import std` loads the root crate (`UUID`). Child crates load by short name (`import math`) or dotted name (`import std.math`). TerraLite APIs live under `builtin/std/TerraLite/` and import as `ConfigAPI`, `GUIAPI`, and the rest.
+
+RoseGold has no `Option` or `Result` types. Missing values use `null` or a caller-supplied fallback. Failures use `throws` / `try` / `do` / `catch`. Thrown values are strings.
+
+Examples below were run with `rg run`. Indexes and `str.length` follow the interpreter’s UTF-16 code units.
+
+## `std`
+
+```rg
+import std;
+
+fn main(): Int {
+    var id = std.v4();
+    checks.that(std.valid(id.to_string()));
+    checks.that(std.nil().is_nil());
+    return 0;
+}
+```
+
+| Name | Role |
+| --- | --- |
+| `trait Identifiable` | `fn id(self): UUID` |
+| `data UUID` | Field `value: String`. Implements `Identifiable` |
+| `UUID.id()` | Returns this UUID |
+| `UUID.to_string()` | Dashed form |
+| `UUID.hex()` | 32 hex digits, no dashes |
+| `UUID.is_nil()` | True for the nil UUID |
+| `UUID.equals(other)` | True when `value` matches |
+| `nil()` | `00000000-0000-0000-0000-000000000000` |
+| `v4()` | Random version-4 UUID |
+| `valid(s)` | True when `s` is 32 hex digits, dashes optional |
+| `parse(s) throws` | Dashed UUID, or throw `invalid UUID` |
+
+`parse` accepts undashed hex and rewrites it with dashes.
+
+## `math`
+
+```rg
+import math;
+
+fn main(): Int {
+    checks.eq(math.abs(-7), 7);
+    checks.eq(math.clamp(5, 10, 1), 5);
+    checks.eq(math.hypot(3.0, 4.0), 5.0);
+    return 0;
+}
+```
+
+Integer helpers use checked `Int`. `abs(int_min())` and `gcd(int_min(), 0)` return `int_min()` because the positive magnitude does not fit in `Int`. `clamp` / `clampf` swap the bounds when `lo > hi`.
+
+| Name | Role |
+| --- | --- |
+| `int_min()` | Smallest `Int` (`-9223372036854775808`) |
+| `abs(n)` | Absolute value |
+| `sign(n)` | `-1`, `0`, or `1` |
+| `min(a, b)` / `max(a, b)` | Integer min / max |
+| `clamp(v, lo, hi)` | Clamp `v` into the inclusive range |
+| `even(n)` / `odd(n)` | `n % 2` tests; works for negatives |
+| `gcd(a, b)` | Non-negative gcd; `gcd(0, 0)` is `0` |
+| `pow(a, b)` | Integer power. Negative `b` returns `0` |
+| `rand_int(n)` | Uniform `Int` in `0 .. n`. `n` must be `> 0` |
+| `sin` / `cos` / `tan` | Radians. `tan` throws on division by zero when `cos` is `0` |
+| `atan2(y, x)` | Angle of `(x, y)` |
+| `sqrt(n)` | Square root. `n` must be `>= 0` |
+| `hypot(a, b)` | `sqrt(a*a + b*b)` |
+| `powf(a, b)` | Float power |
+| `to_int(n)` | Truncate toward zero |
+| `to_float(n)` | `Int` to `Float` |
+| `floor` / `ceil` / `round` | Float rounding. `round` is half away from zero |
+| `fabs` / `minf` / `maxf` / `clampf` | Float versions of `abs` / `min` / `max` / `clamp` |
+| `pi()` / `tau()` | `3.141592653589793` and `2π` |
+| `rad(degrees)` / `deg(radians)` | Angle conversion |
+| `random()` | Float in `[0, 1)` |
+| `lerp(a, b, t)` | `a + (b - a) * t` |
+| `move_toward(current, target, delta)` | Step toward `target` by `|delta|` |
+
+## `str`
+
+```rg
+import str;
+
+fn main(): Int {
+    checks.eq_string(str.upper("Hi"), "HI");
+    checks.eq_string(str.pad_left("7", 3, "0"), "007");
+    checks.eq(str.last_find("hello", "l"), 3);
+    return 0;
+}
+```
+
+`length`, `slice`, `find`, and `s[i]` use UTF-16 indexes. `slice` clamps indexes. Empty `split` separator splits into UTF-16 units. `replace` with an empty `old` returns `s` unchanged. `repeat` treats a negative count as `0`.
+
+| Name | Role |
+| --- | --- |
+| `contains(s, sub)` | Substring test |
+| `starts_with` / `ends_with` | Prefix / suffix |
+| `length(s)` | UTF-16 length |
+| `is_empty(s)` | True when `s` is `""` |
+| `is_blank(s)` | True when `trim(s)` is empty |
+| `repeat(s, n)` | Repeat `n` times |
+| `upper` / `lower` | Case mapping |
+| `trim(s)` | Strip characters `<= U+0020` |
+| `is_trim_char(ch)` | True for space, tab, LF, CR |
+| `trim_start` / `trim_end` | Strip those ASCII whitespace characters on one side |
+| `slice(s, start, end)` | Half-open slice |
+| `split(s, sep)` | Split; keeps trailing empties |
+| `lines(s)` | Split on `\n`, drop `\r`, drop a final empty line after a trailing newline |
+| `replace(s, old, with)` | Replace every `old` |
+| `find` / `last_find` | First / last index, or `-1`. Empty needle: `find` is `0`, `last_find` is `length` |
+| `count(s, sub)` | Non-overlapping occurrences. Empty `sub` is `0` |
+| `char_at(s, i)` | One UTF-16 unit, or `""` when `i` is out of range |
+| `capitalize(s)` | Uppercase the first unit |
+| `strip_prefix` / `strip_suffix` | Remove the affix when present |
+| `pad_unit(fill)` | First unit of `fill`, or space when `fill` is empty |
+| `pad_left` / `pad_right` | Pad to `width` with `pad_unit(fill)` |
+
+## `collections`
+
+```rg
+import collections;
+
+fn main(): Int {
+    checks.eq(collections.sum([1, 2, 3]), 6);
+    checks.that(collections.unique([1, 2, 1]) == [1, 2]);
+    checks.eq(collections.first([], 9), 9);
+    return 0;
+}
+```
+
+| Name | Role |
+| --- | --- |
+| `contains[T](xs, item)` | Linear search |
+| `index_of[T](xs, item)` | First index, or `-1` |
+| `count[T](xs, item)` | Occurrences |
+| `is_empty[T](xs)` | `len(xs) == 0` |
+| `first[T](xs, fallback)` / `last[T](...)` | End items, or `fallback` when empty |
+| `sum(xs)` | Sum of `Array[Int]`; empty is `0` |
+| `product(xs)` | Product of `Array[Int]`; empty is `1` |
+| `min(xs, fallback)` / `max(xs, fallback)` | Extrema, or `fallback` when empty |
+| `join(xs, sep)` | Join `Array[String]` |
+| `reversed[T](xs)` | Copy in reverse order |
+| `concat[T](a, b)` | Concatenate |
+| `unique[T](xs)` | First occurrence of each item |
+| `take[T](xs, n)` / `drop[T](xs, n)` | Prefix / suffix. Negative `n` is treated as `0` |
+| `slice[T](xs, start, end)` | Half-open slice with clamped indexes |
+| `flatten[T](rows)` | Concatenate `Array[Array[T]]` |
+| `any(xs)` / `all(xs)` | `Array[Bool]`. Empty `any` is false; empty `all` is true |
+
+## `helpers`
+
+TerraLite-oriented id and world helpers. `id`, `namespace_of`, `name_of`, `same_id`, `floor_block`, and `chunk_of` run anywhere. `holding`, `block_at`, `air`, `replace_block`, and `stack_at_least` call `player` / `world` and work only inside a hook.
+
+```rg
+import helpers;
+
+fn main(): Int {
+    checks.eq_string(helpers.id("ns", "stone"), "ns:stone");
+    checks.that(helpers.same_id("stone", "ns:stone"));
+    checks.eq(helpers.chunk_of(-1.0), -1);
+    return 0;
+}
+```
+
+| Name | Role |
+| --- | --- |
+| `id(namespace, name)` | `namespace:name`. Empty namespace returns `name`. A namespace that already contains `:` is returned as-is |
+| `namespace_of(id)` | Text before `:`, or `""` |
+| `name_of(id)` | Text after `:`, or the whole id |
+| `same_id(left, right)` | Same path; a missing namespace matches any namespace |
+| `holding(id)` | Hook: held item matches `id` |
+| `block_at(x, y, z)` | Hook: block id |
+| `air(x, y, z)` | Hook: cell is air |
+| `replace_block(x, y, z, was, next)` | Hook: set `next` when the cell matches `was` |
+| `floor_block(n)` | Floor a coordinate to a block index |
+| `chunk_of(n)` | `floor(n / 16)` |
+| `stack_at_least(slot, n)` | Hook: hotbar count `>= n` |
+
+## `io`
+
+Paths are sandboxed to the process working directory. A path that escapes with `..` throws `path outside sandbox`.
+
+```rg
+import io;
+
+fn main(): Int {
+    try io.write_text("note.txt", "hi");
+    checks.eq_string(try io.read_text("note.txt"), "hi");
+    io.remove("note.txt");
+    return 0;
+}
+```
+
+| Name | Role |
+| --- | --- |
+| `exists(path)` | True when the path exists |
+| `remove(path)` | Delete a file. False when it was already missing |
+| `read_text(path) throws` | Whole file as a string |
+| `read_lines(path) throws` | Lines without terminators. Empty file is `[]` |
+| `write_text(path, content) throws` | Create parent directories and write |
+| `write_lines(path, lines) throws` | Join with `\n` and write |
+| `append_text(path, content) throws` | Read existing text when present, then write |
+
+## `path`
+
+`join` uses the platform path rules and returns `/` separators.
+
+```rg
+import path;
+import str;
+
+fn main(): Int {
+    var p = path.join("dir", "file.txt");
+    checks.eq_string(path.filename(p), "file.txt");
+    checks.eq_string(path.stem(p), "file");
+    checks.eq_string(path.extension(p), "txt");
+    return 0;
+}
+```
+
+| Name | Role |
+| --- | --- |
+| `join(a, b)` | Join two paths |
+| `parent(p)` | Parent path, or `""` |
+| `stem(p)` | File name without the last extension. `.hidden` stays `.hidden` |
+| `filename(p)` | Last path component (`/` or `\`) |
+| `extension(p)` | Text after the last `.` in the filename. Leading-dot names have no extension |
+
+## `json`
+
+JSON `null` is not supported. `valid("null")` is false. `parse` throws `invalid JSON` or `json null is not supported`.
+
+```rg
+import json;
+
+fn main(): Int {
+    var parsed = try json.parse("{\"n\":1}");
+    checks.eq(parsed["n"], 1);
+    checks.eq_string(json.stringify(parsed), "{\"n\":1}");
+    return 0;
+}
+```
+
+| Name | Role |
+| --- | --- |
+| `parse(s) throws` | Parse into maps, arrays, strings, numbers, and bools |
+| `stringify(v)` | Compact JSON |
+| `valid(s)` | True when `parse` would succeed |
+
+## `regex`
+
+Invalid patterns: `valid` is false; the other calls throw `invalid regex: ...`. Indexes are UTF-16.
+
+```rg
+import regex;
+
+fn main(): Int {
+    checks.that(regex.is_match("a+", "aaa"));
+    checks.eq(regex.find("ll", "hello"), 2);
+    checks.eq_string(regex.replace("l", "hello", "L"), "heLLo");
+    return 0;
+}
+```
+
+| Name | Role |
+| --- | --- |
+| `valid(pattern)` | True when the pattern compiles |
+| `is_match(pattern, text)` | True when the pattern matches anywhere |
+| `find(pattern, text)` | Start index, or `-1` |
+| `find_match(pattern, text)` | Matched text, or `""` |
+| `captures(pattern, text)` | Group 0 plus capture groups, or `[]` |
+| `findall(pattern, text)` | Every match |
+| `replace(pattern, text, with)` | Replace every match |
+| `split(pattern, text)` | Split on matches |
+
+## `time`
+
+```rg
+import time;
+
+fn main(): Int {
+    checks.that(time.now() > 0);
+    time.sleep(0);
+    return 0;
+}
+```
+
+| Name | Role |
+| --- | --- |
+| `now()` | Milliseconds since the Unix epoch |
+| `sleep(ms)` | Block the current thread. Negative `ms` is treated as `0` |
+| `async delay(ms)` | Awaitable timer |
+
+## `vec`
+
+```rg
+from vec import Vec2;
+
+fn main(): Int {
+    var p = Vec2 { x: 3.0, y: 4.0 };
+    checks.eq(p.length(), 5.0);
+    checks.eq(p.normalized().length(), 1.0);
+    return 0;
+}
+```
+
+`from` imports take one name per statement: `from vec import Vec2;` then `from vec import Vec3;`.
+
+| Type | Members |
+| --- | --- |
+| `Vec2` | `x`, `y`, `length`, `add`, `sub`, `scale`, `dot`, `dist`, `negate`, `normalized` |
+| `Vec3 extends Vec2` | Adds `z`. Overrides `length`, `add`, `sub`, `scale`, `dot`, `dist`, `negate`, `normalized` |
+
+`normalized` of a zero vector returns the zero vector.
+
+## `ui`
+
+Desktop widgets. Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`. Import the crate and the types you construct:
+
+```rg
+import ui;
+from ui import Color;
+from ui import Label;
+
+fn main(): Int {
+    checks.eq(Color.Red.value(), 16711680);
+    var w = try ui.open_hidden("demo", 160, 100);
+    w.add(Label { text: "Hi" });
+    w.close();
+    return 0;
+}
+```
+
+`Color.value()` is a UFCS method, so `import ui` is required for `c.value()`.
+
+### Color and theme
+
+| Name | Role |
+| --- | --- |
+| `enum Color` | `Black`, `Red`, `Green`, `Yellow`, `Blue`, `Magenta`, `Cyan`, `White`, `Rgb(r, g, b)`, `Argb(a, r, g, b)` |
+| `rgb(r, g, b)` / `argb(a, r, g, b)` | Constructors |
+| `value(c)` | Packed `0xRRGGBB`. `Argb` keeps RGB and drops alpha |
+| `class Theme` | Window and control colors |
+| `default_theme()` | Default `Theme` |
+
+### Window
+
+| Name | Role |
+| --- | --- |
+| `open` / `open_theme` | Visible window |
+| `open_hidden` / `open_hidden_theme` | Hidden window |
+| `Window` | `show`, `hide`, `close`, `poll`, `next_frame`, `alive`, `set_title`, `set_size`, `add`, `run`, `confirm`, `alert`, `menu`, `request_close`, plus test helpers `click_at`, `right_click_at`, `key_at`, `scroll_at`, `hover_at`, `drag_to`, `drag_end` |
+| `confirm` / `alert` / `menu` / `request_close` | UFCS wrappers on `Window` |
+| `run()` | Host event loop |
+| `count()` | Open window count |
+| `backend()` / `platform()` / `kind()` | Host names. `kind` is `desktop`, `mobile`, or `web` |
+| `clipboard_get` / `clipboard_set` | Clipboard |
+| `font_height()` / `text_width(s)` | Text metrics |
+| `cursor_arrow` / `cursor_hand` / `cursor_ibeam` | Pointer shape |
+| `hit_test` / `pointer_over` | Hit testing with 2px slop |
+
+### Traits, layout, and chrome
+
+| Name | Role |
+| --- | --- |
+| `trait Widget` | Layout, paint, input, focus |
+| `trait LazyRows` | `count`, `row(i)` for `LazyColumn` |
+| `class Style` | Optional `fill` / `ink`, `pad` |
+| `Pad` / `Backdrop` | Padding and fill wrappers |
+| `padding` / `background` / `style` | UFCS wrappers |
+| `VStack` / `HStack` / `Spacer` / `Labeled` | Layout |
+| `ScrollView` | Vertical scroll viewport |
+| `PopupMenu` / `Dialog` | Overlay menu and modal dialog |
+| `TipWrap` / `tip` | Tooltip wrapper |
+
+Layout helpers used by widgets: `drop_last`, `str_slice`, `line_step`, `control_height`, `sb_width`, `corner_r`, `fill_round`, `stroke_round`, `paint_chevron`, `paint_vscroll`, `vscroll_hit`, `vscroll_offset_at`, `wrap_lines`, `wrapped_height`.
+
+### Controls
+
+| Type | Notes |
+| --- | --- |
+| `Label` | Wrapped text. `set_text`, `foreground`, `style` |
+| `Button` | `clicked` signal. `set_text`, `set_enabled`, `background`, `foreground`, `style` |
+| `TextField` | Single or multiline. `changed` / `submitted`. `set_text`, `set_enabled` |
+| `Toggle` / `Checkbox` | Boolean controls with `changed` |
+| `RadioGroup` | Exclusive string choices |
+| `ProgressBar` | `set_value` |
+| `Slider` | Integer range with `changed` |
+| `Dropdown` | Closed / open list |
+| `Canvas` | `redraw` signal |
+| `ImageView` | File path or RGB pixels |
+| `LabelRows` / `FilteredLabels` | `LazyRows` sources |
+| `LazyColumn` | Virtualized list |
+
+UFCS helpers: `on_click`, `on_change`, `button`, `label`, `field`, `area`, `form_row`, `toggle`, `checkbox`, `radio_group`, `progress`, `slider`, `dropdown`. `make_image(iw, ih, pixels)` and `load_image(path)` build an `ImageView`.
+
+## TerraLite
+
+These crates talk to the game host. Registration helpers can run in the standalone interpreter; hook-only calls (`settings.value`, `chat.say`, `player.*`, `world.*`) throw outside a hook.
+
+### `ConfigAPI`
+
+| Name | Role |
+| --- | --- |
+| `class Config` | `name`, `value` |
+| `define(name, value)` | Build a config row |
+
+```rg
+import ConfigAPI;
+
+fn main(): Int {
+    var glow = ConfigAPI.define("glow", "on");
+    checks.eq_string(glow.value, "on");
+    return 0;
+}
+```
+
+### `SettingsAPI`
+
+| Name | Role |
+| --- | --- |
+| `SettingsCategory` / `SettingsOption` / `Settings` | Settings page rows |
+| `createCategory(name, description)` | Category heading |
+| `createOption(category, name, description, default)` | Settings row |
+| `choices(option, list)` | Cycle list |
+| `on_change(option, fn)` | Called after the row steps |
+| `value(name)` | Current value. Hook only |
+
+See `docs/settingsapi.md`.
+
+### `GUIAPI`
+
+Mod screens drawn by TerraLite. See `docs/guiapi.md`.
+
+| Name | Role |
+| --- | --- |
+| `Vec2` | `x`, `y` |
+| `Element` | Abstract row: `name`, `size`, `position` |
+| `TextElement` | Label / button / heading / icon / field row |
+| `SliderElement` / `ButtonElement` / `NineSliceElement` / `CheckboxElement` / `DropdownElement` | Other element kinds |
+| `Screen` | `name`, `size`, `position`, `elements` |
+| `vec(x, y)` | `Vec2` |
+| `color_bits(c)` | `0xRRGGBB`. `Argb` drops alpha |
+| `text` / `button` / `heading` / `icon` / `field` | Row constructors |
+| `read(screen, name)` | Typed field text |
+| `place(element, at)` | Set position |
+| `createScreen` / `addElement` / `removeElement` | Screen lifetime |
+| `at_rest(element)` | True at the default `(16, 48)` stack origin |
+| `on_press(screen, key, fn)` | Enter or click |
+| `open` / `openNamed` | Open from a hook |
+| `say(line)` | Chat line. Hook only |
+
+### `ModAPI`
+
+| Name | Role |
+| --- | --- |
+| `TLRegistry` | `open`, `register` |
+| `TLMod` | `log` and `listen*` event helpers |
+| `TLRegister` | Registry slots (`ITEM`, `BLOCK`, …) plus texture / recipe / loot helpers |
+| `registry(kind)` | Empty registry |
+| `createMod(name, version)` | Mod object |
+| `createRegister(owner)` | Registries for that mod |
+| `trait Tickable` / `Interactable` | Tick and use hooks |
+| `TickBehavior` / `UseBehavior` | No-op bases |
+| `bindTick` / `bindEntityTick` / `bindUseBlock` / `bindUseItem` / `bindUseEntity` | Event wiring |
+
+### `Blocks` / `Items` / `Entities` / `BlockEntities`
+
+| Crate | Public surface |
+| --- | --- |
+| `Blocks` | `Block`, `BlockProperties`, `texture`, `model`, `hardness`, `light`, `defineBlock`, `defineBlockItem` |
+| `Items` | `Item` (`places`, `stack`), `ItemProperties`, `places`, `stack`, `defineItem` |
+| `Entities` | `Entity` (`setModel`, `setHostile`, `spawnEgg`, `setHearts`, `setHurtbox`, `setSpeed`, `spawn`, `despawn`, `spawnNear`), matching free functions, `defineEntity`, `EntityProperties` |
+| `BlockEntities` | `BlockEntity` (`get`, `set`, `getInt`, `setInt`, `clear`, `has`, `openScreen`, `openAt`), `bind`, free `get` / `set` / `getInt` / `setInt` / `clear` / `has` / `openScreen` / `openAt`, `focusX/Y/Z`, `slotId`, `slotCount`, `setSlot`, `deposit`, `withdraw`, `depositFocus`, `withdrawFocus` |
+
+`defineBlock("demo", "brick", "", "", 1.5, 0)` returns id `demo:brick`. Machine tiles use keys `in` / `in_n`, `fuel` / `fuel_n`, `out` / `out_n`, plus `progress` / `burn`.

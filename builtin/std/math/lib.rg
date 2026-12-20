@@ -1,4 +1,11 @@
+fn int_min(): Int {
+    return -9223372036854775807 - 1;
+}
+
 fn abs(n: Int): Int {
+    if (n == int_min()) {
+        return n;
+    }
     if (n < 0) {
         return -n;
     }
@@ -30,28 +37,46 @@ fn max(a: Int, b: Int): Int {
 }
 
 fn clamp(v: Int, lo: Int, hi: Int): Int {
-    if (v < lo) {
-        return lo;
+    var low = lo;
+    var high = hi;
+    if (low > high) {
+        var t = low;
+        low = high;
+        high = t;
     }
-    if (v > hi) {
-        return hi;
+    if (v < low) {
+        return low;
+    }
+    if (v > high) {
+        return high;
     }
     return v;
+}
+
+fn even(n: Int): Bool {
+    return n % 2 == 0;
+}
+
+fn odd(n: Int): Bool {
+    return n % 2 != 0;
 }
 
 fn gcd(a: Int, b: Int): Int {
     var x = a;
     var y = b;
-    if (x < 0) {
-        x = -x;
-    }
-    if (y < 0) {
-        y = -y;
-    }
     while (y != 0) {
+        if (y == 1 || y == -1) {
+            return 1;
+        }
         var t = y;
         y = x % y;
         x = t;
+    }
+    if (x < 0) {
+        if (x == int_min()) {
+            return x;
+        }
+        return -x;
     }
     return x;
 }
@@ -72,12 +97,20 @@ fn cos(n: Float): Float {
     return __math.cos(n);
 }
 
+fn tan(n: Float): Float {
+    return sin(n) / cos(n);
+}
+
 fn atan2(y: Float, x: Float): Float {
     return __math.atan2(y, x);
 }
 
 fn sqrt(n: Float): Float {
     return __math.sqrt(n);
+}
+
+fn hypot(a: Float, b: Float): Float {
+    return sqrt(a * a + b * b);
 }
 
 fn powf(a: Float, b: Float): Float {
@@ -98,6 +131,67 @@ fn floor(n: Float): Float {
 
 fn ceil(n: Float): Float {
     return __math.ceil(n);
+}
+
+fn round(n: Float): Float {
+    if (n >= 0.0) {
+        return floor(n + 0.5);
+    }
+    return ceil(n - 0.5);
+}
+
+fn fabs(n: Float): Float {
+    if (n < 0.0) {
+        return -n;
+    }
+    return n;
+}
+
+fn minf(a: Float, b: Float): Float {
+    if (a < b) {
+        return a;
+    }
+    return b;
+}
+
+fn maxf(a: Float, b: Float): Float {
+    if (a > b) {
+        return a;
+    }
+    return b;
+}
+
+fn clampf(v: Float, lo: Float, hi: Float): Float {
+    var low = lo;
+    var high = hi;
+    if (low > high) {
+        var t = low;
+        low = high;
+        high = t;
+    }
+    if (v < low) {
+        return low;
+    }
+    if (v > high) {
+        return high;
+    }
+    return v;
+}
+
+fn pi(): Float {
+    return 3.141592653589793;
+}
+
+fn tau(): Float {
+    return 6.283185307179586;
+}
+
+fn rad(degrees: Float): Float {
+    return degrees * pi() / 180.0;
+}
+
+fn deg(radians: Float): Float {
+    return radians * 180.0 / pi();
 }
 
 fn random(): Float {

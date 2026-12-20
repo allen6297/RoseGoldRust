@@ -20,6 +20,10 @@ data UUID impl Identifiable {
     fn is_nil(self): Bool {
         return value == "00000000-0000-0000-0000-000000000000";
     }
+
+    fn equals(self, other: UUID): Bool {
+        return value == other.value;
+    }
 }
 
 fn nil(): UUID {

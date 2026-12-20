@@ -3,7 +3,6 @@
 // var screen = GUIAPI.createScreen("notes", GUIAPI.vec(320.0, 240.0), GUIAPI.vec(40.0, 48.0));
 // GUIAPI.addElement(screen, GUIAPI.text("marker", "marker"));
 // GUIAPI.on_press(screen, "n", picked);
-import ui;
 from ui import Color;
 
 class Vec2 {
