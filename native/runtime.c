@@ -2498,6 +2498,16 @@ void rg_catch(RGValue *dest) {
     rg_set_void(&g_exc);
 }
 
+void rg_check_uncaught(void) {
+    const char *msg;
+    if (!g_thrown) {
+        return;
+    }
+    msg = g_exc.kind == RG_STRING && g_exc.p != NULL ? g_exc.p : "uncaught throw";
+    fprintf(stderr, "uncaught throw: %s\n", msg);
+    exit(1);
+}
+
 static RGFuture *rg_as_future(const RGValue *v) {
     if (v == NULL || v->kind != RG_FUTURE || v->p == NULL) {
         return NULL;

@@ -112,6 +112,38 @@ fn llvm_examples_match_interpreter() {
 }
 
 #[test]
+fn llvm_assert_bang_failure_keeps_message() {
+    if !clang_available() {
+        eprintln!("skipping llvm_assert_bang_failure_keeps_message: clang not on PATH");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("rg-llvm-assert-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("assert_fail.rg");
+    fs::write(
+        &path,
+        "@test\nfn fails() {\n    assert!(1 > 2);\n}\n",
+    )
+    .unwrap();
+    let shown = path.to_string_lossy().to_string();
+    let exe = env!("CARGO_BIN_EXE_rg");
+    let out = Command::new(exe)
+        .args(["llvm", "--test", "--run", &shown])
+        .current_dir(repo_root())
+        .output()
+        .expect("spawn rg");
+    let stdout = normalize_stdout(&String::from_utf8_lossy(&out.stdout));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(out.status.code(), Some(1), "stdout={stdout} stderr={stderr}");
+    assert!(
+        stdout.contains("assertion failed: 1 > 2"),
+        "stdout={stdout} stderr={stderr}"
+    );
+}
+
+#[test]
 fn llvm_ffi_example_stays_on_interpreter() {
     if !clang_available() {
         eprintln!("skipping llvm_ffi_example_stays_on_interpreter: clang not on PATH");

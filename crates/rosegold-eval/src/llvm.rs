@@ -69,6 +69,7 @@ declare void @rg_call_val(ptr, ptr, i32)
 declare void @rg_throw(ptr)
 declare i32 @rg_has_throw()
 declare void @rg_catch(ptr)
+declare void @rg_check_uncaught()
 declare void @rg_spawn(ptr, ptr, ptr, i32)
 declare void @rg_await(ptr, ptr)
 declare void @rg_signal(ptr, ptr, i32)
@@ -411,6 +412,7 @@ fn emit_mode(checker: &Checker, test: bool, godot: bool) -> String {
             ir.push_str("  call void @rg_fn_main(ptr %ret, ptr null, i32 0)\n");
         }
         ir.push_str("  call void @rg_flush_deferred()\n");
+        ir.push_str("  call void @rg_check_uncaught()\n");
         ir.push_str("  %code = call i64 @rg_to_exit(ptr %ret)\n");
         ir.push_str("  %e = trunc i64 %code to i32\n");
         ir.push_str("  ret i32 %e\n}\n");

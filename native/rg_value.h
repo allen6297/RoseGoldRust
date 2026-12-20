@@ -143,6 +143,7 @@ uint32_t rg_fn_hash(const RGValue *v);
 void rg_throw(RGValue *v);
 int32_t rg_has_throw(void);
 void rg_catch(RGValue *dest);
+void rg_check_uncaught(void);
 void rg_spawn(RGValue *dest, void (*fn)(RGValue *, RGValue *, int32_t), RGValue *args, int32_t argc);
 void rg_await(RGValue *dest, const RGValue *src);
 void rg_signal(RGValue *dest, const char *name, int32_t arity);

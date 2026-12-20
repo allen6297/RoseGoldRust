@@ -1011,9 +1011,8 @@ void rg_assert_src(RGValue *dest, RGValue *args, int32_t argc) {
             rg_buf_str(&b, args[1].p != NULL ? args[1].p : "");
         }
         {
-            char *msg = rg_buf_take(&b);
-            rg_throw_str(msg);
-            free(msg);
+            /* rg_set_string stores the pointer; keep the buffer alive for catch/print. */
+            rg_throw_str(rg_buf_take(&b));
         }
     }
 }
