@@ -874,10 +874,46 @@ fn library_path(script: &str, rel: &str) -> Result<PathBuf, String> {
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     let full = dir.join(relative);
-    if !full.is_file() {
-        return Err(format!("cannot load ffi library {}", full.display()));
+    if let Some(found) = resolve_native_library(&full) {
+        return Ok(found);
     }
-    Ok(full)
+    Err(format!("cannot load ffi library {}", full.display()))
+}
+
+fn native_lib_suffix() -> &'static str {
+    if cfg!(windows) {
+        ".dll"
+    } else if cfg!(target_os = "macos") {
+        ".dylib"
+    } else {
+        ".so"
+    }
+}
+
+fn resolve_native_library(full: &Path) -> Option<PathBuf> {
+    if full.is_file() {
+        return Some(full.to_path_buf());
+    }
+    let name = full.file_name()?.to_str()?;
+    let lower = name.to_ascii_lowercase();
+    let stem = [".dll", ".so", ".dylib"].iter().find_map(|suffix| {
+        lower
+            .strip_suffix(suffix)
+            .map(|_| &name[..name.len() - suffix.len()])
+    })?;
+    let parent = full.parent().unwrap_or_else(|| Path::new("."));
+    let suffix = native_lib_suffix();
+    let mapped = parent.join(format!("{stem}{suffix}"));
+    if mapped.is_file() {
+        return Some(mapped);
+    }
+    if !cfg!(windows) {
+        let prefixed = parent.join(format!("lib{stem}{suffix}"));
+        if prefixed.is_file() {
+            return Some(prefixed);
+        }
+    }
+    None
 }
 
 fn c_string(ptr: *const c_char) -> Result<Value, String> {
@@ -1627,6 +1663,44 @@ mod tests {
         let outcome = run_source(script, &path.display().to_string(), &[]);
         let _ = std::fs::remove_dir_all(&dir);
         outcome
+    }
+
+    #[test]
+    fn dll_name_resolves_platform_library() {
+        let dir = std::env::temp_dir().join(format!("rg-ffi-suffix-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lib = dir.join(super::native_lib_name());
+        let rs = dir.join("native.rs");
+        std::fs::write(
+            &rs,
+            "#[no_mangle]\npub extern \"C\" fn add(a: i64, b: i64) -> i64 { a + b }\n",
+        )
+        .unwrap();
+        let out = std::process::Command::new("rustc")
+            .args([
+                "--crate-type",
+                "cdylib",
+                "-o",
+                &lib.display().to_string(),
+                &rs.display().to_string(),
+            ])
+            .output()
+            .expect("rustc");
+        assert!(
+            out.status.success(),
+            "rustc failed\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let path = dir.join("main.rg");
+        let outcome = run_source(
+            "extern rust \"native.dll\" \"add\" fn add(a: Int, b: Int): Int;\nfn main(): Int {\n    print(add(2, 3));\n    return 0;\n}\n",
+            &path.display().to_string(),
+            &[],
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(outcome.ok, "{}", outcome.message);
+        assert_eq!(outcome.out, "5\n");
     }
 
     #[test]

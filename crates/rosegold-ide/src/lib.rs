@@ -1,3 +1,4 @@
+mod actions;
 mod buffers;
 mod completions;
 mod diagnostics;
@@ -14,6 +15,7 @@ mod tests;
 mod usages;
 mod walk;
 
+pub use actions::{apply as apply_action_edits, collect as code_actions, Action, Edit};
 pub use completions::{suggest, Item};
 pub use format::{format_source, list_rg_files, FormatResult, Options};
 pub use goto::{at as goto_at, Loc};

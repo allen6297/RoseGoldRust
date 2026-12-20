@@ -1116,7 +1116,7 @@ impl Checker {
                 );
                 continue;
             }
-            let n = cd.value.as_ref().and_then(fold_int);
+            let n = cd.value.as_ref().and_then(|e| self.fold_const_int(e));
             if n.is_none() || (!cd.type_name.is_empty() && cd.type_name != "Int") {
                 self.load_fail(
                     at_file,
@@ -1537,7 +1537,7 @@ impl Checker {
                     );
                     continue;
                 }
-                let n = cd.value.as_ref().and_then(fold_int);
+                let n = cd.value.as_ref().and_then(|e| self.fold_const_int(e));
                 if n.is_none() || (!cd.type_name.is_empty() && cd.type_name != "Int") {
                     self.load_fail(
                         at_file,
@@ -3066,16 +3066,242 @@ fn stamp(func: &mut FnDecl, at: &str) {
     }
 }
 
-fn fold_int(e: &Expr) -> Option<i64> {
-    match e.kind {
-        ExprKind::Int => Some(e.number),
-        ExprKind::Unary if e.text == "-" => {
-            let kid = e.kids.first()?;
-            if kid.kind != ExprKind::Int {
+#[derive(Clone, Copy)]
+enum ConstVal {
+    Int(i64),
+    Bool(bool),
+}
+
+impl ConstVal {
+    fn as_int(self) -> Option<i64> {
+        match self {
+            ConstVal::Int(n) => Some(n),
+            ConstVal::Bool(_) => None,
+        }
+    }
+
+    fn truthy(self) -> bool {
+        match self {
+            ConstVal::Int(n) => n != 0,
+            ConstVal::Bool(b) => b,
+        }
+    }
+}
+
+impl Checker {
+    fn fold_const_int(&self, e: &Expr) -> Option<i64> {
+        self.eval_const(e, &HashMap::new(), 0)?.as_int()
+    }
+
+    fn eval_const(
+        &self,
+        e: &Expr,
+        locals: &HashMap<String, ConstVal>,
+        depth: u32,
+    ) -> Option<ConstVal> {
+        if depth > 64 {
+            return None;
+        }
+        match e.kind {
+            ExprKind::Int => Some(ConstVal::Int(e.number)),
+            ExprKind::Bool => Some(ConstVal::Bool(e.boolean_value)),
+            ExprKind::Var => {
+                if let Some(v) = locals.get(&e.text) {
+                    return Some(*v);
+                }
+                self.lookup_const("", &e.text).map(ConstVal::Int)
+            }
+            ExprKind::Unary => {
+                let kid = self.eval_const(e.kids.first()?, locals, depth)?;
+                match e.text.as_str() {
+                    "-" => kid.as_int()?.checked_neg().map(ConstVal::Int),
+                    "~" => Some(ConstVal::Int(!kid.as_int()?)),
+                    "!" => Some(ConstVal::Bool(!kid.truthy())),
+                    _ => None,
+                }
+            }
+            ExprKind::Binary => {
+                let left = self.eval_const(e.kids.first()?, locals, depth)?;
+                match e.text.as_str() {
+                    "&&" => {
+                        if !left.truthy() {
+                            return Some(ConstVal::Bool(false));
+                        }
+                        let right = self.eval_const(e.kids.get(1)?, locals, depth)?;
+                        Some(ConstVal::Bool(right.truthy()))
+                    }
+                    "||" => {
+                        if left.truthy() {
+                            return Some(ConstVal::Bool(true));
+                        }
+                        let right = self.eval_const(e.kids.get(1)?, locals, depth)?;
+                        Some(ConstVal::Bool(right.truthy()))
+                    }
+                    op => {
+                        let right = self.eval_const(e.kids.get(1)?, locals, depth)?;
+                        fold_binary(op, left, right)
+                    }
+                }
+            }
+            ExprKind::If => {
+                let cond = self.eval_const(e.kids.first()?, locals, depth)?;
+                if cond.truthy() {
+                    self.eval_const(e.kids.get(1)?, locals, depth)
+                } else {
+                    self.eval_const(e.kids.get(2)?, locals, depth)
+                }
+            }
+            ExprKind::Call if !e.text.is_empty() => {
+                let func = self.find_local_fn(&e.text)?;
+                if !func.is_constexpr {
+                    return None;
+                }
+                let mut args = Vec::new();
+                for kid in &e.kids {
+                    args.push(self.eval_const(kid, locals, depth)?);
+                }
+                self.eval_constexpr_fn(&func, &args, depth + 1)
+            }
+            _ => None,
+        }
+    }
+
+    fn eval_constexpr_fn(&self, func: &FnDecl, args: &[ConstVal], depth: u32) -> Option<ConstVal> {
+        if depth > 64 || args.len() > func.params.len() {
+            return None;
+        }
+        let mut locals = HashMap::new();
+        for (i, name) in func.params.iter().enumerate() {
+            let value = if let Some(arg) = args.get(i) {
+                *arg
+            } else {
+                let default = func.param_defaults.get(i)?.as_ref()?;
+                self.eval_const(default, &locals, depth)?
+            };
+            locals.insert(name.clone(), value);
+        }
+        match self.eval_constexpr_block(&func.body, &mut locals, depth)? {
+            ConstFlow::Return(v) => Some(v),
+            ConstFlow::Next => Some(ConstVal::Int(0)),
+        }
+    }
+
+    fn eval_constexpr_block(
+        &self,
+        body: &[Stmt],
+        locals: &mut HashMap<String, ConstVal>,
+        depth: u32,
+    ) -> Option<ConstFlow> {
+        for stmt in body {
+            match self.eval_constexpr_stmt(stmt, locals, depth)? {
+                ConstFlow::Return(v) => return Some(ConstFlow::Return(v)),
+                ConstFlow::Next => {}
+            }
+        }
+        Some(ConstFlow::Next)
+    }
+
+    fn eval_constexpr_stmt(
+        &self,
+        stmt: &Stmt,
+        locals: &mut HashMap<String, ConstVal>,
+        depth: u32,
+    ) -> Option<ConstFlow> {
+        match stmt.kind {
+            StmtKind::Pass | StmtKind::Comment => Some(ConstFlow::Next),
+            StmtKind::Expr => {
+                if let Some(e) = &stmt.expr {
+                    self.eval_const(e, locals, depth)?;
+                }
+                Some(ConstFlow::Next)
+            }
+            StmtKind::Return => {
+                if let Some(e) = &stmt.expr {
+                    Some(ConstFlow::Return(self.eval_const(e, locals, depth)?))
+                } else {
+                    Some(ConstFlow::Return(ConstVal::Int(0)))
+                }
+            }
+            StmtKind::If => {
+                let cond = self.eval_const(stmt.expr.as_ref()?, locals, depth)?;
+                if cond.truthy() {
+                    self.eval_constexpr_block(&stmt.body, locals, depth)
+                } else {
+                    self.eval_constexpr_block(&stmt.else_body, locals, depth)
+                }
+            }
+            StmtKind::Match => {
+                let scrut = self.eval_const(stmt.expr.as_ref()?, locals, depth)?;
+                for arm in &stmt.arms {
+                    if match_const_arm(arm, scrut) {
+                        return self.eval_constexpr_block(&arm.body, locals, depth);
+                    }
+                }
+                Some(ConstFlow::Next)
+            }
+            _ => None,
+        }
+    }
+}
+
+enum ConstFlow {
+    Next,
+    Return(ConstVal),
+}
+
+fn match_const_arm(arm: &rosegold_syntax::MatchArm, scrut: ConstVal) -> bool {
+    match arm.pat {
+        Pat::Wildcard => true,
+        Pat::Int => scrut.as_int() == Some(arm.number),
+        Pat::Bool => matches!(scrut, ConstVal::Bool(b) if b == arm.boolean_value),
+        _ => false,
+    }
+}
+
+fn fold_binary(op: &str, left: ConstVal, right: ConstVal) -> Option<ConstVal> {
+    match op {
+        "+" => left.as_int()?.checked_add(right.as_int()?).map(ConstVal::Int),
+        "-" => left.as_int()?.checked_sub(right.as_int()?).map(ConstVal::Int),
+        "*" => left.as_int()?.checked_mul(right.as_int()?).map(ConstVal::Int),
+        "/" => {
+            let r = right.as_int()?;
+            if r == 0 {
                 return None;
             }
-            kid.number.checked_neg()
+            left.as_int()?.checked_div(r).map(ConstVal::Int)
         }
+        "%" => {
+            let r = right.as_int()?;
+            if r == 0 {
+                return None;
+            }
+            left.as_int()?.checked_rem(r).map(ConstVal::Int)
+        }
+        "&" => Some(ConstVal::Int(left.as_int()? & right.as_int()?)),
+        "|" => Some(ConstVal::Int(left.as_int()? | right.as_int()?)),
+        "^" => Some(ConstVal::Int(left.as_int()? ^ right.as_int()?)),
+        "<<" => {
+            let shift = u32::try_from(right.as_int()?).ok()?;
+            left.as_int()?.checked_shl(shift).map(ConstVal::Int)
+        }
+        ">>" => {
+            let shift = u32::try_from(right.as_int()?).ok()?;
+            left.as_int()?.checked_shr(shift).map(ConstVal::Int)
+        }
+        "==" => Some(ConstVal::Bool(const_eq(left, right)?)),
+        "!=" => Some(ConstVal::Bool(!const_eq(left, right)?)),
+        "<" => Some(ConstVal::Bool(left.as_int()? < right.as_int()?)),
+        "<=" => Some(ConstVal::Bool(left.as_int()? <= right.as_int()?)),
+        ">" => Some(ConstVal::Bool(left.as_int()? > right.as_int()?)),
+        ">=" => Some(ConstVal::Bool(left.as_int()? >= right.as_int()?)),
+        _ => None,
+    }
+}
+
+fn const_eq(left: ConstVal, right: ConstVal) -> Option<bool> {
+    match (left, right) {
+        (ConstVal::Int(a), ConstVal::Int(b)) => Some(a == b),
+        (ConstVal::Bool(a), ConstVal::Bool(b)) => Some(a == b),
         _ => None,
     }
 }

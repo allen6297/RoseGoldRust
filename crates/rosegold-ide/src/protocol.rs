@@ -3,6 +3,7 @@ use std::io::{BufRead, Write};
 
 use rosegold_check::check_source;
 
+use crate::actions::{self, Action};
 use crate::completions;
 use crate::diagnostics;
 use crate::format::{self, Options};
@@ -71,6 +72,7 @@ pub fn handle(line: &str) -> String {
         "format" => format_req(id, &req),
         "inlays" => inlays_req(id, &req),
         "tests" => tests_req(id, &req),
+        "code_actions" => code_actions_req(id, &req),
         _ => fail(id, "unknown method"),
     };
     crate::buffers::clear();
@@ -299,6 +301,82 @@ fn rename_req(id: i64, req: &HashMap<String, Val>) -> String {
         int_field(req, "offset"),
     );
     ok(id, &format!("\"hits\":{}", hits_json(&hits)))
+}
+
+fn code_actions_req(id: i64, req: &HashMap<String, Val>) -> String {
+    let source = str_field(req, "source");
+    let path = str_field(req, "path");
+    let all = bool_field(req, "all") || (!req.contains_key("offset") && !req.contains_key("line"));
+    let offset = if req.contains_key("offset") {
+        int_field(req, "offset")
+    } else if req.contains_key("line") {
+        pos::offset(
+            &source,
+            long_field(req, "line").max(1) as u32,
+            long_field(req, "col").max(1) as u32,
+        )
+    } else {
+        0
+    };
+    let end_offset = if req.contains_key("endOffset") {
+        int_field(req, "endOffset")
+    } else if req.contains_key("endLine") {
+        pos::offset(
+            &source,
+            long_field(req, "endLine").max(1) as u32,
+            long_field(req, "endCol").max(1) as u32,
+        )
+    } else {
+        offset
+    };
+    let found = actions::collect(&source, &path, offset, end_offset, all);
+    let mut sb = String::new();
+    sb.push_str("\"actions\":[");
+    for (i, action) in found.iter().enumerate() {
+        if i > 0 {
+            sb.push(',');
+        }
+        sb.push_str(&action_json(action));
+    }
+    sb.push(']');
+    ok(id, &sb)
+}
+
+fn action_json(action: &Action) -> String {
+    let mut sb = String::new();
+    sb.push('{');
+    str_field_json(&mut sb, "title", &action.title, true);
+    str_field_json(&mut sb, "kind", &action.kind, true);
+    sb.push_str("\"edits\":[");
+    for (i, edit) in action.edits.iter().enumerate() {
+        if i > 0 {
+            sb.push(',');
+        }
+        sb.push('{');
+        str_field_json(&mut sb, "path", &edit.path, true);
+        sb.push_str("\"line\":");
+        sb.push_str(&edit.line.to_string());
+        sb.push(',');
+        sb.push_str("\"col\":");
+        sb.push_str(&edit.col.to_string());
+        sb.push(',');
+        sb.push_str("\"endLine\":");
+        sb.push_str(&edit.end_line.to_string());
+        sb.push(',');
+        sb.push_str("\"endCol\":");
+        sb.push_str(&edit.end_col.to_string());
+        sb.push(',');
+        sb.push_str("\"start\":");
+        sb.push_str(&edit.start.to_string());
+        sb.push(',');
+        sb.push_str("\"end\":");
+        sb.push_str(&edit.end.to_string());
+        sb.push(',');
+        str_field_json(&mut sb, "newText", &edit.new_text, false);
+        sb.push('}');
+    }
+    sb.push_str("]}");
+    sb
 }
 
 fn format_req(id: i64, req: &HashMap<String, Val>) -> String {

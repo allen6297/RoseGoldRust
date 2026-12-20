@@ -1,6 +1,6 @@
 # RoseGold for Cursor
 
-Language support for `.rg` files. Highlighting and snippets work on their own. Diagnostics, completion, hover, go to definition, references, rename, signature help, and format talk to the Rust `rg ide` language service.
+Language support for `.rg` files. Highlighting and snippets work on their own. Diagnostics, completion, hover, go to definition, references, rename, signature help, format, and quick fixes talk to the Rust `rg ide` language service.
 
 Line comments are `//` and `#`. Block comments are `/#` … `#/`. `null` is the empty literal. `class_name` and `singleton` are highlighted as declarations.
 

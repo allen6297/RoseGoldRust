@@ -9,7 +9,7 @@ RoseGold is a small statically checked language in `.rg` files. This repository 
 | `crates/rosegold-syntax` | Lexer, parser, AST |
 | `crates/rosegold-check` | Imports, types, `project.json` |
 | `crates/rosegold-eval` | Interpreter, FFI, LLVM/`clang` link |
-| `crates/rosegold-ide` | Completions, hover, goto, format (`rg ide`) |
+| `crates/rosegold-ide` | Completions, hover, goto, format, code actions (`rg ide`) |
 | `crates/rosegold-cli` | `rg` binary |
 | `builtin/std` | Standard library, including `std` (`UUID`) and TerraLite APIs |
 | `native/` | C runtime linked by `rg llvm --link` / `--run` |
@@ -38,7 +38,7 @@ Optional sibling checkouts:
 
 If those directories are absent, the matching tests skip. The Windows sibling paths `C:\CODE\RoseGoldJava` and `C:\CODE\TerraLite` are still used when they exist.
 
-`rg llvm --run` and `rg godot` need `clang` on `PATH`. The LLVM backend lowers the in-repo `tests/pass` suite and the `examples/` programs other than `examples/ffi`, including control flow, closures, f-strings, collections, structs/classes/enums, `match`/`switch`, `try`/`throw`/`catch`, macros (`print!`, `assert!`, `vec!`, `@derive`), and the standard library. `extern` FFI stays on the interpreter.
+`rg llvm --run` and `rg godot` need `clang` on `PATH`. The LLVM backend lowers the in-repo `tests/pass` suite and the `examples/` programs other than `examples/ffi`, including control flow, closures, f-strings, collections, structs/classes/enums, `match`/`switch`, `try`/`throw`/`catch`, macros (`print!`, `assert!`, `vec!`, `@derive`), and the standard library. `extern` FFI stays on the interpreter. Native library names in a script may use `.dll`, `.so`, or `.dylib`; the loader opens the platform file next to the script.
 
 Open `godot/demo` in Godot 4.4+ after `rg godot godot/demo/player.rg`. See `godot/README.md`.
 
