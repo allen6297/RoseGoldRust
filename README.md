@@ -19,6 +19,32 @@ RoseGold is a small statically checked language in `.rg` files. This repository 
 | `vscode/` | TextMate grammar and editor config |
 | `docs/` | Language and TerraLite notes |
 
+## Installing / Releases
+
+Tagged `v*` builds publish Linux and Windows archives on the GitHub Releases page. Each archive contains `rg` or `rg.exe`, `builtin/`, `native/`, and this README. `SHA256SUMS.txt` lists the SHA-256 checksums.
+
+Linux (`x86_64-unknown-linux-gnu`):
+
+```bash
+tar -xzf rosegold-rg-<version>-x86_64-unknown-linux-gnu.tar.gz
+cd rosegold-rg-<version>-x86_64-unknown-linux-gnu
+./rg version
+./rg run path/to/program.rg
+```
+
+Windows (`x86_64-pc-windows-msvc`): unzip `rosegold-rg-<version>-x86_64-pc-windows-msvc.zip`, then run `rg.exe version` from the extracted folder.
+
+Keep `builtin/` and `native/` next to the binary, and run `rg` from the extracted folder (or from a directory whose parents contain `builtin/std`). `import std` loads `builtin/std` by walking from the script and the current directory. `rg llvm --run` looks for `native/runtime.c` the same way and needs `clang` on `PATH`.
+
+From source:
+
+```bash
+cargo build --release -p rosegold-cli
+./target/release/rg version
+```
+
+On Windows the release binary is `target\release\rg.exe`. Local dry-run packaging: `python scripts/package_release.py --smoke` after the release build.
+
 ## Build and test
 
 ```bash
