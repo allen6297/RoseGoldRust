@@ -1,6 +1,6 @@
 /*
  * RoseGold scripting language for Godot 4.4+.
- * Loads an LLVM shared library produced by `llvm --godot` and runs it as a script.
+ * Loads an LLVM shared library produced by `rg godot` / `llvm --godot` and runs it as a script.
  * Reload shells out to the Rust compiler: ROSEGOLD_RG, or the rg path baked in
  * when this host was built (rosegold_rg_path.h). Editor validation uses that
  * same compiler: `rg check --json --stdin`.
@@ -38,6 +38,12 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #define RG_EXPORT __attribute__((visibility("default")))
+#endif
+
+#if defined(__GNUC__) || defined(__clang__)
+#define RG_MAYBE_UNUSED __attribute__((unused))
+#else
+#define RG_MAYBE_UNUSED
 #endif
 
 enum {
@@ -365,7 +371,7 @@ static void *var_object(GDExtensionObjectPtr obj) {
     return v;
 }
 
-static void *var_name(const char *text) {
+static RG_MAYBE_UNUSED void *var_name(const char *text) {
     void *sn = vbuf();
     void *v = vbuf();
     sn_new(sn, text);
@@ -460,7 +466,7 @@ static void dict_put(void *dict_variant, const char *key, void *value) {
     vfree(k);
 }
 
-static void ret_array(GDExtensionTypePtr r, void *array_variant) {
+static RG_MAYBE_UNUSED void ret_array(GDExtensionTypePtr r, void *array_variant) {
     to_array(r, array_variant);
 }
 
@@ -714,7 +720,7 @@ static void ret_lookup_hit(GDExtensionTypePtr r, int type, const char *class_nam
     vfree(var);
 }
 
-static void ret_complete_miss(GDExtensionTypePtr r) {
+static RG_MAYBE_UNUSED void ret_complete_miss(GDExtensionTypePtr r) {
     void *storage = empty_builtin(GDEXTENSION_VARIANT_TYPE_DICTIONARY);
     void *var = variant_of_builtin(GDEXTENSION_VARIANT_TYPE_DICTIONARY, storage);
     void *result = var_int(RG_ERR_UNAVAILABLE);
@@ -1865,6 +1871,8 @@ typedef struct ValCache {
 } ValCache;
 
 static ValCache g_val_cache[8];
+static int g_val_ready;
+#if defined(_WIN32)
 static ValCache g_val_incoming;
 static char *g_val_pending_src;
 static char *g_val_pending_path;
@@ -1873,8 +1881,6 @@ static unsigned g_val_pending_hash;
 static int g_val_pending;
 static volatile int g_val_stop;
 static int g_val_nudge;
-static int g_val_ready;
-#if defined(_WIN32)
 static CRITICAL_SECTION g_val_lock;
 static HANDLE g_val_thread;
 static HANDLE g_val_proc;
@@ -1936,6 +1942,7 @@ static void val_clear_slot(ValCache *slot) {
     memset(slot, 0, sizeof(*slot));
 }
 
+#if defined(_WIN32)
 static const char *val_skip(const char *p) {
     while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') {
         p++;
@@ -2104,6 +2111,7 @@ static int val_parse_json(const char *json, ValDiag **out, int *nout) {
     val_free_diags(diags, n);
     return 0;
 }
+#endif
 
 static int path_exists(const char *path);
 static const char *rose_compiler(void);
@@ -2301,15 +2309,15 @@ static void val_ensure_thread(void) {
 }
 #endif
 
+#if defined(_WIN32)
 static void val_init(void) {
     if (g_val_ready) {
         return;
     }
-#if defined(_WIN32)
     InitializeCriticalSection(&g_val_lock);
-#endif
     g_val_ready = 1;
 }
+#endif
 
 static void val_shutdown(void) {
 #if defined(_WIN32)
@@ -2384,6 +2392,7 @@ static ValCache *val_lookup(const char *path) {
     return NULL;
 }
 
+#if defined(_WIN32)
 static void val_store(ValCache *src) {
     int i;
     ValCache *slot = NULL;
@@ -2410,6 +2419,7 @@ static void val_store(ValCache *src) {
         memset(src, 0, sizeof(*src));
     }
 }
+#endif
 
 /* Godot indexes column-1 inside the line and aborts when that line is empty. */
 static void clamp_diag_pos(const char *source, int *line, int *col) {
@@ -2582,6 +2592,7 @@ static void ret_validation(GDExtensionTypePtr r, const ValCache *slot, const cha
     vfree(var);
 }
 
+#if defined(_WIN32)
 static GDExtensionObjectPtr val_call_obj(GDExtensionObjectPtr obj, const char *method) {
     void *self;
     void *ret;
@@ -2606,7 +2617,9 @@ static GDExtensionObjectPtr val_call_obj(GDExtensionObjectPtr obj, const char *m
     vfree(self);
     return out;
 }
+#endif
 
+#if defined(_WIN32)
 static int nudge_current_editor(void) {
     GDExtensionObjectPtr ei;
     GDExtensionObjectPtr script_editor;
@@ -2704,6 +2717,7 @@ static int nudge_current_editor(void) {
     vfree(self);
     return started;
 }
+#endif
 
 static int editor_hint(void);
 static char *globalize(const char *path);

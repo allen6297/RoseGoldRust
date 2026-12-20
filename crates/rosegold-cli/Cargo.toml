@@ -12,6 +12,9 @@ rosegold-check = { path = "../rosegold-check" }
 rosegold-eval = { path = "../rosegold-eval" }
 rosegold-ide = { path = "../rosegold-ide" }
 
+[dev-dependencies]
+libloading = "0.8"
+
 [[bin]]
 name = "rg"
 path = "src/main.rs"
