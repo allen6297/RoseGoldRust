@@ -259,3 +259,64 @@ fn language_constructs_keep_vm_parity() {
         assert_eq!(normalize(&vm.out), *expected, "{path}");
     }
 }
+
+#[test]
+fn constexpr_consts_keep_vm_parity() {
+    let _cwd = cwd_lock();
+    let path = repo_root().join("tests/pass/constexpr.rg");
+    assert_file_parity(&path, false);
+    let shown = path.display().to_string();
+    let vm = run_file(&path, &[shown.clone()]);
+    let tree = run_file_tree_walk(&path, &[shown]);
+    assert!(vm.ok && vm.exit_code == 0, "{}", vm.message);
+    assert_eq!(normalize(&vm.out), normalize(&tree.out));
+}
+
+#[test]
+fn default_arguments_keep_vm_parity() {
+    let _cwd = cwd_lock();
+    let cases = [
+        (
+            "fn add(a: Int, b: Int = 2): Int { return a + b; }\nfn main(): Int {\n    print(add(3));\n    return 0;\n}\n",
+            "5\n",
+        ),
+        (
+            "class C {\n    fn add(a: Int, b: Int = 4): Int { return a + b; }\n}\nfn main(): Int {\n    var c = C {};\n    print(c.add(1));\n    print(C {}.add(1));\n    return 0;\n}\n",
+            "5\n5\n",
+        ),
+        (
+            "class A {\n    fn add(a: Int, b: Int = 4): Int { return a + b; }\n}\nclass B extends A {}\nfn main(): Int {\n    var b = B {};\n    print(b.add(1));\n    return 0;\n}\n",
+            "5\n",
+        ),
+        (
+            "@ufcs\nfn add(n: Int, b: Int = 4): Int { return n + b; }\nfn main(): Int {\n    print(3.add());\n    return 0;\n}\n",
+            "7\n",
+        ),
+        (
+            "class C {\n    static fn add(a: Int, b: Int = 4): Int { return a + b; }\n}\nfn main(): Int {\n    print(C.add(1));\n    return 0;\n}\n",
+            "5\n",
+        ),
+    ];
+    for (i, (source, expected)) in cases.iter().enumerate() {
+        let path = format!("default_args_{i}.rg");
+        assert_source_parity(source, &path);
+        let vm = run_source(source, &path, &[path.clone()]);
+        assert_eq!(normalize(&vm.out), *expected, "{path}");
+    }
+}
+
+#[test]
+fn deprecated_calls_keep_vm_parity() {
+    let _cwd = cwd_lock();
+    assert_source_parity(
+        "@deprecated\nfn old(): Int { return 1; }\nfn main(): Int {\n    print(old());\n    return 0;\n}\n",
+        "deprecated_call.rg",
+    );
+    let vm = run_source(
+        "@deprecated\nfn old(): Int { return 1; }\nfn main(): Int {\n    print(old());\n    return 0;\n}\n",
+        "deprecated_call.rg",
+        &["deprecated_call.rg".into()],
+    );
+    assert!(vm.ok, "{}", vm.message);
+    assert_eq!(normalize(&vm.out), "warning: 'old' is deprecated\n1\n");
+}
