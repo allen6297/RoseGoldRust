@@ -20,6 +20,8 @@
 #define RG_FFI_CB_POOL 4
 #define RG_FFI_CB_SLOTS 6820
 #define RG_FFI_MAX_KEEP 256
+#define RG_FFI_MAX_DEPTH 64
+#define RG_FFI_MAX_SLOTS 1000000
 
 typedef struct RgFfiLib {
     char *path;
@@ -94,10 +96,37 @@ static const char *rg_ffi_own_string(const char *s) {
     return rg_ffi_strdup(s != NULL ? s : "");
 }
 
+static int rg_ffi_streq(const char *a, const char *b);
+
+static const char *g_ffi_visit[RG_FFI_MAX_DEPTH];
+static int g_ffi_visit_n;
+
+static void rg_ffi_visit_push(const char *ty) {
+    int i;
+    if (ty == NULL || ty[0] == 0) {
+        return;
+    }
+    for (i = 0; i < g_ffi_visit_n; i++) {
+        if (rg_ffi_streq(g_ffi_visit[i], ty)) {
+            rg_ffi_fail("ffi struct contains itself");
+        }
+    }
+    if (g_ffi_visit_n >= RG_FFI_MAX_DEPTH) {
+        rg_ffi_fail("ffi struct nesting is too deep");
+    }
+    g_ffi_visit[g_ffi_visit_n++] = ty;
+}
+
+static void rg_ffi_visit_pop(void) {
+    if (g_ffi_visit_n > 0) {
+        g_ffi_visit_n--;
+    }
+}
+
 static uint64_t *rg_ffi_zero_slots(int slots) {
     uint64_t *buf;
-    if (slots < 1) {
-        slots = 1;
+    if (slots < 1 || slots > RG_FFI_MAX_SLOTS) {
+        rg_ffi_fail("ffi struct layout is invalid");
     }
     buf = (uint64_t *) calloc((size_t) slots, sizeof(uint64_t));
     if (buf == NULL) {
@@ -251,10 +280,19 @@ static int rg_ffi_slot_width_ty(const char *ty) {
     if (st == NULL) {
         return 1;
     }
+    rg_ffi_visit_push(ty);
     for (i = 0; i < st->n; i++) {
-        width += rg_ffi_slot_width_ty(st->types[i]);
+        int child = rg_ffi_slot_width_ty(st->types[i]);
+        if (child < 1 || width > RG_FFI_MAX_SLOTS - child) {
+            rg_ffi_fail("ffi struct layout is invalid");
+        }
+        width += child;
     }
-    return width > 0 ? width : 1;
+    rg_ffi_visit_pop();
+    if (width < 1) {
+        rg_ffi_fail("ffi struct or class has no fields");
+    }
+    return width;
 }
 
 static void rg_ffi_pack_value(const char *ty, const RGValue *value, RgFfiBuf *buf, RgFfiKeep *keep);
@@ -343,6 +381,7 @@ static void rg_ffi_pack_value(const char *ty, const RGValue *value, RgFfiBuf *bu
     if (!rg_ffi_streq(rg_struct_name(value), ty)) {
         rg_ffi_fail("ffi argument expects struct or class");
     }
+    rg_ffi_visit_push(ty);
     for (i = 0; i < st->n; i++) {
         RGValue child;
         char side_elem[128];
@@ -365,6 +404,7 @@ static void rg_ffi_pack_value(const char *ty, const RGValue *value, RgFfiBuf *bu
             rg_ffi_pack_value(st->types[i], &child, buf, keep);
         }
     }
+    rg_ffi_visit_pop();
 }
 
 static void rg_ffi_load_scalar(RGValue *dest, const char *ty, uint64_t bits) {
@@ -429,6 +469,7 @@ static int rg_ffi_unpack_value(const char *ty, const uint64_t *slots, RGValue *d
         free(vals);
         free(fields);
     }
+    rg_ffi_visit_push(ty);
     for (i = 0; i < st->n; i++) {
         RGValue child;
         rg_set_void(&child);
@@ -436,6 +477,7 @@ static int rg_ffi_unpack_value(const char *ty, const uint64_t *slots, RGValue *d
         at += rg_ffi_unpack_value(st->types[i], slots + at, &child);
         rg_field_set(dest, st->fields[i], &child);
     }
+    rg_ffi_visit_pop();
     return at;
 }
 
@@ -450,11 +492,14 @@ static int rg_ffi_contains_array(const char *ty) {
     if (st == NULL) {
         return 0;
     }
+    rg_ffi_visit_push(ty);
     for (i = 0; i < st->n; i++) {
         if (rg_ffi_contains_array(st->types[i])) {
+            rg_ffi_visit_pop();
             return 1;
         }
     }
+    rg_ffi_visit_pop();
     return 0;
 }
 
@@ -477,9 +522,11 @@ static void rg_ffi_flatten(const char *ty, char out[][16], int *n, int cap) {
     if (st == NULL) {
         return;
     }
+    rg_ffi_visit_push(ty);
     for (i = 0; i < st->n; i++) {
         rg_ffi_flatten(st->types[i], out, n, cap);
     }
+    rg_ffi_visit_pop();
 }
 
 static int rg_ffi_pair_class(const char *ty) {
