@@ -71,6 +71,7 @@ struct Parser {
     errors: Vec<Diagnostic>,
     i: usize,
     in_template: bool,
+    repl: bool,
 }
 
 pub fn parse_source(source: &str, file: &str) -> (Program, Vec<Diagnostic>) {
@@ -83,9 +84,133 @@ pub fn parse_source(source: &str, file: &str) -> (Program, Vec<Diagnostic>) {
         errors,
         i: 0,
         in_template: false,
+        repl: false,
     };
     let program = parser.parse();
     (program, parser.errors)
+}
+
+/// One REPL entry: declarations, statements/expressions, or empty.
+#[derive(Clone, Debug)]
+pub enum ReplInput {
+    Empty,
+    Decls(Program),
+    Stmts(Vec<Stmt>),
+}
+
+pub fn parse_repl(source: &str, file: &str) -> (ReplInput, Vec<Diagnostic>) {
+    let mut errors = Vec::new();
+    let tokens = tokenize(source, file, &mut errors);
+    if tokens
+        .iter()
+        .all(|t| t.kind == Tok::Eof || is_comment(t.kind))
+    {
+        return (ReplInput::Empty, errors);
+    }
+    let decls = repl_starts_with_decl(&tokens);
+    let mut parser = Parser {
+        tokens,
+        source: source.to_string(),
+        file: file.to_string(),
+        errors,
+        i: 0,
+        in_template: false,
+        repl: true,
+    };
+    if decls {
+        let program = parser.parse();
+        (ReplInput::Decls(program), parser.errors)
+    } else {
+        let stmts = parser.parse_repl_stmts();
+        (ReplInput::Stmts(stmts), parser.errors)
+    }
+}
+
+pub fn parse_expr_source(source: &str, file: &str) -> (Option<Expr>, Vec<Diagnostic>) {
+    let mut errors = Vec::new();
+    let tokens = tokenize(source, file, &mut errors);
+    let mut parser = Parser {
+        tokens,
+        source: source.to_string(),
+        file: file.to_string(),
+        errors,
+        i: 0,
+        in_template: false,
+        repl: true,
+    };
+    if parser.check(Tok::Eof) {
+        parser.record("expected expression");
+        return (None, parser.errors);
+    }
+    match parser.parse_expr() {
+        Ok(expr) => {
+            if !parser.check(Tok::Eof) && !parser.check(Tok::Semi) {
+                parser.record("unexpected tokens after expression");
+            }
+            (Some(expr), parser.errors)
+        }
+        Err(_) => (None, parser.errors),
+    }
+}
+
+/// True when `source` still has an unclosed string, comment, or `()[]{}`.
+pub fn repl_incomplete(source: &str) -> bool {
+    let mut errors = Vec::new();
+    let tokens = tokenize(source, "repl.rg", &mut errors);
+    if errors.iter().any(|d| {
+        d.message.contains("unterminated string") || d.message.contains("unterminated block comment")
+    }) {
+        return true;
+    }
+    let mut paren = 0i32;
+    let mut brace = 0i32;
+    let mut bracket = 0i32;
+    for tok in &tokens {
+        match tok.kind {
+            Tok::LParen => paren += 1,
+            Tok::RParen => paren -= 1,
+            Tok::LBrace => brace += 1,
+            Tok::RBrace => brace -= 1,
+            Tok::LBracket => bracket += 1,
+            Tok::RBracket => bracket -= 1,
+            _ => {}
+        }
+    }
+    paren > 0 || brace > 0 || bracket > 0
+}
+
+fn repl_starts_with_decl(tokens: &[Token]) -> bool {
+    let Some(tok) = tokens
+        .iter()
+        .find(|t| t.kind != Tok::Eof && !is_comment(t.kind))
+    else {
+        return false;
+    };
+    match tok.kind {
+        Tok::Function
+        | Tok::Struct
+        | Tok::Data
+        | Tok::Class
+        | Tok::Trait
+        | Tok::Enum
+        | Tok::Implements
+        | Tok::Signal
+        | Tok::Module
+        | Tok::Import
+        | Tok::From
+        | Tok::At
+        | Tok::Pub
+        | Tok::Private
+        | Tok::Protected
+        | Tok::Abstract
+        | Tok::Final
+        | Tok::Async => true,
+        Tok::Identifier => matches!(
+            tok.text.as_str(),
+            "macro" | "extern" | "singleton" | "class_name"
+        ),
+        _ => false,
+    }
 }
 
 fn is_comment(kind: Tok) -> bool {
@@ -327,7 +452,18 @@ impl Parser {
         Ok(self.advance())
     }
 
+    fn expect_repl_semi(&mut self, msg: &str) -> Result<(), ParseError> {
+        if self.repl && self.check(Tok::Eof) {
+            return Ok(());
+        }
+        self.expect(Tok::Semi, msg)?;
+        Ok(())
+    }
+
     fn expect_semi(&mut self, stmt: &mut Stmt) -> Result<(), ParseError> {
+        if self.repl && (self.check(Tok::Eof) || self.check(Tok::RBrace)) {
+            return Ok(());
+        }
         let semi = self.expect(Tok::Semi, "expected ';'")?;
         if self.i < self.tokens.len()
             && is_comment(self.tokens[self.i].kind)
@@ -1998,7 +2134,7 @@ impl Parser {
         };
         self.expect(Tok::Eq, "expected '='")?;
         decl.value = Some(self.parse_expr()?);
-        self.expect(Tok::Semi, "expected ';'")?;
+        self.expect_repl_semi("expected ';'")?;
         Ok(decl)
     }
 
@@ -2683,7 +2819,7 @@ impl Parser {
             if self.match_tok(Tok::As) {
                 decl.alias = self.expect(Tok::Identifier, "expected alias")?.text;
             }
-            self.expect(Tok::Semi, "expected ';' after import")?;
+            self.expect_repl_semi("expected ';' after import")?;
             return Ok(decl);
         }
         self.expect(Tok::Import, "expected 'import'")?;
@@ -2698,7 +2834,7 @@ impl Parser {
         if self.match_tok(Tok::As) {
             decl.alias = self.expect(Tok::Identifier, "expected alias")?.text;
         }
-        self.expect(Tok::Semi, "expected ';' after import")?;
+        self.expect_repl_semi("expected ';' after import")?;
         Ok(decl)
     }
 
@@ -2707,7 +2843,7 @@ impl Parser {
         if !in_mod && self.check(Tok::Identifier) && self.peek().text == "singleton" {
             self.advance();
             let name = self.expect(Tok::Identifier, "expected singleton name")?;
-            self.expect(Tok::Semi, "expected ';' after singleton")?;
+            self.expect_repl_semi("expected ';' after singleton")?;
             return Ok((Decl::Singleton(name.text), leading));
         }
         let mut is_pub = !in_mod;
@@ -2814,7 +2950,7 @@ impl Parser {
             self.reject_protected(is_protected, "class_name");
             let tok = self.expect(Tok::Identifier, "expected 'class_name'")?;
             let name = self.expect(Tok::Identifier, "expected class name")?;
-            self.expect(Tok::Semi, "expected ';'")?;
+            self.expect_repl_semi("expected ';'")?;
             if in_mod {
                 return Err(self.error_here("class_name belongs on the script"));
             }
@@ -2984,5 +3120,28 @@ impl Parser {
         }
         program.trailing_comments = self.take_leading_comments();
         program
+    }
+
+    fn parse_repl_stmts(&mut self) -> Vec<Stmt> {
+        let mut stmts = Vec::new();
+        loop {
+            let leading = self.take_leading_comments();
+            if self.check(Tok::Eof) {
+                if !leading.is_empty() {
+                    let mut comment = Stmt::new(StmtKind::Comment, Span::new(1, 1, 0));
+                    comment.leading_comments = leading;
+                    stmts.push(comment);
+                }
+                break;
+            }
+            match self.parse_stmt() {
+                Ok(mut stmt) => {
+                    stmt.leading_comments.splice(0..0, leading);
+                    stmts.push(stmt);
+                }
+                Err(_) => self.synchronize_stmt(),
+            }
+        }
+        stmts
     }
 }

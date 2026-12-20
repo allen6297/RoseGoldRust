@@ -67,7 +67,7 @@ fn new_check_run_test_fmt() {
 
     let (code, stdout, stderr) = rg(&dir, &["help"]);
     assert_eq!(code, 0, "{stderr}");
-    for word in ["check", "run", "test", "fmt", "new", "ide", "--native", "--stdin"] {
+    for word in ["check", "run", "repl", "test", "fmt", "new", "ide", "--native", "--stdin"] {
         assert!(stdout.contains(word), "{stdout}");
     }
 

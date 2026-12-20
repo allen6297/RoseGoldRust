@@ -13,7 +13,7 @@ use crate::suite;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub fn execute(args: &[String], cwd: &Path, stdin: &str) -> i32 {
-    if args.is_empty() {
+    if args.is_empty() || args.first().map(String::as_str) == Some("--help") || args.first().map(String::as_str) == Some("-h") {
         print_help();
         return 0;
     }
@@ -25,6 +25,13 @@ pub fn execute(args: &[String], cwd: &Path, stdin: &str) -> i32 {
     }
     if is_command(cmd, "run") {
         return run_program(rest, cwd);
+    }
+    if cmd == "repl" || cmd == "--repl" {
+        if !rest.is_empty() {
+            eprintln!("Usage: repl");
+            return 2;
+        }
+        return crate::repl::run_stdio();
     }
     if is_command(cmd, "check") {
         return check_program(rest, cwd, stdin);
@@ -55,7 +62,7 @@ pub fn execute(args: &[String], cwd: &Path, stdin: &str) -> i32 {
         return 0;
     }
     eprintln!("Unknown command: {cmd}");
-    eprintln!("Commands: check, run, test, fmt, new, ide, ir, llvm, version, help");
+    eprintln!("Commands: check, run, repl, test, fmt, new, ide, ir, llvm, version, help");
     2
 }
 
@@ -701,6 +708,8 @@ fn print_help() {
     print_aliases("help");
     print_aliases("run");
     println!("      run [file] [args...]");
+    println!("  repl");
+    println!("      repl    interactive session; :help lists meta-commands");
     print_aliases("check");
     println!("      check [--json] [--stdin] [file|dir]");
     println!("      check --stdin <file>   read source from stdin; <file> is the reported path");

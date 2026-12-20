@@ -1,6 +1,7 @@
 mod commands;
 mod format;
 mod project;
+mod repl;
 mod scaffold;
 mod suite;
 
@@ -15,6 +16,16 @@ pub fn run(args: &[String]) -> i32 {
         let mut stdout = std::io::stdout();
         rosegold_ide::serve(stdin.lock(), &mut stdout);
         return 0;
+    }
+    if matches!(
+        args.first().map(String::as_str),
+        Some("repl") | Some("--repl")
+    ) {
+        if args.len() > 1 {
+            eprintln!("Usage: repl");
+            return 2;
+        }
+        return repl::run_stdio();
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let wants_stdin = args

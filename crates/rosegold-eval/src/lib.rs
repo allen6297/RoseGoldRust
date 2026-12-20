@@ -2,6 +2,7 @@ mod bytecode;
 mod ffi;
 mod interp;
 mod json;
+mod repl;
 mod value;
 
 pub use bytecode::Fn as ByteFn;
@@ -11,6 +12,7 @@ pub use interp::{
     run_file, run_file_tree_walk, run_source, run_source_tree_walk, test_file, test_source,
     BytecodeFnStatus, GuiElement, GuiScreen, Native, NativeFile, Outcome, Session, SettingOption,
 };
+pub use repl::{Repl, ReplOutcome};
 pub use value::Value;
 
 #[cfg(test)]

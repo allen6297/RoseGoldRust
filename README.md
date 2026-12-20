@@ -47,6 +47,7 @@ If those directories are absent, the matching tests skip. The Windows sibling pa
 
 ```text
 rg run [file] [args...]
+rg repl
 rg check [--json] [--stdin] [file|dir]
 rg test [--native] [file|dir]
 rg fmt [--write|-w] [--check] [--compact] [--no-comments] [file|dir]
@@ -59,8 +60,11 @@ rg version
 
 A project is a directory with `project.json`. `import std` loads `builtin/std/lib.rg` (`UUID`, `v4`, `nil`, `parse`, `valid`). TerraLite mods can `import ConfigAPI`, `import GUIAPI`, and the other crates under `builtin/std/TerraLite/`.
 
+`rg repl` starts an interactive session. Bindings, functions, types, and imports persist across entries. Bare expressions print their value. Unclosed `()`, `[]`, or `{}` continues onto the next line. Meta-commands are `:help`, `:reset`, `:type <expr>`, `:quit`, and `:exit`.
+
 ```bash
 rg run examples/hello.rg
+rg repl
 rg test examples
 rg test tests
 rg llvm --run examples/hello.rg
