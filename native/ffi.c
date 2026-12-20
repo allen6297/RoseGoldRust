@@ -90,6 +90,22 @@ static char *rg_ffi_strdup(const char *s) {
     return rg_strdup(s != NULL ? s : "");
 }
 
+static const char *rg_ffi_own_string(const char *s) {
+    return rg_ffi_strdup(s != NULL ? s : "");
+}
+
+static uint64_t *rg_ffi_zero_slots(int slots) {
+    uint64_t *buf;
+    if (slots < 1) {
+        slots = 1;
+    }
+    buf = (uint64_t *) calloc((size_t) slots, sizeof(uint64_t));
+    if (buf == NULL) {
+        rg_ffi_fail("out of memory");
+    }
+    return buf;
+}
+
 static int rg_ffi_streq(const char *a, const char *b) {
     if (a == NULL) {
         a = "";
@@ -367,7 +383,7 @@ static void rg_ffi_load_scalar(RGValue *dest, const char *ty, uint64_t bits) {
     }
     if (rg_ffi_streq(ty, "String")) {
         const char *s = (const char *) (uintptr_t) bits;
-        rg_set_string(dest, s != NULL ? s : "");
+        rg_set_string(dest, rg_ffi_own_string(s));
         return;
     }
     rg_set_int(dest, (int64_t) bits);
@@ -854,7 +870,7 @@ void rg_ffi_cb_fire(int slot, int argc, const int *kinds, const int64_t *iargs, 
         if (kind == 1) {
             rg_set_float(&frame[i + 1], fargs != NULL ? fargs[i] : 0);
         } else if (kind == 3) {
-            rg_set_string(&frame[i + 1], sargs != NULL && sargs[i] != NULL ? sargs[i] : "");
+            rg_set_string(&frame[i + 1], rg_ffi_own_string(sargs != NULL ? sargs[i] : NULL));
         } else {
             rg_set_int(&frame[i + 1], iargs != NULL ? iargs[i] : 0);
         }
@@ -1186,7 +1202,7 @@ static int rg_ffi_lua_cb(lua_State *L) {
         if (kind == 1) {
             rg_set_float(&frame[i + 1], lua_tonumber(L, i + 1));
         } else if (kind == 3) {
-            rg_set_string(&frame[i + 1], lua_tostring(L, i + 1) != NULL ? lua_tostring(L, i + 1) : "");
+            rg_set_string(&frame[i + 1], rg_ffi_own_string(lua_tostring(L, i + 1)));
         } else if (kind == 2) {
             rg_set_int(&frame[i + 1], (int64_t) lua_tointeger(L, i + 1));
         } else {
@@ -1278,7 +1294,9 @@ static void rg_ffi_lua_read_struct(lua_State *L, const char *ty, RGValue *dest) 
     if (dest->kind != RG_STRUCT) {
         RGValue tmp;
         rg_set_void(&tmp);
-        rg_ffi_unpack_value(ty, (uint64_t[16]){0}, &tmp);
+        uint64_t *zeros = rg_ffi_zero_slots(rg_ffi_slot_width_ty(ty));
+        rg_ffi_unpack_value(ty, zeros, &tmp);
+        free(zeros);
         rg_copy(dest, &tmp);
     }
     for (i = 0; i < st->n; i++) {
@@ -1303,7 +1321,7 @@ static void rg_ffi_lua_to_value(lua_State *L, const char *ty, RGValue *dest) {
         return;
     }
     if (rg_ffi_streq(ty, "String")) {
-        rg_set_string(dest, lua_tostring(L, -1) != NULL ? lua_tostring(L, -1) : "");
+        rg_set_string(dest, rg_ffi_own_string(lua_tostring(L, -1)));
         return;
     }
     if (rg_ffi_streq(ty, "Ptr") || rg_ffi_streq(ty, "Int")) {
@@ -1491,9 +1509,9 @@ void rg_ffi_invoke(RGValue *dest, RGValue *args, int32_t argc, const char *lang,
             if (nret == 1) {
                 if (ret != NULL && rg_ffi_find_type(ret) != NULL) {
                     if (dest->kind != RG_STRUCT) {
-                        uint64_t zeros[16];
-                        memset(zeros, 0, sizeof(zeros));
+                        uint64_t *zeros = rg_ffi_zero_slots(rg_ffi_slot_width_ty(ret));
                         rg_ffi_unpack_value(ret, zeros, dest);
+                        free(zeros);
                     }
                     rg_ffi_lua_to_value(L, ret, dest);
                 } else if (ret != NULL && rg_ffi_streq(ret, "Bool")) {
@@ -1607,11 +1625,11 @@ void rg_ffi_invoke(RGValue *dest, RGValue *args, int32_t argc, const char *lang,
         rg_ffi_wrap_fn(dest, got, digits, rg_ffi_return_code(ret_fn));
     } else if (ret != NULL && rg_ffi_find_type(ret) != NULL) {
         int slots = rg_ffi_slot_width_ty(ret);
-        uint64_t outslots[16];
+        uint64_t *outslots = rg_ffi_zero_slots(slots);
         if (rg_ffi_contains_array(ret)) {
+            free(outslots);
             rg_ffi_fail("ffi struct returned by value cannot contain an array");
         }
-        memset(outslots, 0, sizeof(outslots));
         if (slots == 1) {
             double fout = 0;
             const char *sout = NULL;
@@ -1632,6 +1650,7 @@ void rg_ffi_invoke(RGValue *dest, RGValue *args, int32_t argc, const char *lang,
             rg_ffi_dispatch_sret(fn, sid, outslots, cargs);
         }
         rg_ffi_unpack_value(ret, outslots, dest);
+        free(outslots);
     } else if (ret == NULL || ret[0] == 0 || rg_ffi_streq(ret, "Void")) {
         double fout = 0;
         const char *sout = NULL;
