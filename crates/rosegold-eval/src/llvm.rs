@@ -4211,15 +4211,37 @@ fn clang_usable(path: &Path) -> bool {
     os == 0 || machine == os
 }
 
-fn resolve_native_dir(cwd: &Path) -> PathBuf {
-    let mut p = cwd.to_path_buf();
+fn walk_for_native(start: &Path) -> Option<PathBuf> {
+    let mut p = start.to_path_buf();
     loop {
         let local = p.join("native");
         if is_native_dir(&local) {
-            return local;
+            return Some(local);
         }
         if !p.pop() {
             break;
+        }
+    }
+    None
+}
+
+fn resolve_native_dir(cwd: &Path) -> PathBuf {
+    if let Some(dir) = walk_for_native(cwd) {
+        return dir;
+    }
+    if let Some(raw) = std::env::var_os("ROSEGOLD_HOME") {
+        if !raw.is_empty() {
+            let cand = PathBuf::from(raw).join("native");
+            if is_native_dir(&cand) {
+                return cand;
+            }
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            if let Some(dir) = walk_for_native(parent) {
+                return dir;
+            }
         }
     }
     compiler_root().join("native")

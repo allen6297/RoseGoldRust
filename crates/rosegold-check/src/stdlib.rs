@@ -146,24 +146,66 @@ pub fn find_stdlib_root(from_file: &str) -> Option<PathBuf> {
     }
     starts.push(PathBuf::from("."));
     for start in starts {
-        let mut p = abs_path(&start);
-        loop {
-            let cand = p.join("builtin").join("std");
-            if cand.is_dir() {
-                return Some(cand);
-            }
-            if !p.pop() {
-                break;
-            }
+        if let Some(root) = walk_for_stdlib(&start) {
+            return Some(root);
         }
     }
     // A Terralite mod is not inside this repo, so the walk above misses std.
     bundled_stdlib_root()
 }
 
-/// `builtin/std` shipped next to this compiler. Used when the script's
+fn walk_for_stdlib(start: &Path) -> Option<PathBuf> {
+    let mut p = abs_path(start);
+    loop {
+        let cand = p.join("builtin").join("std");
+        if cand.is_dir() {
+            return Some(cand);
+        }
+        if !p.pop() {
+            break;
+        }
+    }
+    None
+}
+
+fn rosegold_home() -> Option<PathBuf> {
+    let raw = std::env::var_os("ROSEGOLD_HOME")?;
+    if raw.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(raw))
+}
+
+fn stdlib_under(home: &Path) -> Option<PathBuf> {
+    let cand = home.join("builtin").join("std");
+    if cand.is_dir() {
+        Some(cand)
+    } else {
+        None
+    }
+}
+
+fn exe_relative_stdlib() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let parent = exe.parent()?;
+    walk_for_stdlib(parent)
+}
+
+/// `builtin/std` shipped with this compiler. Used when the script's
 /// directory has no standard library of its own.
+///
+/// After the script/cwd walk misses, look at `ROSEGOLD_HOME`, then next to
+/// this executable (and its ancestors) so a packaged `rg` on `PATH` still
+/// finds the standard library from any working directory.
 fn bundled_stdlib_root() -> Option<PathBuf> {
+    if let Some(home) = rosegold_home() {
+        if let Some(root) = stdlib_under(&home) {
+            return Some(root);
+        }
+    }
+    if let Some(root) = exe_relative_stdlib() {
+        return Some(root);
+    }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../builtin/std");
     if root.is_dir() {
         Some(root)
