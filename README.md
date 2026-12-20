@@ -29,7 +29,7 @@ cargo test --workspace
 
 `rg` is `target/debug/rg` after the CLI build.
 
-GitHub Actions runs the same check, test, and CLI commands on Ubuntu and Windows. See `.github/workflows/ci.yml`.
+GitHub Actions runs the same check, test, and CLI commands on Ubuntu and Windows, including `rg fmt --check` over `builtin/`, `tests/pass/`, `examples/`, and `godot/demo/`. See `.github/workflows/ci.yml`.
 
 Optional sibling checkouts:
 
@@ -74,5 +74,8 @@ rg test tests
 rg llvm --run examples/hello.rg
 rg llvm --run tests/pass/macros.rg
 rg godot godot/demo/player.rg
+rg fmt --check builtin
+rg fmt --check tests/pass
 rg fmt --check examples
+rg fmt --check godot/demo
 ```

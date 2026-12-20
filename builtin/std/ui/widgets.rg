@@ -1,14 +1,13 @@
 class VStack impl Widget {
     var spacing: Int = 8;
-    @optional
-    var children: Array[Widget];
+    @optional var children: Array[Widget];
 
-    fn add(child: Widget): VStack {
+    fn add(self, child: Widget): VStack {
         children.push(child);
         return self;
     }
 
-    fn min_width(): Int {
+    fn min_width(self): Int {
         var mw = 0;
         var i = 0;
         while (i < len(children)) {
@@ -21,7 +20,7 @@ class VStack impl Widget {
         return mw;
     }
 
-    fn height(w: Int): Int {
+    fn height(self, w: Int): Int {
         var h = 0;
         var i = 0;
         while (i < len(children)) {
@@ -34,11 +33,11 @@ class VStack impl Widget {
         return h;
     }
 
-    fn flex(): Int {
+    fn flex(self): Int {
         return 0;
     }
 
-    fn paint(win_id: Int, x: Int, y: Int, w: Int) {
+    fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
         var cy = y;
         var i = 0;
         while (i < len(children)) {
@@ -52,7 +51,7 @@ class VStack impl Widget {
         }
     }
 
-    fn handle_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         var cy = 0;
         var i = 0;
         while (i < len(children)) {
@@ -69,7 +68,8 @@ class VStack impl Widget {
         }
         return false;
     }
-    fn handle_right_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+
+    fn handle_right_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         var cy = 0;
         var i = 0;
         while (i < len(children)) {
@@ -87,7 +87,7 @@ class VStack impl Widget {
         return false;
     }
 
-    fn handle_key(code: Int, text: String): Bool {
+    fn handle_key(self, code: Int, text: String): Bool {
         var i = 0;
         while (i < len(children)) {
             if (children[i].handle_key(code, text)) {
@@ -98,7 +98,7 @@ class VStack impl Widget {
         return false;
     }
 
-    fn handle_scroll(dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_scroll(self, dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
         var cy = 0;
         var i = 0;
         while (i < len(children)) {
@@ -116,7 +116,7 @@ class VStack impl Widget {
         return false;
     }
 
-    fn clear_focus() {
+    fn clear_focus(self) {
         var i = 0;
         while (i < len(children)) {
             children[i].clear_focus();
@@ -124,7 +124,7 @@ class VStack impl Widget {
         }
     }
 
-    fn append_focusables(out: Array[Widget]) {
+    fn append_focusables(self, out: Array[Widget]) {
         var i = 0;
         while (i < len(children)) {
             children[i].append_focusables(out);
@@ -132,10 +132,10 @@ class VStack impl Widget {
         }
     }
 
-    fn focus_enter() {
+    fn focus_enter(self) {
     }
 
-    fn has_focus(): Bool {
+    fn has_focus(self): Bool {
         var i = 0;
         while (i < len(children)) {
             if (children[i].has_focus()) {
@@ -145,7 +145,8 @@ class VStack impl Widget {
         }
         return false;
     }
-    fn hover_cursor(lx: Int, ly: Int, w: Int, h: Int): Int {
+
+    fn hover_cursor(self, lx: Int, ly: Int, w: Int, h: Int): Int {
         var cy = 0;
         var i = 0;
         while (i < len(children)) {
@@ -170,15 +171,14 @@ class VStack impl Widget {
 class HStack impl Widget {
     var spacing: Int = 8;
     var align: String = "fill";
-    @optional
-    var children: Array[Widget];
+    @optional var children: Array[Widget];
 
-    fn add(child: Widget): HStack {
+    fn add(self, child: Widget): HStack {
         children.push(child);
         return self;
     }
 
-    fn min_width(): Int {
+    fn min_width(self): Int {
         var n = len(children);
         if (n == 0) {
             return 0;
@@ -192,7 +192,7 @@ class HStack impl Widget {
         return total;
     }
 
-    fn height(w: Int): Int {
+    fn height(self, w: Int): Int {
         var widths = child_widths(w);
         var h = 0;
         var i = 0;
@@ -206,11 +206,11 @@ class HStack impl Widget {
         return h;
     }
 
-    fn flex(): Int {
+    fn flex(self): Int {
         return 0;
     }
 
-    fn child_widths(w: Int): Array[Int] {
+    fn child_widths(self, w: Int): Array[Int] {
         var n = len(children);
         var widths: Array[Int] = [];
         if (n == 0) {
@@ -292,7 +292,7 @@ class HStack impl Widget {
         return widths;
     }
 
-    fn origin_x(w: Int, widths: Array[Int]): Int {
+    fn origin_x(self, w: Int, widths: Array[Int]): Int {
         if (align == "fill" || align == "leading") {
             return 0;
         }
@@ -319,7 +319,7 @@ class HStack impl Widget {
         return 0;
     }
 
-    fn paint(win_id: Int, x: Int, y: Int, w: Int) {
+    fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
         var n = len(children);
         if (n == 0) {
             return;
@@ -341,7 +341,7 @@ class HStack impl Widget {
         }
     }
 
-    fn handle_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         var n = len(children);
         if (n == 0) {
             return false;
@@ -364,7 +364,8 @@ class HStack impl Widget {
         }
         return false;
     }
-    fn handle_right_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+
+    fn handle_right_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         var n = len(children);
         if (n == 0) {
             return false;
@@ -388,7 +389,7 @@ class HStack impl Widget {
         return false;
     }
 
-    fn handle_key(code: Int, text: String): Bool {
+    fn handle_key(self, code: Int, text: String): Bool {
         var i = 0;
         while (i < len(children)) {
             if (children[i].handle_key(code, text)) {
@@ -399,7 +400,7 @@ class HStack impl Widget {
         return false;
     }
 
-    fn handle_scroll(dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_scroll(self, dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
         var n = len(children);
         if (n == 0) {
             return false;
@@ -423,7 +424,7 @@ class HStack impl Widget {
         return false;
     }
 
-    fn clear_focus() {
+    fn clear_focus(self) {
         var i = 0;
         while (i < len(children)) {
             children[i].clear_focus();
@@ -431,7 +432,7 @@ class HStack impl Widget {
         }
     }
 
-    fn append_focusables(out: Array[Widget]) {
+    fn append_focusables(self, out: Array[Widget]) {
         var i = 0;
         while (i < len(children)) {
             children[i].append_focusables(out);
@@ -439,10 +440,10 @@ class HStack impl Widget {
         }
     }
 
-    fn focus_enter() {
+    fn focus_enter(self) {
     }
 
-    fn has_focus(): Bool {
+    fn has_focus(self): Bool {
         var i = 0;
         while (i < len(children)) {
             if (children[i].has_focus()) {
@@ -452,7 +453,8 @@ class HStack impl Widget {
         }
         return false;
     }
-    fn hover_cursor(lx: Int, ly: Int, w: Int, h: Int): Int {
+
+    fn hover_cursor(self, lx: Int, ly: Int, w: Int, h: Int): Int {
         var n = len(children);
         if (n == 0) {
             return 0;
@@ -484,53 +486,53 @@ class Spacer impl Widget {
     var min_w: Int = 0;
     var min_h: Int = 0;
 
-    fn min_width(): Int {
+    fn min_width(self): Int {
         return min_w;
     }
 
-    fn height(w: Int): Int {
+    fn height(self, w: Int): Int {
         return min_h;
     }
 
-    fn flex(): Int {
+    fn flex(self): Int {
         return 1;
     }
 
-    fn paint(win_id: Int, x: Int, y: Int, w: Int) {
+    fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
     }
 
-    fn handle_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
-        return false;
-    }
-    fn handle_right_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
 
-
-    fn handle_key(code: Int, text: String): Bool {
+    fn handle_right_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
 
-    fn handle_scroll(dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_key(self, code: Int, text: String): Bool {
         return false;
     }
 
-    fn clear_focus() {
-    }
-
-    fn append_focusables(out: Array[Widget]) {
-    }
-
-    fn focus_enter() {
-    }
-
-    fn has_focus(): Bool {
+    fn handle_scroll(self, dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
-    fn hover_cursor(lx: Int, ly: Int, w: Int, h: Int): Int {
+
+    fn clear_focus(self) {
+    }
+
+    fn append_focusables(self, out: Array[Widget]) {
+    }
+
+    fn focus_enter(self) {
+    }
+
+    fn has_focus(self): Bool {
+        return false;
+    }
+
+    fn hover_cursor(self, lx: Int, ly: Int, w: Int, h: Int): Int {
         return 0;
     }
-
 }
 
 class Labeled impl Widget {
@@ -539,7 +541,7 @@ class Labeled impl Widget {
     var spacing: Int = 4;
     var title_ink: Color = Color.Rgb(32, 32, 32);
 
-    fn min_width(): Int {
+    fn min_width(self): Int {
         var tw = text_width(title);
         var cw = child.min_width();
         if (tw > cw) {
@@ -548,7 +550,7 @@ class Labeled impl Widget {
         return cw;
     }
 
-    fn height(w: Int): Int {
+    fn height(self, w: Int): Int {
         var h = 0;
         if (len(title) > 0) {
             h = h + font_height() + spacing;
@@ -556,11 +558,11 @@ class Labeled impl Widget {
         return h + child.height(w);
     }
 
-    fn flex(): Int {
+    fn flex(self): Int {
         return child.flex();
     }
 
-    fn paint(win_id: Int, x: Int, y: Int, w: Int) {
+    fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
         var cy = y;
         if (len(title) > 0) {
             __ui.text(win_id, x, cy, title, title_ink.value());
@@ -569,7 +571,7 @@ class Labeled impl Widget {
         child.paint(win_id, x, cy, w);
     }
 
-    fn handle_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         var top = 0;
         if (len(title) > 0) {
             top = font_height() + spacing;
@@ -579,7 +581,8 @@ class Labeled impl Widget {
         }
         return child.handle_click(lx, ly - top, w, h - top);
     }
-    fn handle_right_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+
+    fn handle_right_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         var top = 0;
         if (len(title) > 0) {
             top = font_height() + spacing;
@@ -590,11 +593,11 @@ class Labeled impl Widget {
         return child.handle_right_click(lx, ly - top, w, h - top);
     }
 
-    fn handle_key(code: Int, text: String): Bool {
+    fn handle_key(self, code: Int, text: String): Bool {
         return child.handle_key(code, text);
     }
 
-    fn handle_scroll(dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_scroll(self, dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
         var top = 0;
         if (len(title) > 0) {
             top = font_height() + spacing;
@@ -605,22 +608,23 @@ class Labeled impl Widget {
         return child.handle_scroll(dx, dy, lx, ly - top, w, h - top);
     }
 
-    fn clear_focus() {
+    fn clear_focus(self) {
         child.clear_focus();
     }
 
-    fn append_focusables(out: Array[Widget]) {
+    fn append_focusables(self, out: Array[Widget]) {
         child.append_focusables(out);
     }
 
-    fn focus_enter() {
+    fn focus_enter(self) {
         child.focus_enter();
     }
 
-    fn has_focus(): Bool {
+    fn has_focus(self): Bool {
         return child.has_focus();
     }
-    fn hover_cursor(lx: Int, ly: Int, w: Int, h: Int): Int {
+
+    fn hover_cursor(self, lx: Int, ly: Int, w: Int, h: Int): Int {
         var top = 0;
         if (len(title) > 0) {
             top = font_height() + spacing;
@@ -636,16 +640,16 @@ class Label impl Widget {
     var text: String = "";
     var color: Color = Color.Rgb(32, 32, 32);
 
-    fn set_text(s: String) {
+    fn set_text(self, s: String) {
         text = s;
     }
 
-    fn foreground(c: Color): Label {
+    fn foreground(self, c: Color): Label {
         color = c;
         return self;
     }
 
-    fn style(s: Style): Widget {
+    fn style(self, s: Style): Widget {
         if (s.ink) {
             color = s.ink;
         }
@@ -659,7 +663,7 @@ class Label impl Widget {
         return out;
     }
 
-    fn min_width(): Int {
+    fn min_width(self): Int {
         var lines = wrap_lines(text, 100000);
         var mw = 0;
         var i = 0;
@@ -673,15 +677,15 @@ class Label impl Widget {
         return mw;
     }
 
-    fn height(w: Int): Int {
+    fn height(self, w: Int): Int {
         return wrapped_height(text, w);
     }
 
-    fn flex(): Int {
+    fn flex(self): Int {
         return 0;
     }
 
-    fn paint(win_id: Int, x: Int, y: Int, w: Int) {
+    fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
         var lines = wrap_lines(text, w);
         var step = line_step();
         var i = 0;
@@ -691,38 +695,38 @@ class Label impl Widget {
         }
     }
 
-    fn handle_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
-        return false;
-    }
-    fn handle_right_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
 
-
-    fn handle_key(code: Int, text: String): Bool {
+    fn handle_right_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
 
-    fn handle_scroll(dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_key(self, code: Int, text: String): Bool {
         return false;
     }
 
-    fn clear_focus() {
-    }
-
-    fn append_focusables(out: Array[Widget]) {
-    }
-
-    fn focus_enter() {
-    }
-
-    fn has_focus(): Bool {
+    fn handle_scroll(self, dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
-    fn hover_cursor(lx: Int, ly: Int, w: Int, h: Int): Int {
+
+    fn clear_focus(self) {
+    }
+
+    fn append_focusables(self, out: Array[Widget]) {
+    }
+
+    fn focus_enter(self) {
+    }
+
+    fn has_focus(self): Bool {
+        return false;
+    }
+
+    fn hover_cursor(self, lx: Int, ly: Int, w: Int, h: Int): Int {
         return 0;
     }
-
 }
 
 class Button impl Widget {
@@ -737,11 +741,11 @@ class Button impl Widget {
     var enabled: Bool = true;
     signal clicked();
 
-    fn set_text(s: String) {
+    fn set_text(self, s: String) {
         text = s;
     }
 
-    fn set_enabled(v: Bool) {
+    fn set_enabled(self, v: Bool) {
         enabled = v;
         if (!enabled) {
             focused = false;
@@ -750,17 +754,17 @@ class Button impl Widget {
         }
     }
 
-    fn background(c: Color): Button {
+    fn background(self, c: Color): Button {
         fill = c;
         return self;
     }
 
-    fn foreground(c: Color): Button {
+    fn foreground(self, c: Color): Button {
         color = c;
         return self;
     }
 
-    fn style(s: Style): Widget {
+    fn style(self, s: Style): Widget {
         if (s.ink) {
             color = s.ink;
         }
@@ -774,19 +778,19 @@ class Button impl Widget {
         return out;
     }
 
-    fn min_width(): Int {
+    fn min_width(self): Int {
         return text_width(text) + 16;
     }
 
-    fn height(w: Int): Int {
+    fn height(self, w: Int): Int {
         return control_height(32, 12);
     }
 
-    fn flex(): Int {
+    fn flex(self): Int {
         return 0;
     }
 
-    fn paint(win_id: Int, x: Int, y: Int, w: Int) {
+    fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
         var h = height(w);
         hot = enabled && pointer_over(win_id, x, y, w, h);
         if (hot) {
@@ -816,7 +820,7 @@ class Button impl Widget {
         __ui.text(win_id, tx, ty, text, fg.value());
     }
 
-    fn handle_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         if (!enabled) {
             return true;
         }
@@ -824,12 +828,12 @@ class Button impl Widget {
         clicked.emit();
         return true;
     }
-    fn handle_right_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+
+    fn handle_right_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
 
-
-    fn handle_key(code: Int, text: String): Bool {
+    fn handle_key(self, code: Int, text: String): Bool {
         if (!enabled) {
             return false;
         }
@@ -840,36 +844,36 @@ class Button impl Widget {
         return false;
     }
 
-    fn handle_scroll(dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_scroll(self, dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
 
-    fn clear_focus() {
+    fn clear_focus(self) {
         focused = false;
     }
 
-    fn append_focusables(out: Array[Widget]) {
+    fn append_focusables(self, out: Array[Widget]) {
         if (enabled) {
             out.push(self);
         }
     }
 
-    fn focus_enter() {
+    fn focus_enter(self) {
         if (enabled) {
             focused = true;
         }
     }
 
-    fn has_focus(): Bool {
+    fn has_focus(self): Bool {
         return focused;
     }
-    fn hover_cursor(lx: Int, ly: Int, w: Int, h: Int): Int {
+
+    fn hover_cursor(self, lx: Int, ly: Int, w: Int, h: Int): Int {
         if (enabled && hit_test(lx, ly, w, h)) {
             return 1;
         }
         return 0;
     }
-
 }
 
 class TextField impl Widget {
@@ -888,7 +892,7 @@ class TextField impl Widget {
     signal changed();
     signal submitted();
 
-    fn clamp_caret() {
+    fn clamp_caret(self) {
         if (caret < 0) {
             caret = 0;
         }
@@ -900,11 +904,11 @@ class TextField impl Widget {
         }
     }
 
-    fn has_sel(): Bool {
+    fn has_sel(self): Bool {
         return sel >= 0 && sel != caret;
     }
 
-    fn sel_lo(): Int {
+    fn sel_lo(self): Int {
         if (!has_sel()) {
             return caret;
         }
@@ -914,7 +918,7 @@ class TextField impl Widget {
         return caret;
     }
 
-    fn sel_hi(): Int {
+    fn sel_hi(self): Int {
         if (!has_sel()) {
             return caret;
         }
@@ -924,11 +928,11 @@ class TextField impl Widget {
         return caret;
     }
 
-    fn clear_sel() {
+    fn clear_sel(self) {
         sel = -1;
     }
 
-    fn erase_sel(): Bool {
+    fn erase_sel(self): Bool {
         if (!has_sel()) {
             return false;
         }
@@ -940,20 +944,20 @@ class TextField impl Widget {
         return true;
     }
 
-    fn delete_sel() {
+    fn delete_sel(self) {
         if (erase_sel()) {
             changed.emit();
         }
     }
 
-    fn selected_text(): String {
+    fn selected_text(self): String {
         if (!has_sel()) {
             return "";
         }
         return str_slice(text, sel_lo(), sel_hi());
     }
 
-    fn line_height(): Int {
+    fn line_height(self): Int {
         var h = font_height();
         if (h < 12) {
             h = 12;
@@ -961,7 +965,7 @@ class TextField impl Widget {
         return h + 2;
     }
 
-    fn line_start_at(idx: Int): Int {
+    fn line_start_at(self, idx: Int): Int {
         var i = idx;
         if (i > len(text)) {
             i = len(text);
@@ -975,7 +979,7 @@ class TextField impl Widget {
         return 0;
     }
 
-    fn line_end_at(idx: Int): Int {
+    fn line_end_at(self, idx: Int): Int {
         var i = idx;
         var n = len(text);
         while (i < n) {
@@ -987,11 +991,11 @@ class TextField impl Widget {
         return n;
     }
 
-    fn line_col_at(idx: Int): Int {
+    fn line_col_at(self, idx: Int): Int {
         return idx - line_start_at(idx);
     }
 
-    fn index_at_line_col(line: Int, col: Int): Int {
+    fn index_at_line_col(self, line: Int, col: Int): Int {
         var i = 0;
         var ln = 0;
         var n = len(text);
@@ -1013,7 +1017,7 @@ class TextField impl Widget {
         return start + c;
     }
 
-    fn line_of(idx: Int): Int {
+    fn line_of(self, idx: Int): Int {
         var i = 0;
         var ln = 0;
         var n = idx;
@@ -1029,7 +1033,7 @@ class TextField impl Widget {
         return ln;
     }
 
-    fn line_count(): Int {
+    fn line_count(self): Int {
         if (len(text) == 0) {
             return 1;
         }
@@ -1044,7 +1048,7 @@ class TextField impl Widget {
         return n;
     }
 
-    fn index_at_x_on_line(line_text: String, lx: Int): Int {
+    fn index_at_x_on_line(self, line_text: String, lx: Int): Int {
         var x = lx - 6;
         if (x <= 0) {
             return 0;
@@ -1066,7 +1070,7 @@ class TextField impl Widget {
         return n;
     }
 
-    fn index_at_xy(lx: Int, ly: Int): Int {
+    fn index_at_xy(self, lx: Int, ly: Int): Int {
         if (!multiline) {
             return index_at_x_on_line(text, lx);
         }
@@ -1084,18 +1088,18 @@ class TextField impl Widget {
         return start + index_at_x_on_line(line_text, lx);
     }
 
-    fn index_at_x(lx: Int): Int {
+    fn index_at_x(self, lx: Int): Int {
         return index_at_xy(lx, 4);
     }
 
-    fn set_text(s: String) {
+    fn set_text(self, s: String) {
         text = s;
         caret = len(s);
         clear_sel();
         changed.emit();
     }
 
-    fn set_enabled(v: Bool) {
+    fn set_enabled(self, v: Bool) {
         enabled = v;
         if (!enabled) {
             focused = false;
@@ -1103,11 +1107,11 @@ class TextField impl Widget {
         }
     }
 
-    fn min_width(): Int {
+    fn min_width(self): Int {
         return 120;
     }
 
-    fn height(w: Int): Int {
+    fn height(self, w: Int): Int {
         if (!multiline) {
             return control_height(28, 10);
         }
@@ -1118,18 +1122,17 @@ class TextField impl Widget {
         return n * line_height() + 8;
     }
 
-    fn flex(): Int {
+    fn flex(self): Int {
         return 0;
     }
 
-    fn paint(win_id: Int, x: Int, y: Int, w: Int) {
+    fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
         var h = height(w);
         if (enabled && pointer_over(win_id, x, y, w, h)) {
             cursor_ibeam(win_id);
         }
         clamp_caret();
-        if (focused && enabled && __ui.mouse_down(win_id) &&
-            pointer_over(win_id, x, y, w, h)) {
+        if (focused && enabled && __ui.mouse_down(win_id) && pointer_over(win_id, x, y, w, h)) {
             var mx = __ui.mouse_x(win_id);
             var my = __ui.mouse_y(win_id);
             caret = index_at_xy(mx - x, my - y);
@@ -1205,7 +1208,7 @@ class TextField impl Widget {
             }
         }
         if (focused && enabled) {
-            var blink = (__time.now() / 500) % 2 == 0;
+            var blink = __time.now() / 500 % 2 == 0;
             if (blink || has_sel()) {
                 var start = line_start_at(caret);
                 var row = line_of(caret);
@@ -1225,7 +1228,7 @@ class TextField impl Widget {
         }
     }
 
-    fn handle_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         if (!enabled) {
             return true;
         }
@@ -1234,11 +1237,12 @@ class TextField impl Widget {
         sel = caret;
         return true;
     }
-    fn handle_right_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+
+    fn handle_right_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
 
-    fn handle_key(code: Int, text_in: String): Bool {
+    fn handle_key(self, code: Int, text_in: String): Bool {
         if (!focused || !enabled) {
             return false;
         }
@@ -1282,13 +1286,11 @@ class TextField impl Widget {
                 if (caret > 0) {
                     caret = caret - 1;
                 }
-            } else {
-                if (has_sel()) {
-                    caret = sel_lo();
-                    clear_sel();
-                } elif (caret > 0) {
-                    caret = caret - 1;
-                }
+            } elif (has_sel()) {
+                caret = sel_lo();
+                clear_sel();
+            } elif (caret > 0) {
+                caret = caret - 1;
             }
             return true;
         }
@@ -1300,13 +1302,11 @@ class TextField impl Widget {
                 if (caret < len(text)) {
                     caret = caret + 1;
                 }
-            } else {
-                if (has_sel()) {
-                    caret = sel_hi();
-                    clear_sel();
-                } elif (caret < len(text)) {
-                    caret = caret + 1;
-                }
+            } elif (has_sel()) {
+                caret = sel_hi();
+                clear_sel();
+            } elif (caret < len(text)) {
+                caret = caret + 1;
             }
             return true;
         }
@@ -1410,22 +1410,22 @@ class TextField impl Widget {
         return true;
     }
 
-    fn handle_scroll(dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_scroll(self, dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
 
-    fn clear_focus() {
+    fn clear_focus(self) {
         focused = false;
         clear_sel();
     }
 
-    fn append_focusables(out: Array[Widget]) {
+    fn append_focusables(self, out: Array[Widget]) {
         if (enabled) {
             out.push(self);
         }
     }
 
-    fn focus_enter() {
+    fn focus_enter(self) {
         if (enabled) {
             focused = true;
             caret = len(text);
@@ -1433,16 +1433,16 @@ class TextField impl Widget {
         }
     }
 
-    fn has_focus(): Bool {
+    fn has_focus(self): Bool {
         return focused;
     }
-    fn hover_cursor(lx: Int, ly: Int, w: Int, h: Int): Int {
+
+    fn hover_cursor(self, lx: Int, ly: Int, w: Int, h: Int): Int {
         if (enabled && hit_test(lx, ly, w, h)) {
             return 2;
         }
         return 0;
     }
-
 }
 
 class Toggle impl Widget {
@@ -1456,31 +1456,31 @@ class Toggle impl Widget {
     var muted: Color = Color.Rgb(140, 140, 148);
     signal changed();
 
-    fn set_on(v: Bool) {
+    fn set_on(self, v: Bool) {
         on = v;
         changed.emit();
     }
 
-    fn set_enabled(v: Bool) {
+    fn set_enabled(self, v: Bool) {
         enabled = v;
         if (!enabled) {
             focused = false;
         }
     }
 
-    fn min_width(): Int {
+    fn min_width(self): Int {
         return 50 + text_width(label);
     }
 
-    fn height(w: Int): Int {
+    fn height(self, w: Int): Int {
         return control_height(24, 8);
     }
 
-    fn flex(): Int {
+    fn flex(self): Int {
         return 0;
     }
 
-    fn paint(win_id: Int, x: Int, y: Int, w: Int) {
+    fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
         var h = height(w);
         if (enabled && pointer_over(win_id, x, y, w, h)) {
             cursor_hand(win_id);
@@ -1510,7 +1510,7 @@ class Toggle impl Widget {
         }
     }
 
-    fn handle_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         if (!enabled) {
             return true;
         }
@@ -1519,12 +1519,12 @@ class Toggle impl Widget {
         changed.emit();
         return true;
     }
-    fn handle_right_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+
+    fn handle_right_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
 
-
-    fn handle_key(code: Int, text: String): Bool {
+    fn handle_key(self, code: Int, text: String): Bool {
         if (!enabled) {
             return false;
         }
@@ -1536,36 +1536,36 @@ class Toggle impl Widget {
         return false;
     }
 
-    fn handle_scroll(dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_scroll(self, dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
 
-    fn clear_focus() {
+    fn clear_focus(self) {
         focused = false;
     }
 
-    fn append_focusables(out: Array[Widget]) {
+    fn append_focusables(self, out: Array[Widget]) {
         if (enabled) {
             out.push(self);
         }
     }
 
-    fn focus_enter() {
+    fn focus_enter(self) {
         if (enabled) {
             focused = true;
         }
     }
 
-    fn has_focus(): Bool {
+    fn has_focus(self): Bool {
         return focused;
     }
-    fn hover_cursor(lx: Int, ly: Int, w: Int, h: Int): Int {
+
+    fn hover_cursor(self, lx: Int, ly: Int, w: Int, h: Int): Int {
         if (enabled && hit_test(lx, ly, w, h)) {
             return 1;
         }
         return 0;
     }
-
 }
 
 class Checkbox impl Widget {
@@ -1578,31 +1578,31 @@ class Checkbox impl Widget {
     var muted: Color = Color.Rgb(140, 140, 148);
     signal changed();
 
-    fn set_checked(v: Bool) {
+    fn set_checked(self, v: Bool) {
         checked = v;
         changed.emit();
     }
 
-    fn set_enabled(v: Bool) {
+    fn set_enabled(self, v: Bool) {
         enabled = v;
         if (!enabled) {
             focused = false;
         }
     }
 
-    fn min_width(): Int {
+    fn min_width(self): Int {
         return 28 + text_width(label);
     }
 
-    fn height(w: Int): Int {
+    fn height(self, w: Int): Int {
         return control_height(24, 8);
     }
 
-    fn flex(): Int {
+    fn flex(self): Int {
         return 0;
     }
 
-    fn paint(win_id: Int, x: Int, y: Int, w: Int) {
+    fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
         var h = height(w);
         if (enabled && pointer_over(win_id, x, y, w, h)) {
             cursor_hand(win_id);
@@ -1641,7 +1641,7 @@ class Checkbox impl Widget {
         }
     }
 
-    fn handle_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         if (!enabled) {
             return true;
         }
@@ -1650,11 +1650,12 @@ class Checkbox impl Widget {
         changed.emit();
         return true;
     }
-    fn handle_right_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+
+    fn handle_right_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
 
-    fn handle_key(code: Int, text: String): Bool {
+    fn handle_key(self, code: Int, text: String): Bool {
         if (!enabled) {
             return false;
         }
@@ -1666,30 +1667,31 @@ class Checkbox impl Widget {
         return false;
     }
 
-    fn handle_scroll(dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_scroll(self, dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
 
-    fn clear_focus() {
+    fn clear_focus(self) {
         focused = false;
     }
 
-    fn append_focusables(out: Array[Widget]) {
+    fn append_focusables(self, out: Array[Widget]) {
         if (enabled) {
             out.push(self);
         }
     }
 
-    fn focus_enter() {
+    fn focus_enter(self) {
         if (enabled) {
             focused = true;
         }
     }
 
-    fn has_focus(): Bool {
+    fn has_focus(self): Bool {
         return focused;
     }
-    fn hover_cursor(lx: Int, ly: Int, w: Int, h: Int): Int {
+
+    fn hover_cursor(self, lx: Int, ly: Int, w: Int, h: Int): Int {
         if (enabled && hit_test(lx, ly, w, h)) {
             return 1;
         }
@@ -1707,7 +1709,7 @@ class RadioGroup impl Widget {
     var muted: Color = Color.Rgb(140, 140, 148);
     signal changed();
 
-    fn set_selected(i: Int) {
+    fn set_selected(self, i: Int) {
         if (i < 0 || i >= len(items)) {
             return;
         }
@@ -1717,18 +1719,18 @@ class RadioGroup impl Widget {
         }
     }
 
-    fn set_enabled(v: Bool) {
+    fn set_enabled(self, v: Bool) {
         enabled = v;
         if (!enabled) {
             focused = false;
         }
     }
 
-    fn row_h(): Int {
+    fn row_h(self): Int {
         return control_height(24, 6);
     }
 
-    fn min_width(): Int {
+    fn min_width(self): Int {
         var mw = 40;
         var i = 0;
         while (i < len(items)) {
@@ -1741,7 +1743,7 @@ class RadioGroup impl Widget {
         return mw;
     }
 
-    fn height(w: Int): Int {
+    fn height(self, w: Int): Int {
         var n = len(items);
         if (n < 1) {
             return row_h();
@@ -1749,11 +1751,11 @@ class RadioGroup impl Widget {
         return n * row_h();
     }
 
-    fn flex(): Int {
+    fn flex(self): Int {
         return 0;
     }
 
-    fn paint(win_id: Int, x: Int, y: Int, w: Int) {
+    fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
         var h = height(w);
         if (enabled && pointer_over(win_id, x, y, w, h)) {
             cursor_hand(win_id);
@@ -1794,7 +1796,7 @@ class RadioGroup impl Widget {
         }
     }
 
-    fn handle_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         if (!enabled) {
             return true;
         }
@@ -1807,11 +1809,12 @@ class RadioGroup impl Widget {
         set_selected(i);
         return true;
     }
-    fn handle_right_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+
+    fn handle_right_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
 
-    fn handle_key(code: Int, text: String): Bool {
+    fn handle_key(self, code: Int, text: String): Bool {
         if (!enabled || !focused) {
             return false;
         }
@@ -1834,30 +1837,31 @@ class RadioGroup impl Widget {
         return false;
     }
 
-    fn handle_scroll(dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_scroll(self, dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
 
-    fn clear_focus() {
+    fn clear_focus(self) {
         focused = false;
     }
 
-    fn append_focusables(out: Array[Widget]) {
+    fn append_focusables(self, out: Array[Widget]) {
         if (enabled) {
             out.push(self);
         }
     }
 
-    fn focus_enter() {
+    fn focus_enter(self) {
         if (enabled) {
             focused = true;
         }
     }
 
-    fn has_focus(): Bool {
+    fn has_focus(self): Bool {
         return focused;
     }
-    fn hover_cursor(lx: Int, ly: Int, w: Int, h: Int): Int {
+
+    fn hover_cursor(self, lx: Int, ly: Int, w: Int, h: Int): Int {
         if (enabled && hit_test(lx, ly, w, h)) {
             return 1;
         }
@@ -1871,7 +1875,7 @@ class ProgressBar impl Widget {
     var track: Color = Color.Rgb(220, 220, 226);
     var fill: Color = Color.Rgb(47, 111, 196);
 
-    fn set_value(v: Int) {
+    fn set_value(self, v: Int) {
         value = v;
         if (value < 0) {
             value = 0;
@@ -1881,19 +1885,19 @@ class ProgressBar impl Widget {
         }
     }
 
-    fn min_width(): Int {
+    fn min_width(self): Int {
         return 80;
     }
 
-    fn height(w: Int): Int {
+    fn height(self, w: Int): Int {
         return control_height(16, 6);
     }
 
-    fn flex(): Int {
+    fn flex(self): Int {
         return 0;
     }
 
-    fn paint(win_id: Int, x: Int, y: Int, w: Int) {
+    fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
         var h = height(w);
         var bar_h = 10;
         if (bar_h > h) {
@@ -1905,7 +1909,7 @@ class ProgressBar impl Widget {
         if (max < 1) {
             max = 1;
         }
-        var fw = (w * value) / max;
+        var fw = w * value / max;
         if (fw > w) {
             fw = w;
         }
@@ -1914,34 +1918,36 @@ class ProgressBar impl Widget {
         }
     }
 
-    fn handle_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
-        return false;
-    }
-    fn handle_right_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
 
-    fn handle_key(code: Int, text: String): Bool {
+    fn handle_right_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
 
-    fn handle_scroll(dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_key(self, code: Int, text: String): Bool {
         return false;
     }
 
-    fn clear_focus() {
-    }
-
-    fn append_focusables(out: Array[Widget]) {
-    }
-
-    fn focus_enter() {
-    }
-
-    fn has_focus(): Bool {
+    fn handle_scroll(self, dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
-    fn hover_cursor(lx: Int, ly: Int, w: Int, h: Int): Int {
+
+    fn clear_focus(self) {
+    }
+
+    fn append_focusables(self, out: Array[Widget]) {
+    }
+
+    fn focus_enter(self) {
+    }
+
+    fn has_focus(self): Bool {
+        return false;
+    }
+
+    fn hover_cursor(self, lx: Int, ly: Int, w: Int, h: Int): Int {
         return 0;
     }
 }
@@ -1951,19 +1957,19 @@ class TipWrap impl Widget {
     var text: String = "";
     var window: Window;
 
-    fn min_width(): Int {
+    fn min_width(self): Int {
         return child.min_width();
     }
 
-    fn height(w: Int): Int {
+    fn height(self, w: Int): Int {
         return child.height(w);
     }
 
-    fn flex(): Int {
+    fn flex(self): Int {
         return child.flex();
     }
 
-    fn paint(win_id: Int, x: Int, y: Int, w: Int) {
+    fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
         var h = height(w);
         child.paint(win_id, x, y, w);
         if (len(text) > 0 && pointer_over(win_id, x, y, w, h)) {
@@ -1971,37 +1977,39 @@ class TipWrap impl Widget {
         }
     }
 
-    fn handle_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return child.handle_click(lx, ly, w, h);
     }
-    fn handle_right_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+
+    fn handle_right_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return child.handle_right_click(lx, ly, w, h);
     }
 
-    fn handle_key(code: Int, text: String): Bool {
+    fn handle_key(self, code: Int, text: String): Bool {
         return child.handle_key(code, text);
     }
 
-    fn handle_scroll(dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_scroll(self, dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return child.handle_scroll(dx, dy, lx, ly, w, h);
     }
 
-    fn clear_focus() {
+    fn clear_focus(self) {
         child.clear_focus();
     }
 
-    fn append_focusables(out: Array[Widget]) {
+    fn append_focusables(self, out: Array[Widget]) {
         child.append_focusables(out);
     }
 
-    fn focus_enter() {
+    fn focus_enter(self) {
         child.focus_enter();
     }
 
-    fn has_focus(): Bool {
+    fn has_focus(self): Bool {
         return child.has_focus();
     }
-    fn hover_cursor(lx: Int, ly: Int, w: Int, h: Int): Int {
+
+    fn hover_cursor(self, lx: Int, ly: Int, w: Int, h: Int): Int {
         return child.hover_cursor(lx, ly, w, h);
     }
 }
@@ -2012,37 +2020,37 @@ fn tip(win: Window, child: Widget, text: String): TipWrap {
 }
 
 @ufcs
-fn on_click(b: Button, handler: fn (): Void) {
+fn on_click(b: Button, handler: fn(): Void) {
     b.clicked.connect(handler);
 }
 
 @ufcs
-fn on_change(w: TextField, handler: fn (): Void) {
+fn on_change(w: TextField, handler: fn(): Void) {
     w.changed.connect(handler);
 }
 
 @ufcs
-fn on_change(w: Toggle, handler: fn (): Void) {
+fn on_change(w: Toggle, handler: fn(): Void) {
     w.changed.connect(handler);
 }
 
 @ufcs
-fn on_change(w: Checkbox, handler: fn (): Void) {
+fn on_change(w: Checkbox, handler: fn(): Void) {
     w.changed.connect(handler);
 }
 
 @ufcs
-fn on_change(w: RadioGroup, handler: fn (): Void) {
+fn on_change(w: RadioGroup, handler: fn(): Void) {
     w.changed.connect(handler);
 }
 
 @ufcs
-fn on_change(w: Slider, handler: fn (): Void) {
+fn on_change(w: Slider, handler: fn(): Void) {
     w.changed.connect(handler);
 }
 
 @ufcs
-fn on_change(w: Dropdown, handler: fn (): Void) {
+fn on_change(w: Dropdown, handler: fn(): Void) {
     w.changed.connect(handler);
 }
 
@@ -2053,19 +2061,19 @@ class ScrollView impl Widget {
     var layout_w: Int = 0;
     var bar_drag: Bool = false;
 
-    fn min_width(): Int {
+    fn min_width(self): Int {
         return child.min_width();
     }
 
-    fn height(w: Int): Int {
+    fn height(self, w: Int): Int {
         return viewport_h;
     }
 
-    fn flex(): Int {
+    fn flex(self): Int {
         return 0;
     }
 
-    fn content_width(w: Int): Int {
+    fn content_width(self, w: Int): Int {
         if (w < 1) {
             return 1;
         }
@@ -2085,7 +2093,7 @@ class ScrollView impl Widget {
         return w;
     }
 
-    fn content_h(): Int {
+    fn content_h(self): Int {
         var w = layout_w;
         if (w < 1) {
             w = 1;
@@ -2093,7 +2101,7 @@ class ScrollView impl Widget {
         return child.height(content_width(w));
     }
 
-    fn max_offset(): Int {
+    fn max_offset(self): Int {
         var max = content_h() - viewport_h;
         if (max < 0) {
             max = 0;
@@ -2101,7 +2109,7 @@ class ScrollView impl Widget {
         return max;
     }
 
-    fn clamp_offset() {
+    fn clamp_offset(self) {
         if (offset < 0) {
             offset = 0;
         }
@@ -2111,7 +2119,7 @@ class ScrollView impl Widget {
         }
     }
 
-    fn paint(win_id: Int, x: Int, y: Int, w: Int) {
+    fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
         layout_w = w;
         clamp_offset();
         if (bar_drag && __ui.mouse_down(win_id)) {
@@ -2130,7 +2138,7 @@ class ScrollView impl Widget {
         stroke_round(win_id, x, y, w, viewport_h, corner_r(), Color.Rgb(200, 200, 200).value());
     }
 
-    fn handle_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         layout_w = w;
         if (ly < 0 || ly >= viewport_h || lx < 0 || lx >= w) {
             return false;
@@ -2147,7 +2155,8 @@ class ScrollView impl Widget {
         }
         return child.handle_click(lx, ly + offset, cw, child.height(cw));
     }
-    fn handle_right_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+
+    fn handle_right_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         layout_w = w;
         if (ly < 0 || ly >= viewport_h || lx < 0 || lx >= w) {
             return false;
@@ -2162,11 +2171,11 @@ class ScrollView impl Widget {
         return child.handle_right_click(lx, ly + offset, cw, child.height(cw));
     }
 
-    fn handle_key(code: Int, text: String): Bool {
+    fn handle_key(self, code: Int, text: String): Bool {
         return child.handle_key(code, text);
     }
 
-    fn handle_scroll(dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_scroll(self, dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
         layout_w = w;
         if (ly < 0 || ly >= viewport_h || lx < 0 || lx >= w) {
             return false;
@@ -2176,22 +2185,23 @@ class ScrollView impl Widget {
         return true;
     }
 
-    fn clear_focus() {
+    fn clear_focus(self) {
         child.clear_focus();
     }
 
-    fn append_focusables(out: Array[Widget]) {
+    fn append_focusables(self, out: Array[Widget]) {
         child.append_focusables(out);
     }
 
-    fn focus_enter() {
+    fn focus_enter(self) {
         child.focus_enter();
     }
 
-    fn has_focus(): Bool {
+    fn has_focus(self): Bool {
         return child.has_focus();
     }
-    fn hover_cursor(lx: Int, ly: Int, w: Int, h: Int): Int {
+
+    fn hover_cursor(self, lx: Int, ly: Int, w: Int, h: Int): Int {
         layout_w = w;
         if (!hit_test(lx, ly, w, viewport_h)) {
             return 0;
@@ -2214,57 +2224,57 @@ class Canvas impl Widget {
     var stroke: Color = Color.Rgb(47, 111, 196);
     signal redraw(win_id: Int, x: Int, y: Int, w: Int, h: Int);
 
-    fn min_width(): Int {
+    fn min_width(self): Int {
         return w_hint;
     }
 
-    fn height(w: Int): Int {
+    fn height(self, w: Int): Int {
         return h_px;
     }
 
-    fn flex(): Int {
+    fn flex(self): Int {
         return 0;
     }
 
-    fn paint(win_id: Int, x: Int, y: Int, w: Int) {
+    fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
         __ui.fill(win_id, x, y, w, h_px, fill.value());
         __ui.stroke_rect(win_id, x, y, w, h_px, stroke.value());
         __ui.line(win_id, x + 8, y + h_px - 8, x + w - 8, y + 8, stroke.value());
         redraw.emit(win_id, x, y, w, h_px);
     }
 
-    fn handle_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
-        return false;
-    }
-    fn handle_right_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
 
-
-    fn handle_key(code: Int, text: String): Bool {
+    fn handle_right_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
 
-    fn handle_scroll(dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_key(self, code: Int, text: String): Bool {
         return false;
     }
 
-    fn clear_focus() {
-    }
-
-    fn append_focusables(out: Array[Widget]) {
-    }
-
-    fn focus_enter() {
-    }
-
-    fn has_focus(): Bool {
+    fn handle_scroll(self, dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
-    fn hover_cursor(lx: Int, ly: Int, w: Int, h: Int): Int {
+
+    fn clear_focus(self) {
+    }
+
+    fn append_focusables(self, out: Array[Widget]) {
+    }
+
+    fn focus_enter(self) {
+    }
+
+    fn has_focus(self): Bool {
+        return false;
+    }
+
+    fn hover_cursor(self, lx: Int, ly: Int, w: Int, h: Int): Int {
         return 0;
     }
-
 }
 
 class Slider impl Widget {
@@ -2277,7 +2287,7 @@ class Slider impl Widget {
     var focused: Bool = false;
     signal changed();
 
-    fn set_value(v: Int) {
+    fn set_value(self, v: Int) {
         var next = v;
         if (next < min_v) {
             next = min_v;
@@ -2291,19 +2301,19 @@ class Slider impl Widget {
         }
     }
 
-    fn min_width(): Int {
+    fn min_width(self): Int {
         return 120;
     }
 
-    fn height(w: Int): Int {
+    fn height(self, w: Int): Int {
         return control_height(24, 8);
     }
 
-    fn flex(): Int {
+    fn flex(self): Int {
         return 0;
     }
 
-    fn value_from_x(lx: Int, w: Int): Int {
+    fn value_from_x(self, lx: Int, w: Int): Int {
         var span = max_v - min_v;
         if (span < 0) {
             span = 0;
@@ -2319,10 +2329,10 @@ class Slider impl Widget {
         if (x > inner) {
             x = inner;
         }
-        return min_v + (span * x) / inner;
+        return min_v + span * x / inner;
     }
 
-    fn paint(win_id: Int, x: Int, y: Int, w: Int) {
+    fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
         var h = height(w);
         var over = pointer_over(win_id, x, y, w, h);
         if (over) {
@@ -2347,28 +2357,27 @@ class Slider impl Widget {
         if (inner < 1) {
             inner = 1;
         }
-        var thumb = ((value - min_v) * inner) / span;
+        var thumb = (value - min_v) * inner / span;
         __ui.fill(win_id, x + 6, mid - 2, thumb, 4, fill.value());
         fill_round(win_id, x + 6 + thumb - 7, mid - 7, 14, 14, 7, fill.value());
-        stroke_round(win_id, x + 6 + thumb - 7, mid - 7, 14, 14, 7,
-                     Color.Rgb(30, 80, 150).value());
+        stroke_round(win_id, x + 6 + thumb - 7, mid - 7, 14, 14, 7, Color.Rgb(30, 80, 150).value());
         if (focused) {
             stroke_round(win_id, x, y, w, h, corner_r(), Color.Rgb(47, 111, 196).value());
         }
     }
 
-    fn handle_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         focused = true;
         dragging = true;
         set_value(value_from_x(lx, w));
         return true;
     }
-    fn handle_right_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+
+    fn handle_right_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
 
-
-    fn handle_key(code: Int, text: String): Bool {
+    fn handle_key(self, code: Int, text: String): Bool {
         if (!focused) {
             return false;
         }
@@ -2383,42 +2392,42 @@ class Slider impl Widget {
         return false;
     }
 
-    fn handle_scroll(dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_scroll(self, dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
 
-    fn clear_focus() {
+    fn clear_focus(self) {
         focused = false;
     }
 
-    fn append_focusables(out: Array[Widget]) {
+    fn append_focusables(self, out: Array[Widget]) {
         out.push(self);
     }
 
-    fn focus_enter() {
+    fn focus_enter(self) {
         focused = true;
     }
 
-    fn has_focus(): Bool {
+    fn has_focus(self): Bool {
         return focused;
     }
-    fn hover_cursor(lx: Int, ly: Int, w: Int, h: Int): Int {
+
+    fn hover_cursor(self, lx: Int, ly: Int, w: Int, h: Int): Int {
         if (hit_test(lx, ly, w, h)) {
             return 1;
         }
         return 0;
     }
-
 }
 
 class LabelRows impl LazyRows {
     var items: Array[String] = [];
 
-    fn count(): Int {
+    fn count(self): Int {
         return len(items);
     }
 
-    fn row(i: Int): Widget {
+    fn row(self, i: Int): Widget {
         return Label { text: items[i] };
     }
 }
@@ -2427,7 +2436,7 @@ class FilteredLabels impl LazyRows {
     var items: Array[String] = [];
     var query: String = "";
 
-    fn matches(s: String): Bool {
+    fn matches(self, s: String): Bool {
         var q = __str.trim(query);
         if (__str.is_empty(q)) {
             return true;
@@ -2435,7 +2444,7 @@ class FilteredLabels impl LazyRows {
         return __str.contains(__str.lower(s), __str.lower(q));
     }
 
-    fn count(): Int {
+    fn count(self): Int {
         var n = 0;
         var i = 0;
         while (i < len(items)) {
@@ -2447,7 +2456,7 @@ class FilteredLabels impl LazyRows {
         return n;
     }
 
-    fn real_index(vis: Int): Int {
+    fn real_index(self, vis: Int): Int {
         var seen = 0;
         var i = 0;
         while (i < len(items)) {
@@ -2462,7 +2471,7 @@ class FilteredLabels impl LazyRows {
         return -1;
     }
 
-    fn row(i: Int): Widget {
+    fn row(self, i: Int): Widget {
         var ri = real_index(i);
         return Label { text: items[ri] };
     }
@@ -2484,30 +2493,30 @@ class LazyColumn impl Widget {
     signal selection_changed();
     signal context_requested();
 
-    fn min_width(): Int {
+    fn min_width(self): Int {
         return 80;
     }
 
-    fn height(w: Int): Int {
+    fn height(self, w: Int): Int {
         return viewport_h;
     }
 
-    fn flex(): Int {
+    fn flex(self): Int {
         return 0;
     }
 
-    fn step(): Int {
+    fn step(self): Int {
         if (row_h < 1) {
             return 1;
         }
         return row_h;
     }
 
-    fn content_h(): Int {
+    fn content_h(self): Int {
         return source.count() * step();
     }
 
-    fn content_width(w: Int): Int {
+    fn content_width(self, w: Int): Int {
         var cw = w;
         if (content_h() > viewport_h) {
             cw = w - sb_width();
@@ -2518,7 +2527,7 @@ class LazyColumn impl Widget {
         return cw;
     }
 
-    fn max_offset(): Int {
+    fn max_offset(self): Int {
         var max = content_h() - viewport_h;
         if (max < 0) {
             max = 0;
@@ -2526,7 +2535,7 @@ class LazyColumn impl Widget {
         return max;
     }
 
-    fn clamp_offset() {
+    fn clamp_offset(self) {
         if (offset < 0) {
             offset = 0;
         }
@@ -2536,11 +2545,11 @@ class LazyColumn impl Widget {
         }
     }
 
-    fn first_index(): Int {
+    fn first_index(self): Int {
         return offset / step();
     }
 
-    fn last_index(): Int {
+    fn last_index(self): Int {
         var n = source.count();
         if (n < 1) {
             return -1;
@@ -2556,13 +2565,13 @@ class LazyColumn impl Widget {
         return last;
     }
 
-    fn invalidate_cache() {
+    fn invalidate_cache(self) {
         cache = [];
         cache_first = 0;
         cache_source_n = -1;
     }
 
-    fn sync_cache() {
+    fn sync_cache(self) {
         clamp_offset();
         var n = source.count();
         var first = first_index();
@@ -2589,12 +2598,12 @@ class LazyColumn impl Widget {
         cache_source_n = n;
     }
 
-    fn cached_row(i: Int): Widget {
+    fn cached_row(self, i: Int): Widget {
         sync_cache();
         return cache[i - cache_first];
     }
 
-    fn ensure_visible(i: Int) {
+    fn ensure_visible(self, i: Int) {
         var n = source.count();
         if (i < 0 || i >= n) {
             return;
@@ -2610,7 +2619,7 @@ class LazyColumn impl Widget {
         clamp_offset();
     }
 
-    fn select(i: Int) {
+    fn select(self, i: Int) {
         var n = source.count();
         var next = i;
         if (n < 1) {
@@ -2631,7 +2640,7 @@ class LazyColumn impl Widget {
         }
     }
 
-    fn paint(win_id: Int, x: Int, y: Int, w: Int) {
+    fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
         layout_w = w;
         sync_cache();
         if (bar_drag && __ui.mouse_down(win_id)) {
@@ -2668,7 +2677,7 @@ class LazyColumn impl Widget {
         stroke_round(win_id, x, y, w, viewport_h, corner_r(), border.value());
     }
 
-    fn handle_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         layout_w = w;
         sync_cache();
         if (ly < 0 || ly >= viewport_h || lx < 0 || lx >= w) {
@@ -2700,7 +2709,8 @@ class LazyColumn impl Widget {
         cached_row(i).handle_click(lx, y - i * step(), cw, step());
         return true;
     }
-    fn handle_right_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+
+    fn handle_right_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         layout_w = w;
         sync_cache();
         if (ly < 0 || ly >= viewport_h || lx < 0 || lx >= w) {
@@ -2728,7 +2738,7 @@ class LazyColumn impl Widget {
         return true;
     }
 
-    fn handle_key(code: Int, text: String): Bool {
+    fn handle_key(self, code: Int, text: String): Bool {
         if (!focused) {
             return false;
         }
@@ -2804,7 +2814,7 @@ class LazyColumn impl Widget {
         return false;
     }
 
-    fn handle_scroll(dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_scroll(self, dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
         layout_w = w;
         if (ly < 0 || ly >= viewport_h || lx < 0 || lx >= w) {
             return false;
@@ -2814,7 +2824,7 @@ class LazyColumn impl Widget {
         return true;
     }
 
-    fn clear_focus() {
+    fn clear_focus(self) {
         focused = false;
         sync_cache();
         var first = first_index();
@@ -2826,18 +2836,19 @@ class LazyColumn impl Widget {
         }
     }
 
-    fn append_focusables(out: Array[Widget]) {
+    fn append_focusables(self, out: Array[Widget]) {
         out.push(self);
     }
 
-    fn focus_enter() {
+    fn focus_enter(self) {
         focused = true;
     }
 
-    fn has_focus(): Bool {
+    fn has_focus(self): Bool {
         return focused;
     }
-    fn hover_cursor(lx: Int, ly: Int, w: Int, h: Int): Int {
+
+    fn hover_cursor(self, lx: Int, ly: Int, w: Int, h: Int): Int {
         layout_w = w;
         if (!hit_test(lx, ly, w, viewport_h)) {
             return 0;
@@ -2874,22 +2885,22 @@ class Dropdown impl Widget {
     var select_fill: Color = Color.Rgb(200, 220, 255);
     signal changed();
 
-    fn closed_h(): Int {
+    fn closed_h(self): Int {
         return control_height(32, 12);
     }
 
-    fn item_h(): Int {
+    fn item_h(self): Int {
         return control_height(28, 8);
     }
 
-    fn current_label(): String {
+    fn current_label(self): String {
         if (selected >= 0 && selected < len(items)) {
             return items[selected];
         }
         return placeholder;
     }
 
-    fn set_selected(i: Int) {
+    fn set_selected(self, i: Int) {
         var next = i;
         var n = len(items);
         if (n < 1) {
@@ -2905,7 +2916,7 @@ class Dropdown impl Widget {
         }
     }
 
-    fn min_width(): Int {
+    fn min_width(self): Int {
         var mw = text_width(placeholder) + 28;
         var i = 0;
         while (i < len(items)) {
@@ -2918,7 +2929,7 @@ class Dropdown impl Widget {
         return mw;
     }
 
-    fn height(w: Int): Int {
+    fn height(self, w: Int): Int {
         var h = closed_h();
         if (open) {
             h = h + len(items) * item_h();
@@ -2926,11 +2937,11 @@ class Dropdown impl Widget {
         return h;
     }
 
-    fn flex(): Int {
+    fn flex(self): Int {
         return 0;
     }
 
-    fn paint(win_id: Int, x: Int, y: Int, w: Int) {
+    fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
         if (!focused) {
             open = false;
         }
@@ -2968,7 +2979,7 @@ class Dropdown impl Widget {
         paint_chevron(win_id, x + w - 16, y + ch / 2, 5, open, Color.Rgb(90, 90, 98).value());
     }
 
-    fn handle_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         if (ly < 0 || ly >= h || lx < 0 || lx >= w) {
             return false;
         }
@@ -2989,12 +3000,12 @@ class Dropdown impl Widget {
         }
         return true;
     }
-    fn handle_right_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+
+    fn handle_right_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
 
-
-    fn handle_key(code: Int, text: String): Bool {
+    fn handle_key(self, code: Int, text: String): Bool {
         if (!focused) {
             return false;
         }
@@ -3033,46 +3044,44 @@ class Dropdown impl Widget {
                 } else {
                     set_selected(selected - 1);
                 }
+            } elif (selected < 0) {
+                set_selected(0);
+            } elif (selected >= n - 1) {
+                set_selected(n - 1);
             } else {
-                if (selected < 0) {
-                    set_selected(0);
-                } elif (selected >= n - 1) {
-                    set_selected(n - 1);
-                } else {
-                    set_selected(selected + 1);
-                }
+                set_selected(selected + 1);
             }
             return true;
         }
         return false;
     }
 
-    fn handle_scroll(dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_scroll(self, dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
 
-    fn clear_focus() {
+    fn clear_focus(self) {
         focused = false;
     }
 
-    fn append_focusables(out: Array[Widget]) {
+    fn append_focusables(self, out: Array[Widget]) {
         out.push(self);
     }
 
-    fn focus_enter() {
+    fn focus_enter(self) {
         focused = true;
     }
 
-    fn has_focus(): Bool {
+    fn has_focus(self): Bool {
         return focused;
     }
-    fn hover_cursor(lx: Int, ly: Int, w: Int, h: Int): Int {
+
+    fn hover_cursor(self, lx: Int, ly: Int, w: Int, h: Int): Int {
         if (hit_test(lx, ly, w, h)) {
             return 1;
         }
         return 0;
     }
-
 }
 
 class ImageView impl Widget {
@@ -3081,25 +3090,25 @@ class ImageView impl Widget {
     var img_w: Int = 0;
     var img_h: Int = 0;
 
-    fn min_width(): Int {
+    fn min_width(self): Int {
         if (img_w > 0) {
             return img_w;
         }
         return 16;
     }
 
-    fn height(w: Int): Int {
+    fn height(self, w: Int): Int {
         if (img_h > 0) {
             return img_h;
         }
         return 16;
     }
 
-    fn flex(): Int {
+    fn flex(self): Int {
         return 0;
     }
 
-    fn paint(win_id: Int, x: Int, y: Int, w: Int) {
+    fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
         if (len(path) > 0) {
             __ui.image(win_id, x, y, path);
             return;
@@ -3109,38 +3118,38 @@ class ImageView impl Widget {
         }
     }
 
-    fn handle_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
-        return false;
-    }
-    fn handle_right_click(lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
 
-
-    fn handle_key(code: Int, text: String): Bool {
+    fn handle_right_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
 
-    fn handle_scroll(dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
+    fn handle_key(self, code: Int, text: String): Bool {
         return false;
     }
 
-    fn clear_focus() {
-    }
-
-    fn append_focusables(out: Array[Widget]) {
-    }
-
-    fn focus_enter() {
-    }
-
-    fn has_focus(): Bool {
+    fn handle_scroll(self, dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
         return false;
     }
-    fn hover_cursor(lx: Int, ly: Int, w: Int, h: Int): Int {
+
+    fn clear_focus(self) {
+    }
+
+    fn append_focusables(self, out: Array[Widget]) {
+    }
+
+    fn focus_enter(self) {
+    }
+
+    fn has_focus(self): Bool {
+        return false;
+    }
+
+    fn hover_cursor(self, lx: Int, ly: Int, w: Int, h: Int): Int {
         return 0;
     }
-
 }
 
 fn make_image(iw: Int, ih: Int, pixels: Array[Int]) {
@@ -3148,23 +3157,12 @@ fn make_image(iw: Int, ih: Int, pixels: Array[Int]) {
 }
 
 fn load_image(p: String) {
-    return ImageView {
-        path: p,
-        pixels: [],
-        img_w: __ui.image_width(p),
-        img_h: __ui.image_height(p)
-    };
+    return ImageView { path: p, pixels: [], img_w: __ui.image_width(p), img_h: __ui.image_height(p) };
 }
 
 @ufcs
 fn button(t: Theme, text: String): Button {
-    return Button {
-        text: text,
-        fill: t.button_fill,
-        hover: t.button_hover,
-        pressed: t.button_pressed,
-        color: t.button_ink
-    };
+    return Button { text: text, fill: t.button_fill, hover: t.button_hover, pressed: t.button_pressed, color: t.button_ink };
 }
 
 @ufcs
@@ -3174,88 +3172,45 @@ fn label(t: Theme, text: String): Label {
 
 @ufcs
 fn field(t: Theme, placeholder: String): TextField {
-    return TextField {
-        placeholder: placeholder,
-        fill: t.field_fill,
-        border: t.field_border
-    };
+    return TextField { placeholder: placeholder, fill: t.field_fill, border: t.field_border };
 }
 
 @ufcs
 fn area(t: Theme, placeholder: String): TextField {
-    return TextField {
-        placeholder: placeholder,
-        multiline: true,
-        rows: 4,
-        fill: t.field_fill,
-        border: t.field_border
-    };
+    return TextField { placeholder: placeholder, multiline: true, rows: 4, fill: t.field_fill, border: t.field_border };
 }
 
 @ufcs
 fn form_row(t: Theme, title: String, child: Widget): Labeled {
-    return Labeled {
-        title: title,
-        child: child,
-        title_ink: t.label_ink
-    };
+    return Labeled { title: title, child: child, title_ink: t.label_ink };
 }
 
 @ufcs
 fn toggle(t: Theme, label: String): Toggle {
-    return Toggle {
-        label: label,
-        track_off: t.track,
-        track_on: t.accent,
-        ink: t.label_ink,
-        muted: t.muted
-    };
+    return Toggle { label: label, track_off: t.track, track_on: t.accent, ink: t.label_ink, muted: t.muted };
 }
 
 @ufcs
 fn checkbox(t: Theme, label: String): Checkbox {
-    return Checkbox {
-        label: label,
-        accent: t.accent,
-        ink: t.label_ink,
-        muted: t.muted
-    };
+    return Checkbox { label: label, accent: t.accent, ink: t.label_ink, muted: t.muted };
 }
 
 @ufcs
 fn radio_group(t: Theme, items: Array[String]): RadioGroup {
-    return RadioGroup {
-        items: items,
-        accent: t.accent,
-        ink: t.label_ink,
-        muted: t.muted
-    };
+    return RadioGroup { items: items, accent: t.accent, ink: t.label_ink, muted: t.muted };
 }
 
 @ufcs
 fn progress(t: Theme): ProgressBar {
-    return ProgressBar {
-        track: Color.Rgb(220, 220, 226),
-        fill: t.accent
-    };
+    return ProgressBar { track: Color.Rgb(220, 220, 226), fill: t.accent };
 }
 
 @ufcs
 fn slider(t: Theme): Slider {
-    return Slider {
-        track: t.track,
-        fill: t.accent
-    };
+    return Slider { track: t.track, fill: t.accent };
 }
 
 @ufcs
 fn dropdown(t: Theme, placeholder: String, items: Array[String]): Dropdown {
-    return Dropdown {
-        placeholder: placeholder,
-        items: items,
-        fill: t.field_fill,
-        ink: t.label_ink,
-        border: t.field_border,
-        select_fill: t.select_fill
-    };
+    return Dropdown { placeholder: placeholder, items: items, fill: t.field_fill, ink: t.label_ink, border: t.field_border, select_fill: t.select_fill };
 }

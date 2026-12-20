@@ -4,41 +4,40 @@
 // Machine contract (furnace-like stations): tile keys `in` / `in_n`, `fuel` / `fuel_n`,
 // `out` / `out_n`, plus `progress` / `burn`. Use Tickable for cook ticks, openAt + GUIAPI
 // for the panel, deposit / withdraw for hotbar ↔ slot moves. No new events.*.
-
 class BlockEntity {
     var block_id: String = "";
 
-    fn get(x: Int, y: Int, z: Int, key: String): String {
+    fn get(self, x: Int, y: Int, z: Int, key: String): String {
         return block_entity.get(x, y, z, key);
     }
 
-    fn set(x: Int, y: Int, z: Int, key: String, value: String): Bool {
+    fn set(self, x: Int, y: Int, z: Int, key: String, value: String): Bool {
         return block_entity.set(x, y, z, key, value);
     }
 
-    fn getInt(x: Int, y: Int, z: Int, key: String): Int {
+    fn getInt(self, x: Int, y: Int, z: Int, key: String): Int {
         return block_entity.get_int(x, y, z, key);
     }
 
-    fn setInt(x: Int, y: Int, z: Int, key: String, n: Int): Bool {
+    fn setInt(self, x: Int, y: Int, z: Int, key: String, n: Int): Bool {
         return block_entity.set_int(x, y, z, key, n);
     }
 
-    fn clear(x: Int, y: Int, z: Int): Bool {
+    fn clear(self, x: Int, y: Int, z: Int): Bool {
         return block_entity.clear(x, y, z);
     }
 
-    fn has(x: Int, y: Int, z: Int): Bool {
+    fn has(self, x: Int, y: Int, z: Int): Bool {
         return block_entity.has(x, y, z);
     }
 
     /// Open a GUIAPI screen from a use hook (false when the screen was never built).
-    fn openScreen(name: String): Bool {
+    fn openScreen(self, name: String): Bool {
         return gui.open(name);
     }
 
     /// Open a screen and remember this cell as the machine focus for press handlers.
-    fn openAt(x: Int, y: Int, z: Int, name: String): Bool {
+    fn openAt(self, x: Int, y: Int, z: Int, name: String): Bool {
         return block_entity.open_at(x, y, z, name);
     }
 }

@@ -7,14 +7,14 @@ class Item {
     var description: String = "";
     var properties: ItemProperties;
 
-    fn places(target: String) {
+    fn places(self, target: String) {
         if (target != "") {
             properties.placeable = true;
             item.places(id, target);
         }
     }
 
-    fn stack(count: Int) {
+    fn stack(self, count: Int) {
         if (count > 0) {
             properties.stack_size = count;
             item.stack(id, count);
@@ -44,17 +44,7 @@ fn defineItem(namespace: String, path: String, places_id: String, count: Int): I
         item.stack(id, count);
         stack_size = count;
     }
-    return Item {
-        id: id,
-        name: path,
-        description: "",
-        properties: ItemProperties {
-            model: "",
-            texture: "",
-            stack_size: stack_size,
-            placeable: placeable,
-        },
-    };
+    return Item { id: id, name: path, description: "", properties: ItemProperties { model: "", texture: "", stack_size: stack_size, placeable: placeable } };
 }
 
 class ItemProperties {

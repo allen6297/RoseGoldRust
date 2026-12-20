@@ -44,17 +44,7 @@ fn defineBlock(namespace: String, path: String, model_path: String, texture_path
         block.light(id, glow);
         light_value = glow;
     }
-    return Block {
-        id: id,
-        name: path,
-        description: "",
-        properties: BlockProperties {
-            model: model_path,
-            texture: texture_path,
-            hardness: hardness_value,
-            light: light_value,
-        },
-    };
+    return Block { id: id, name: path, description: "", properties: BlockProperties { model: model_path, texture: texture_path, hardness: hardness_value, light: light_value } };
 }
 
 class BlockProperties {

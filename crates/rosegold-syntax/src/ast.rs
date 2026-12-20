@@ -217,6 +217,8 @@ pub struct FnDecl {
     pub vis: Vis,
     pub span: Span,
     pub file: String,
+    /// Comments written immediately above this function or method.
+    pub leading_comments: Vec<String>,
     /// While this function runs, this field is the stored value. Reads and writes
     /// do not call its getter or setter.
     pub backing_field: String,
@@ -263,6 +265,7 @@ impl FnDecl {
             extern_lang: String::new(),
             extern_lib: String::new(),
             extern_symbol: String::new(),
+            leading_comments: Vec::new(),
         }
     }
 
@@ -278,6 +281,8 @@ pub struct SignalDecl {
     pub param_types: Vec<String>,
     pub is_pub: bool,
     pub span: Span,
+    /// Comments written immediately above this signal.
+    pub leading_comments: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -288,6 +293,8 @@ pub struct StructDecl {
     pub field_types: Vec<String>,
     pub field_optional: Vec<bool>,
     pub field_vis: Vec<Vis>,
+    /// Comments written immediately above each field, parallel to `fields`.
+    pub field_leading_comments: Vec<Vec<String>>,
     pub methods: Vec<FnDecl>,
     pub impl_traits: Vec<String>,
     pub signals: Vec<SignalDecl>,
@@ -335,6 +342,8 @@ pub struct ClassField {
     /// Runs on read. The body sees the stored field, not this getter.
     pub getter: Option<FnDecl>,
     pub span: Span,
+    /// Comments written immediately above this field.
+    pub leading_comments: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -342,6 +351,8 @@ pub struct NestedImpl {
     pub type_params: Vec<TypeParam>,
     pub trait_name: String,
     pub methods: Vec<FnDecl>,
+    /// Comments written immediately above this nested `impl`.
+    pub leading_comments: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -366,6 +377,9 @@ pub struct ClassDecl {
     /// Classes declared in this class body. The outer script names one with `new Body`.
     pub classes: Vec<ClassDecl>,
     pub span: Span,
+    /// Comments written immediately above a nested class. Top-level comments
+    /// stay on [`OrderedItem`].
+    pub leading_comments: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -382,6 +396,8 @@ pub struct TraitMethod {
     pub return_type: String,
     pub throws_ex: bool,
     pub span: Span,
+    /// Comments written immediately above this trait method.
+    pub leading_comments: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -400,6 +416,8 @@ pub struct EnumVariant {
     pub field_names: Vec<String>,
     pub field_types: Vec<String>,
     pub arity: i32,
+    /// Comments written immediately above this variant.
+    pub leading_comments: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -419,6 +437,8 @@ pub struct ConstDecl {
     pub type_name: String,
     pub value: Option<Expr>,
     pub span: Span,
+    /// Comments written immediately above this const.
+    pub leading_comments: Vec<String>,
 }
 
 #[derive(Clone, Debug)]

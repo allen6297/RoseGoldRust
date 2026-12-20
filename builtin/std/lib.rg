@@ -5,19 +5,19 @@ trait Identifiable {
 data UUID impl Identifiable {
     value: String;
 
-    fn id(): UUID {
+    fn id(self): UUID {
         return UUID { value: value };
     }
 
-    fn to_string(): String {
+    fn to_string(self): String {
         return value;
     }
 
-    fn hex(): String {
+    fn hex(self): String {
         return __str.replace(value, "-", "");
     }
 
-    fn is_nil(): Bool {
+    fn is_nil(self): Bool {
         return value == "00000000-0000-0000-0000-000000000000";
     }
 }

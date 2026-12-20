@@ -9,19 +9,19 @@ class Entity {
     var description: String = "";
     var properties: EntityProperties;
 
-    fn setModel(path: String) {
+    fn setModel(self, path: String) {
         if (path != "") {
             properties.model = path;
             entity.model(id, path);
         }
     }
 
-    fn setHostile(flag: Bool) {
+    fn setHostile(self, flag: Bool) {
         properties.hostile = flag;
         entity.hostile(id, flag);
     }
 
-    fn spawnEgg(item_id: String) {
+    fn spawnEgg(self, item_id: String) {
         if (item_id != "") {
             properties.spawn_egg = item_id;
             entity.spawn_egg(id, item_id);
@@ -29,33 +29,33 @@ class Entity {
     }
 
     /// Max hearts for this Guest (`1..=40`). Default 4.
-    fn setHearts(n: Int) {
+    fn setHearts(self, n: Int) {
         properties.hearts = n;
         entity.hearts(id, n);
     }
 
     /// Aim sphere radius in blocks. Default 0.9.
-    fn setHurtbox(radius: Float) {
+    fn setHurtbox(self, radius: Float) {
         properties.hurtbox = radius;
         entity.hurtbox(id, radius);
     }
 
     /// Chase step scale when hostile. Default 1.0.
-    fn setSpeed(scale: Float) {
+    fn setSpeed(self, scale: Float) {
         properties.speed = scale;
         entity.speed(id, scale);
     }
 
-    fn spawn(x: Int, y: Int, z: Int): Bool {
+    fn spawn(self, x: Int, y: Int, z: Int): Bool {
         return entity.spawn(id, x, y, z);
     }
 
-    fn despawn(x: Int, y: Int, z: Int): Bool {
+    fn despawn(self, x: Int, y: Int, z: Int): Bool {
         return entity.despawn(id, x, y, z);
     }
 
     /// Place one body near the local player. Only works inside a hook.
-    fn spawnNear(dx: Int, dy: Int, dz: Int): Bool {
+    fn spawnNear(self, dx: Int, dy: Int, dz: Int): Bool {
         var x = math.to_int(math.floor(player.x())) + dx;
         var y = math.to_int(math.floor(player.y())) + dy;
         var z = math.to_int(math.floor(player.z())) + dz;
@@ -120,19 +120,7 @@ fn defineEntity(namespace: String, path: String, model_path: String, egg_path: S
         egg_id = item.register(namespace, egg_path);
         entity.spawn_egg(id, egg_id);
     }
-    return Entity {
-        id: id,
-        name: path,
-        description: "",
-        properties: EntityProperties {
-            model: model_path,
-            spawn_egg: egg_id,
-            hostile: is_hostile,
-            hearts: 4,
-            hurtbox: 0.9,
-            speed: 1.0,
-        },
-    };
+    return Entity { id: id, name: path, description: "", properties: EntityProperties { model: model_path, spawn_egg: egg_id, hostile: is_hostile, hearts: 4, hurtbox: 0.9, speed: 1.0 } };
 }
 
 class EntityProperties {

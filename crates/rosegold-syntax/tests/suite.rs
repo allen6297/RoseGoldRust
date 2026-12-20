@@ -158,6 +158,33 @@ fn leading_comment_stays_on_item() {
 }
 
 #[test]
+fn class_member_comments_stay_on_methods() {
+    let src = "class Probe {\n    /// keep method\n    fn ping(self): Int {\n        return 1;\n    }\n}\n";
+    let (program, diags) = parse_source(src, "t.rg");
+    assert!(diags.is_empty(), "{diags:?}");
+    assert_eq!(program.classes.len(), 1);
+    assert!(program.classes[0].methods[0]
+        .leading_comments
+        .iter()
+        .any(|c| c.contains("keep method")));
+}
+
+#[test]
+fn comments_after_if_stay_on_next_stmt() {
+    let src = "fn main(): Int {\n    if (true) {\n        return 1;\n    }\n    // after if\n    return 0;\n}\n";
+    let (program, diags) = parse_source(src, "t.rg");
+    assert!(diags.is_empty(), "{diags:?}");
+    let body = &program.fns[0].body;
+    assert!(
+        body.iter().any(|s| s
+            .leading_comments
+            .iter()
+            .any(|c| c.contains("after if"))),
+        "{body:?}"
+    );
+}
+
+#[test]
 fn hello_has_main() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/hello.rg");
     let source = fs::read_to_string(&path).unwrap();

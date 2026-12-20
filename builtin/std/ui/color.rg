@@ -22,16 +22,36 @@ fn argb(a: Int, r: Int, g: Int, b: Int): Color {
 @ufcs
 fn value(c: Color): Int {
     match c {
-        Black { return 0; }
-        Red { return 255 * 65536; }
-        Green { return 255 * 256; }
-        Yellow { return 255 * 65536 + 255 * 256; }
-        Blue { return 255; }
-        Magenta { return 255 * 65536 + 255; }
-        Cyan { return 255 * 256 + 255; }
-        White { return 255 * 65536 + 255 * 256 + 255; }
-        Rgb(r, g, b) { return r * 65536 + g * 256 + b; }
-        Argb(a, r, g, b) { return a * 65536 + r * 256 + g * 256 + b; }
+        Black {
+            return 0;
+        }
+        Red {
+            return 255 * 65536;
+        }
+        Green {
+            return 255 * 256;
+        }
+        Yellow {
+            return 255 * 65536 + 255 * 256;
+        }
+        Blue {
+            return 255;
+        }
+        Magenta {
+            return 255 * 65536 + 255;
+        }
+        Cyan {
+            return 255 * 256 + 255;
+        }
+        White {
+            return 255 * 65536 + 255 * 256 + 255;
+        }
+        Rgb(r, g, b) {
+            return r * 65536 + g * 256 + b;
+        }
+        Argb(a, r, g, b) {
+            return a * 65536 + r * 256 + g * 256 + b;
+        }
     }
     return 0;
 }

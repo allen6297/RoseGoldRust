@@ -2,10 +2,10 @@ import math;
 import str;
 
 fn id(namespace: String, name: String): String {
-    if str.contains(namespace, ":") {
+    if (str.contains(namespace, ":")) {
         return namespace;
     }
-    if str.is_empty(namespace) {
+    if (str.is_empty(namespace)) {
         return name;
     }
     return namespace + ":" + name;
@@ -13,7 +13,7 @@ fn id(namespace: String, name: String): String {
 
 fn namespace_of(id: String): String {
     var at = str.find(id, ":");
-    if at < 0 {
+    if (at < 0) {
         return "";
     }
     return str.slice(id, 0, at);
@@ -21,22 +21,22 @@ fn namespace_of(id: String): String {
 
 fn name_of(id: String): String {
     var at = str.find(id, ":");
-    if at < 0 {
+    if (at < 0) {
         return id;
     }
     return str.slice(id, at + 1, str.length(id));
 }
 
 fn same_id(left: String, right: String): Bool {
-    if left == right {
+    if (left == right) {
         return true;
     }
-    if name_of(left) != name_of(right) {
+    if (name_of(left) != name_of(right)) {
         return false;
     }
     var a = namespace_of(left);
     var b = namespace_of(right);
-    if str.is_empty(a) || str.is_empty(b) {
+    if (str.is_empty(a) || str.is_empty(b)) {
         return true;
     }
     return a == b;
@@ -55,7 +55,7 @@ fn air(x: Int, y: Int, z: Int): Bool {
 }
 
 fn replace_block(x: Int, y: Int, z: Int, was: String, next: String): Bool {
-    if same_id(world.get_block(x, y, z), was) {
+    if (same_id(world.get_block(x, y, z), was)) {
         return world.set_block(x, y, z, next);
     }
     return false;

@@ -149,6 +149,21 @@ fn keeps_float_lexemes() {
 }
 
 #[test]
+fn keeps_class_member_doc_comments() {
+    let src = "class Probe {\n    /// keep method\n    fn ping(self): Int {\n        return 1;\n    }\n\n    /// keep field\n    var n: Int = 0;\n}\n";
+    let out = round_trip(src, "fmt_member_docs.rg");
+    assert!(out.contains("/// keep method"), "{out}");
+    assert!(out.contains("/// keep field"), "{out}");
+}
+
+#[test]
+fn keeps_trait_member_doc_comments() {
+    let src = "trait Tickable {\n    /// n starts at 1\n    fn onTick(self, n: Int);\n}\n";
+    let out = round_trip(src, "fmt_trait_docs.rg");
+    assert!(out.contains("/// n starts at 1"), "{out}");
+}
+
+#[test]
 fn keeps_line_comments_between_items() {
     let out = round_trip(
         "fn a(): Int {\n  return 1;\n}\n\n// keep me\nfn b(): Int {\n  return 2;\n}\n",
@@ -207,6 +222,15 @@ fn body_comments() {
     );
     assert!(out.contains("// inside"), "{out}");
     assert!(out.contains("return 0; // trail"), "{out}");
+}
+
+#[test]
+fn keeps_comments_after_if_match_and_do() {
+    let src = "fn main(): Int {\n    if (true) {\n        return 1;\n    }\n    // after if\n    match 1 {\n        1 {\n        }\n    }\n    // after match\n    do {\n        var n = 1;\n    }\n    // after do\n    return 0;\n}\n";
+    let out = round_trip(src, "fmt_after_ctrl.rg");
+    assert!(out.contains("// after if"), "{out}");
+    assert!(out.contains("// after match"), "{out}");
+    assert!(out.contains("// after do"), "{out}");
 }
 
 #[test]

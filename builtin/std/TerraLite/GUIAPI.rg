@@ -32,7 +32,6 @@ class SliderElement extends Element {
     var name: String = "";
     var size: Vec2 = Vec2 { x: 200.0, y: 32.0 };
     var position: Vec2 = Vec2 { x: 16.0, y: 48.0 };
-
     var min: Float = 0.0;
     var max: Float = 100.0;
     var value: Float = 0.0;
@@ -83,16 +82,36 @@ fn vec(x: Float, y: Float): Vec2 {
 
 fn color_bits(c: Color): Int {
     match c {
-        Black { return 0; }
-        Red { return 255 * 65536; }
-        Green { return 255 * 256; }
-        Yellow { return 255 * 65536 + 255 * 256; }
-        Blue { return 255; }
-        Magenta { return 255 * 65536 + 255; }
-        Cyan { return 255 * 256 + 255; }
-        White { return 255 * 65536 + 255 * 256 + 255; }
-        Rgb(r, g, b) { return r * 65536 + g * 256 + b; }
-        Argb(a, r, g, b) { return r * 65536 + g * 256 + b; }
+        Black {
+            return 0;
+        }
+        Red {
+            return 255 * 65536;
+        }
+        Green {
+            return 255 * 256;
+        }
+        Yellow {
+            return 255 * 65536 + 255 * 256;
+        }
+        Blue {
+            return 255;
+        }
+        Magenta {
+            return 255 * 65536 + 255;
+        }
+        Cyan {
+            return 255 * 256 + 255;
+        }
+        White {
+            return 255 * 65536 + 255 * 256 + 255;
+        }
+        Rgb(r, g, b) {
+            return r * 65536 + g * 256 + b;
+        }
+        Argb(a, r, g, b) {
+            return r * 65536 + g * 256 + b;
+        }
     }
 }
 
@@ -135,17 +154,17 @@ fn at_rest(element: TextElement): Bool {
 }
 
 fn addElement(screen: Screen, element: TextElement) {
-    if at_rest(element) {
+    if (at_rest(element)) {
         var y = 48.0;
         var seen = false;
         for item in screen.elements {
             var below = item.position.y + item.size.y + 8.0;
-            if !seen || below > y {
+            if (!seen || below > y) {
                 y = below;
                 seen = true;
             }
         }
-        if seen {
+        if (seen) {
             element.position = vec(16.0, y);
         }
     }
@@ -156,7 +175,7 @@ fn addElement(screen: Screen, element: TextElement) {
 fn removeElement(screen: Screen, element: TextElement) {
     var kept: Array[TextElement] = [];
     for item in screen.elements {
-        if item.name != element.name {
+        if (item.name != element.name) {
             kept.push(item);
         }
     }
