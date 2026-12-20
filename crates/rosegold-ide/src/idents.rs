@@ -96,6 +96,25 @@ pub fn from_import_crate(prefix: &str) -> String {
     rest[..i].iter().collect()
 }
 
+pub fn token_at(source: &str, offset: usize) -> Option<Token> {
+    let tokens = tokens_of(source);
+    let (line1, col1) = pos::line_col(source, offset);
+    for t in tokens {
+        if t.kind == Tok::Eof || t.kind == Tok::LineComment || t.kind == Tok::BlockComment {
+            continue;
+        }
+        if t.line() != line1 || t.text.is_empty() {
+            continue;
+        }
+        let start = t.col();
+        let end = t.col() + t.text.chars().count() as u32;
+        if col1 >= start && col1 <= end {
+            return Some(t);
+        }
+    }
+    None
+}
+
 pub fn name_token(source: &str, line: u32, name: &str) -> Option<Token> {
     if name.is_empty() {
         return None;

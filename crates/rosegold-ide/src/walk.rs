@@ -47,7 +47,7 @@ fn walk_mod(
         v.on_struct(s);
     }
     for c in classes {
-        v.on_class(c);
+        walk_class(c, v);
     }
     for t in traits {
         v.on_trait(t);
@@ -63,6 +63,16 @@ fn walk_mod(
         walk_mod(
             &m.fns, &m.structs, &m.classes, &m.traits, &m.enums, &m.signals, &m.mods, v,
         );
+    }
+}
+
+fn walk_class(class: &ClassDecl, v: &mut impl Visit) {
+    v.on_class(class);
+    for s in &class.signals {
+        v.on_signal(s);
+    }
+    for nested in &class.classes {
+        walk_class(nested, v);
     }
 }
 
@@ -88,11 +98,7 @@ pub fn enclosing_fn(program: &Program, line: u32) -> Option<&FnDecl> {
             for f in &m.fns {
                 best = prefer(best, f, line);
             }
-            for c in &m.classes {
-                for method in &c.methods {
-                    best = prefer(best, method, line);
-                }
-            }
+            best = class_methods(&m.classes, line, best);
             best = mods(&m.mods, line, best);
         }
         best
@@ -101,12 +107,22 @@ pub fn enclosing_fn(program: &Program, line: u32) -> Option<&FnDecl> {
     for f in &program.fns {
         best = prefer(best, f, line);
     }
-    for c in &program.classes {
+    best = class_methods(&program.classes, line, best);
+    mods(&program.mods, line, best)
+}
+
+fn class_methods<'a>(
+    classes: &'a [ClassDecl],
+    line: u32,
+    mut best: Option<&'a FnDecl>,
+) -> Option<&'a FnDecl> {
+    for c in classes {
         for method in &c.methods {
             best = prefer(best, method, line);
         }
+        best = class_methods(&c.classes, line, best);
     }
-    mods(&program.mods, line, best)
+    best
 }
 
 pub fn enclosing_class(program: &Program, line: u32) -> Option<&ClassDecl> {
@@ -117,10 +133,8 @@ pub fn enclosing_class(program: &Program, line: u32) -> Option<&ClassDecl> {
 fn find_owner<'a>(program: &'a Program, func: &FnDecl) -> Option<&'a ClassDecl> {
     fn mods<'a>(list: &'a [ModDecl], func: &FnDecl) -> Option<&'a ClassDecl> {
         for m in list {
-            for c in &m.classes {
-                if c.methods.iter().any(|method| std::ptr::eq(method, func)) {
-                    return Some(c);
-                }
+            if let Some(hit) = class_owner(&m.classes, func) {
+                return Some(hit);
             }
             if let Some(hit) = mods(&m.mods, func) {
                 return Some(hit);
@@ -128,12 +142,22 @@ fn find_owner<'a>(program: &'a Program, func: &FnDecl) -> Option<&'a ClassDecl> 
         }
         None
     }
-    for c in &program.classes {
+    if let Some(hit) = class_owner(&program.classes, func) {
+        return Some(hit);
+    }
+    mods(&program.mods, func)
+}
+
+fn class_owner<'a>(classes: &'a [ClassDecl], func: &FnDecl) -> Option<&'a ClassDecl> {
+    for c in classes {
         if c.methods.iter().any(|method| std::ptr::eq(method, func)) {
             return Some(c);
         }
+        if let Some(hit) = class_owner(&c.classes, func) {
+            return Some(hit);
+        }
     }
-    mods(&program.mods, func)
+    None
 }
 
 pub fn guess_type(program: &Program, recv: &str, line: u32) -> String {
@@ -301,11 +325,40 @@ pub fn find_enum<'a>(program: &'a Program, name: &str) -> Option<&'a EnumDecl> {
 }
 
 pub fn find_class<'a>(program: &'a Program, name: &str) -> Option<&'a ClassDecl> {
+    fn class_named<'a>(classes: &'a [ClassDecl], name: &str) -> Option<&'a ClassDecl> {
+        for c in classes {
+            if c.name == name {
+                return Some(c);
+            }
+            if let Some(hit) = class_named(&c.classes, name) {
+                return Some(hit);
+            }
+        }
+        None
+    }
     fn mods<'a>(list: &'a [ModDecl], name: &str) -> Option<&'a ClassDecl> {
         for m in list {
-            for c in &m.classes {
-                if c.name == name {
-                    return Some(c);
+            if let Some(hit) = class_named(&m.classes, name) {
+                return Some(hit);
+            }
+            if let Some(hit) = mods(&m.mods, name) {
+                return Some(hit);
+            }
+        }
+        None
+    }
+    if let Some(hit) = class_named(&program.classes, name) {
+        return Some(hit);
+    }
+    mods(&program.mods, name)
+}
+
+pub fn find_class_name<'a>(program: &'a Program, name: &str) -> Option<&'a ClassName> {
+    fn mods<'a>(list: &'a [ModDecl], name: &str) -> Option<&'a ClassName> {
+        for m in list {
+            for entry in &m.class_names {
+                if entry.name == name {
+                    return Some(entry);
                 }
             }
             if let Some(hit) = mods(&m.mods, name) {
@@ -314,9 +367,31 @@ pub fn find_class<'a>(program: &'a Program, name: &str) -> Option<&'a ClassDecl>
         }
         None
     }
-    for c in &program.classes {
-        if c.name == name {
-            return Some(c);
+    for entry in &program.class_names {
+        if entry.name == name {
+            return Some(entry);
+        }
+    }
+    mods(&program.mods, name)
+}
+
+pub fn find_singleton<'a>(program: &'a Program, name: &str) -> Option<&'a str> {
+    fn mods<'a>(list: &'a [ModDecl], name: &str) -> Option<&'a str> {
+        for m in list {
+            for entry in &m.singletons {
+                if entry == name {
+                    return Some(entry.as_str());
+                }
+            }
+            if let Some(hit) = mods(&m.mods, name) {
+                return Some(hit);
+            }
+        }
+        None
+    }
+    for entry in &program.singletons {
+        if entry == name {
+            return Some(entry.as_str());
         }
     }
     mods(&program.mods, name)

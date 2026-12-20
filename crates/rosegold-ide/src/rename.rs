@@ -1,62 +1,9 @@
 use rosegold_check::{crate_name_of_file, from_bind_exported, same_rg_file};
 
 use crate::idents;
+use crate::keywords;
 use crate::usages::{self, Hit};
 use crate::walk::parse_quiet;
-
-const KEYWORDS: &[&str] = &[
-    "fn",
-    "var",
-    "const",
-    "export",
-    "struct",
-    "data",
-    "class",
-    "trait",
-    "extends",
-    "enum",
-    "mod",
-    "impl",
-    "pub",
-    "private",
-    "protected",
-    "abstract",
-    "final",
-    "match",
-    "switch",
-    "for",
-    "in",
-    "super",
-    "signal",
-    "import",
-    "from",
-    "as",
-    "is",
-    "return",
-    "pass",
-    "break",
-    "continue",
-    "if",
-    "elif",
-    "else",
-    "while",
-    "self",
-    "static",
-    "extern",
-    "macro",
-    "true",
-    "false",
-    "null",
-    "try",
-    "do",
-    "throws",
-    "throw",
-    "catch",
-    "async",
-    "await",
-    "class_name",
-    "singleton",
-];
 
 pub fn is_ident(name: &str) -> bool {
     let mut chars = name.chars();
@@ -70,7 +17,7 @@ pub fn is_ident(name: &str) -> bool {
 }
 
 pub fn is_keyword(name: &str) -> bool {
-    KEYWORDS.contains(&name)
+    keywords::is_keyword(name)
 }
 
 pub fn is_valid_name(name: &str) -> bool {

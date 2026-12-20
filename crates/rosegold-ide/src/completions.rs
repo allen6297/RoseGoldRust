@@ -8,6 +8,7 @@ use rosegold_check::{
 use rosegold_syntax::*;
 
 use crate::idents;
+use crate::keywords::{ATTRIBUTES, EXPORT_HINTS, KEYWORDS, TYPES};
 use crate::pos::{self, char_len};
 use crate::walk::{
     self, enclosing_class, enclosing_fn, external_type_source, find_enum, guess_type,
@@ -20,65 +21,6 @@ pub struct Item {
     pub kind: String,
     pub detail: String,
 }
-
-const KEYWORDS: &[&str] = &[
-    "fn",
-    "var",
-    "const",
-    "export",
-    "static",
-    "struct",
-    "data",
-    "class",
-    "trait",
-    "extends",
-    "enum",
-    "mod",
-    "impl",
-    "pub",
-    "private",
-    "protected",
-    "abstract",
-    "extern",
-    "macro",
-    "final",
-    "match",
-    "switch",
-    "for",
-    "in",
-    "super",
-    "signal",
-    "import",
-    "from",
-    "as",
-    "is",
-    "return",
-    "pass",
-    "break",
-    "continue",
-    "if",
-    "elif",
-    "else",
-    "while",
-    "self",
-    "true",
-    "false",
-    "null",
-    "try",
-    "do",
-    "throws",
-    "throw",
-    "catch",
-    "async",
-    "await",
-    "class_name",
-    "singleton",
-];
-
-const TYPES: &[&str] = &[
-    "Int", "Float", "String", "Bool", "Void", "Array", "Map", "Range", "UUID", "Vec2", "Vec3",
-    "Window", "Color",
-];
 
 const COLOR_VARIANTS: &[(&str, &str)] = &[
     ("Black", "Color.Black"),
@@ -121,14 +63,18 @@ pub fn suggest(source: &str, path: &str, offset: usize) -> Vec<Item> {
     }
     let prefix = idents::line_prefix(source, offset);
     if after_at(&prefix) {
-        add(&mut out, "test", "keyword", "@test");
-        add(&mut out, "deprecated", "keyword", "@deprecated");
-        add(&mut out, "constexpr", "keyword", "@constexpr");
-        add(&mut out, "ufcs", "keyword", "@ufcs");
-        add(&mut out, "optional", "keyword", "@optional");
+        for (name, detail) in ATTRIBUTES {
+            add(&mut out, name, "keyword", detail);
+        }
         add(&mut out, "derive(Debug)", "keyword", "@derive(Debug)");
         add(&mut out, "derive(Clone)", "keyword", "@derive(Clone)");
         add(&mut out, "derive(Eq)", "keyword", "@derive(Eq)");
+        return unique(out);
+    }
+    if after_export(&prefix) {
+        for (name, detail) in EXPORT_HINTS {
+            add(&mut out, name, "keyword", detail);
+        }
         return unique(out);
     }
     let from_crate = idents::from_import_crate(&prefix);
@@ -668,6 +614,29 @@ fn add_file_symbols(out: &mut Vec<Item>, program: &Program) {
         }
     }
     walk::walk_program(program, &mut V { out });
+    add_registered_names(
+        out,
+        &program.class_names,
+        &program.singletons,
+        &program.mods,
+    );
+}
+
+fn add_registered_names(
+    out: &mut Vec<Item>,
+    class_names: &[ClassName],
+    singletons: &[String],
+    mods: &[ModDecl],
+) {
+    for entry in class_names {
+        add(out, &entry.name, "class", "class_name");
+    }
+    for name in singletons {
+        add(out, name, "variable", "singleton");
+    }
+    for module in mods {
+        add_registered_names(out, &module.class_names, &module.singletons, &module.mods);
+    }
 }
 
 fn add_fn(out: &mut Vec<Item>, func: &FnDecl) {
@@ -991,6 +960,18 @@ fn add_project_module_names(out: &mut Vec<Item>, crate_name: &str, path: &str) {
         };
         add_file_symbols(out, &parse_quiet(&text, &file.display().to_string()));
     }
+}
+
+fn after_export(prefix: &str) -> bool {
+    let line = idents::ltrim(prefix);
+    let Some(rest) = line.strip_prefix("export") else {
+        return false;
+    };
+    if !rest.is_empty() && !rest.chars().next().is_some_and(|c| c.is_whitespace()) {
+        return false;
+    }
+    let rest = rest.trim_start();
+    rest.is_empty() || rest.chars().all(idents::ident_char)
 }
 
 fn after_colon_type(prefix: &str) -> bool {

@@ -116,6 +116,15 @@ pub fn of_name(source: &str, path: &str, name: &str, qualifier: &str) -> Vec<Hit
             hit_qual = tokens[i - 2].text.clone();
         }
         let mut write = i > 0 && is_decl_tok(tokens[i - 1].kind);
+        if i > 0
+            && tokens[i - 1].kind == Tok::Identifier
+            && matches!(
+                tokens[i - 1].text.as_str(),
+                "class_name" | "singleton" | "macro"
+            )
+        {
+            write = true;
+        }
         if i + 1 < tokens.len() && is_assign_tok(tokens[i + 1].kind) {
             write = true;
         }
