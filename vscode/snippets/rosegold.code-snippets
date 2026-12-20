@@ -29,6 +29,36 @@
     "body": ["class ${1:Name} {", "    $0", "}"],
     "description": "class"
   },
+  "class_name": {
+    "prefix": "class_name",
+    "body": "class_name ${1:Name};",
+    "description": "register this script's class name"
+  },
+  "class_name class": {
+    "prefix": "class_name class",
+    "body": ["class_name ${1:Name} {", "    $0", "}"],
+    "description": "registered class declaration"
+  },
+  "singleton": {
+    "prefix": "singleton",
+    "body": "singleton ${1:Name};",
+    "description": "Godot singleton name"
+  },
+  "constexpr": {
+    "prefix": "constexpr",
+    "body": ["@constexpr", "fn ${1:name}(${2}): ${3:Int} {", "    $0", "}"],
+    "description": "@constexpr function"
+  },
+  "derive": {
+    "prefix": "derive",
+    "body": "@derive(${1|Debug,Clone,Eq|})",
+    "description": "@derive Debug, Clone, or Eq"
+  },
+  "onready": {
+    "prefix": "onready",
+    "body": "@onready var ${1:name}: ${2:Int} = ${3:0};",
+    "description": "@onready class field"
+  },
   "struct": {
     "prefix": "struct",
     "body": ["struct ${1:Name} {", "    $0", "}"],

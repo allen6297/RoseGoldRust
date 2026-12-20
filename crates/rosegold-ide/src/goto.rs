@@ -12,8 +12,8 @@ use rosegold_syntax::*;
 use crate::idents::{self, Ident};
 use crate::pos;
 use crate::walk::{
-    self, enclosing_class, enclosing_fn, external_type_source, find_class, guess_type,
-    has_class_or_struct, parse_quiet, Visit,
+    self, enclosing_class, enclosing_fn, external_type_source, find_class, find_class_name,
+    find_singleton, guess_type, has_class_or_struct, parse_quiet, Visit,
 };
 
 const HOST: &[&str] = &["checks", "process"];
@@ -49,6 +49,11 @@ pub fn at(source: &str, path: &str, offset: usize) -> Option<Loc> {
     let program = parse_quiet(source, path);
     if let Some(hit) = from_program(&program, &ident, source, path, offset) {
         return Some(hit);
+    }
+    if ident.qualifier.is_empty() {
+        if let Some(hit) = registered_name(&program, &ident, source, path) {
+            return Some(hit);
+        }
     }
     if let Some(engine_loc) = godot(source, path, &program, &ident, offset) {
         return Some(engine_loc);
@@ -458,6 +463,26 @@ fn local_stmts(stmts: &[Stmt], ident: &Ident, source: &str, path: &str, line: u3
         }
     }
     found
+}
+
+fn registered_name(program: &Program, ident: &Ident, source: &str, path: &str) -> Option<Loc> {
+    if let Some(entry) = find_class_name(program, &ident.name) {
+        return Some(loc(path, &ident.name, source, entry.span.line));
+    }
+    if find_singleton(program, &ident.name).is_some() {
+        let tokens = idents::tokens_of(source);
+        for (i, token) in tokens.iter().enumerate() {
+            if token.kind == Tok::Identifier
+                && token.text == ident.name
+                && i > 0
+                && tokens[i - 1].kind == Tok::Identifier
+                && tokens[i - 1].text == "singleton"
+            {
+                return Some(loc_at(path, &ident.name, source, token.line(), token.col()));
+            }
+        }
+    }
+    None
 }
 
 fn loc(path: &str, name: &str, source: &str, line: u32) -> Loc {

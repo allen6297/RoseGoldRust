@@ -501,10 +501,20 @@ fn t() {
 }
 ",
     );
-    for name in ["test", "deprecated", "constexpr", "ufcs", "optional"] {
+    for name in [
+        "test",
+        "deprecated",
+        "constexpr",
+        "ufcs",
+        "optional",
+        "onready",
+        "derive",
+    ] {
         assert!(has(&labels, name), "{labels:?}");
     }
     assert!(!has(&labels, "fn"), "{labels:?}");
+    assert!(!has(&labels, "spawn"), "{labels:?}");
+    assert!(!has(&labels, "none"), "{labels:?}");
 }
 
 #[test]
@@ -662,6 +672,11 @@ fn main(): Int {
     assert!(has(&labels, "print"));
     assert!(has(&labels, "main"));
     assert!(has(&labels, "Int"));
+    assert!(has(&labels, "class_name"), "{labels:?}");
+    assert!(has(&labels, "singleton"), "{labels:?}");
+    assert!(has(&labels, "Future"), "{labels:?}");
+    assert!(!has(&labels, "spawn"), "{labels:?}");
+    assert!(!has(&labels, "none"), "{labels:?}");
 }
 
 #[test]
@@ -1695,16 +1710,133 @@ fn valid_names() {
     assert!(!is_valid_name("self"));
     assert!(!is_valid_name("async"));
     assert!(!is_valid_name("null"));
+    assert!(!is_valid_name("class_name"));
+    assert!(!is_valid_name("singleton"));
+    assert!(!is_valid_name("extern"));
+    assert!(!is_valid_name("macro"));
     assert!(is_valid_name("spawn"));
     assert!(is_valid_name("none"));
 }
 
 #[test]
+fn keyword_parity_completions_hover_and_rename() {
+    for kw in KEYWORDS {
+        assert!(is_keyword(kw), "{kw}");
+        assert!(!is_valid_name(kw), "{kw}");
+    }
+    assert!(!is_keyword("spawn"));
+    assert!(!is_keyword("none"));
+    let labels = labels(
+        "\
+fn main(): Int {
+    |
+    return 0;
+}
+",
+    );
+    for kw in KEYWORDS {
+        assert!(has(&labels, kw), "missing keyword {kw} in {labels:?}");
+    }
+    for stale in ["spawn", "none"] {
+        assert!(!has(&labels, stale), "{labels:?}");
+    }
+
+    let (text, at) = caret("class_|name Probe;\n");
+    let info = hover_at(&text, "t.rg", at).unwrap();
+    assert_eq!(info.kind, "keyword");
+    assert_eq!(info.signature, "class_name");
+
+    let (text, at) = caret("single|ton Probe;\n");
+    let info = hover_at(&text, "t.rg", at).unwrap();
+    assert_eq!(info.signature, "singleton");
+
+    let (text, at) = caret("f|n main(): Int { return 0; }\n");
+    let info = hover_at(&text, "t.rg", at).unwrap();
+    assert_eq!(info.signature, "fn");
+
+    let (text, at) = caret("@const|expr\nfn twice(n: Int): Int { return n + n; }\n");
+    let info = hover_at(&text, "t.rg", at).unwrap();
+    assert_eq!(info.signature, "@constexpr");
+
+    let (text, at) = caret("@onre|ady\nvar n: Int = 1;\n");
+    let info = hover_at(&text, "t.rg", at).unwrap();
+    assert_eq!(info.signature, "@onready");
+
+    let (text, at) = caret("@constexpr\nfn tw|ice(n: Int): Int { return n + n; }\n");
+    let info = hover_at(&text, "t.rg", at).unwrap();
+    assert!(info.signature.contains("@constexpr"), "{}", info.signature);
+}
+
+#[test]
+fn class_name_singleton_hover_and_goto() {
+    let (text, at) = caret("class_name Pro|be;\nfn main(): Int { return 0; }\n");
+    let info = hover_at(&text, "t.rg", at).unwrap();
+    assert_eq!(info.kind, "class");
+    assert_eq!(info.signature, "class_name Probe");
+    let loc = goto_at(&text, "t.rg", at).unwrap();
+    assert_eq!(loc.name, "Probe");
+    assert_eq!(loc.line, 1);
+
+    let (text, at) = caret(
+        "\
+class_name Probe {
+    fn ping(self): Int { return 1; }
+}
+fn main(): Int {
+    var p = new Pro|be();
+    return p.ping();
+}
+",
+    );
+    let info = hover_at(&text, "t.rg", at).unwrap();
+    assert_eq!(info.signature, "class_name Probe");
+    let loc = goto_at(&text, "t.rg", at).unwrap();
+    assert_eq!(loc.line, 1);
+
+    let (text, at) = caret("singleton Pro|be;\nfn main(): Int { return 0; }\n");
+    let info = hover_at(&text, "t.rg", at).unwrap();
+    assert_eq!(info.signature, "singleton Probe");
+    let loc = goto_at(&text, "t.rg", at).unwrap();
+    assert_eq!(loc.line, 1);
+
+    let labels = labels(
+        "\
+class_name Probe;
+singleton Probe;
+fn main(): Int {
+    |
+    return 0;
+}
+",
+    );
+    assert!(has(&labels, "Probe"), "{labels:?}");
+}
+
+#[test]
+fn nested_class_hover_and_goto() {
+    let (text, at) = caret(
+        "\
+class Outer {
+    class Inner {
+        fn ping(self): Int { return 1; }
+    }
+}
+fn main(): Int {
+    var n = new In|ner();
+    return 0;
+}
+",
+    );
+    let info = hover_at(&text, "t.rg", at).unwrap();
+    assert_eq!(info.kind, "class");
+    let loc = goto_at(&text, "t.rg", at).unwrap();
+    assert_eq!(loc.name, "Inner");
+    assert_eq!(loc.line, 2);
+}
+
+#[test]
 fn skips_builtin_unless_origin_is_builtin() {
-    assert!(skip_file(
-        "src/app.rg",
-        "builtin/std/io/lib.rg"
-    ));
+    assert!(skip_file("src/app.rg", "builtin/std/io/lib.rg"));
     assert!(skip_file("app.rg", "builtin/std/io/lib.rg"));
     assert!(!skip_file("builtin/std/io/lib.rg", "builtin/std/io/lib.rg"));
     assert!(!skip_file("src/app.rg", "src/other.rg"));
@@ -2184,10 +2316,7 @@ fn method_on_imported_class_uses_unsaved_buffer() {
     let source = "import shapes;\n\nfn paint(c: Circle): Int {\n    c.\n    return 0;\n}\n";
     let offset = source.find("c.").unwrap() + 2;
     let labels = suggest(&source, &main.display().to_string(), offset);
-    assert!(
-        labels.iter().any(|item| item.label == "area"),
-        "{labels:?}"
-    );
+    assert!(labels.iter().any(|item| item.label == "area"), "{labels:?}");
     let unsaved = "class Circle {\n    fn edge(): Int {\n        return 2;\n    }\n}\n";
     let req = format!(
         "{{\"id\":1,\"method\":\"complete\",\"path\":{},\"source\":{},\"offset\":{offset},\"files\":{{{}:{}}}}}",
@@ -2200,7 +2329,8 @@ fn method_on_imported_class_uses_unsaved_buffer() {
     assert!(res.contains("\"ok\":true"), "{res}");
     assert!(res.contains("\"label\":\"edge\""), "{res}");
     assert!(!res.contains("\"label\":\"area\""), "{res}");
-    let goto_src = "import shapes;\n\nfn paint(c: Circle): Int {\n    c.edge();\n    return 0;\n}\n";
+    let goto_src =
+        "import shapes;\n\nfn paint(c: Circle): Int {\n    c.edge();\n    return 0;\n}\n";
     let at = goto_src.find("edge").unwrap();
     let goto_req = format!(
         "{{\"id\":2,\"method\":\"goto\",\"path\":{},\"source\":{},\"offset\":{at},\"files\":{{{}:{}}}}}",

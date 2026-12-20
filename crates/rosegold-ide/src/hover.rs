@@ -6,16 +6,14 @@ use rosegold_syntax::*;
 
 use crate::completions;
 use crate::idents::{self, Ident};
+use crate::keywords::{self, TYPES};
 use crate::pos;
 use crate::walk::{
-    self, enclosing_class, enclosing_fn, guess_type, has_class_or_struct, parse_quiet, Visit,
+    self, enclosing_class, enclosing_fn, find_class_name, find_singleton, guess_type,
+    has_class_or_struct, parse_quiet, Visit,
 };
 
 const HOST: &[&str] = &["checks", "process"];
-const TYPES: &[&str] = &[
-    "Int", "Float", "String", "Bool", "Void", "Array", "Map", "Range", "UUID", "Vec2", "Vec3",
-    "Window",
-];
 const BUILTINS: &[(&str, &str)] = &[
     ("print", "print(...)"),
     ("assert", "assert(cond)"),
@@ -38,6 +36,9 @@ pub struct Info {
 
 pub fn at(source: &str, path: &str, offset: usize) -> Option<Info> {
     let offset = pos::clamp_offset(source, offset);
+    if let Some(info) = keyword_or_attr(source, offset) {
+        return Some(info);
+    }
     let ident = idents::at(source, offset)?;
     if !ident.qualifier.is_empty() && HOST.contains(&ident.qualifier.as_str()) {
         return Some(module_member(source, path, &ident));
@@ -98,8 +99,97 @@ pub fn at(source: &str, path: &str, offset: usize) -> Option<Info> {
                 }
             }
         }
+        if find_class_name(&program, &ident.name).is_some() {
+            return Some(info(
+                &ident,
+                "class",
+                &format!("class_name {}", ident.name),
+                "registered Godot class name",
+                false,
+                "",
+            ));
+        }
+        if find_singleton(&program, &ident.name).is_some() {
+            return Some(info(
+                &ident,
+                "variable",
+                &format!("singleton {}", ident.name),
+                "Godot singleton",
+                false,
+                "",
+            ));
+        }
     }
     None
+}
+
+fn keyword_or_attr(source: &str, offset: usize) -> Option<Info> {
+    let token = idents::token_at(source, offset)?;
+    let start = pos::offset(source, token.line(), token.col());
+    let ident = Ident {
+        name: token.text.clone(),
+        qualifier: String::new(),
+        start,
+        end: start + token.text.chars().count(),
+    };
+    if matches!(token.kind, Tok::True | Tok::False | Tok::Null) {
+        let doc = keywords::keyword_doc(&token.text).unwrap_or("");
+        return Some(info(&ident, "keyword", &token.text, doc, false, ""));
+    }
+    if token.kind != Tok::Identifier && keywords::keyword_doc(&token.text).is_some() {
+        let doc = keywords::keyword_doc(&token.text).unwrap_or("");
+        return Some(info(&ident, "keyword", &token.text, doc, false, ""));
+    }
+    if token.kind != Tok::Identifier {
+        return None;
+    }
+    if preceded_by_at(source, &token) {
+        if token.text == "derive" {
+            return None;
+        }
+        if let Some(doc) = keywords::attribute_doc(&token.text) {
+            return Some(info(
+                &ident,
+                "keyword",
+                &format!("@{}", token.text),
+                doc,
+                false,
+                "",
+            ));
+        }
+        return None;
+    }
+    if matches!(
+        token.text.as_str(),
+        "class_name" | "singleton" | "extern" | "macro" | "self"
+    ) {
+        let doc = keywords::keyword_doc(&token.text).unwrap_or("");
+        return Some(info(&ident, "keyword", &token.text, doc, false, ""));
+    }
+    None
+}
+
+fn preceded_by_at(source: &str, token: &Token) -> bool {
+    let tokens = idents::tokens_of(source);
+    for (i, t) in tokens.iter().enumerate() {
+        if t.kind == Tok::Identifier
+            && t.text == token.text
+            && t.line() == token.line()
+            && t.col() == token.col()
+        {
+            let mut j = i as isize - 1;
+            while j >= 0 {
+                let prev = &tokens[j as usize];
+                if prev.kind == Tok::LineComment || prev.kind == Tok::BlockComment {
+                    j -= 1;
+                    continue;
+                }
+                return prev.kind == Tok::At;
+            }
+            return false;
+        }
+    }
+    false
 }
 
 fn module_member(source: &str, path: &str, ident: &Ident) -> Info {
@@ -312,7 +402,11 @@ fn from_program(program: &Program, ident: &Ident, source: &str, offset: usize) -
                 if class.is_final {
                     sig.push_str("final ");
                 }
-                sig.push_str("class ");
+                if class.registered {
+                    sig.push_str("class_name ");
+                } else {
+                    sig.push_str("class ");
+                }
                 sig.push_str(&class.name);
                 if !class.parent.is_empty() {
                     sig.push_str(" extends ");
@@ -576,7 +670,17 @@ fn local_stmts(stmts: &[Stmt], ident: &Ident, line: u32) -> Option<Info> {
 }
 
 fn fn_info(ident: &Ident, func: &FnDecl, source: &str) -> Info {
-    let mut sig = format!("fn {}(", func.name);
+    let mut sig = String::new();
+    if func.is_constexpr {
+        sig.push_str("@constexpr ");
+    }
+    if func.is_test {
+        sig.push_str("@test ");
+    }
+    if func.is_ufcs {
+        sig.push_str("@ufcs ");
+    }
+    sig.push_str(&format!("fn {}(", func.name));
     let mut first = true;
     for (i, name) in func.params.iter().enumerate() {
         if name == "self" {
