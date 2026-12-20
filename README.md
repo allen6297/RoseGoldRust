@@ -9,7 +9,7 @@ RoseGold is a small statically checked language in `.rg` files. This repository 
 | `crates/rosegold-syntax` | Lexer, parser, AST |
 | `crates/rosegold-check` | Imports, types, `project.json` |
 | `crates/rosegold-eval` | Interpreter, FFI, LLVM/`clang` link |
-| `crates/rosegold-ide` | Completions, hover, goto, format (`rg ide`) |
+| `crates/rosegold-ide` | Completions, hover, goto, format, code actions (`rg ide`) |
 | `crates/rosegold-cli` | `rg` binary |
 | `builtin/std` | Standard library, including `std` (`UUID`) and TerraLite APIs |
 | `native/` | C runtime linked by `rg llvm --link` / `--run` |

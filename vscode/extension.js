@@ -52,6 +52,7 @@ function activate(ctx) {
     vscode.languages.registerRenameProvider(selector, { provideRenameEdits }),
     vscode.languages.registerSignatureHelpProvider(selector, { provideSignatureHelp }, "(", ",", "[", "{"),
     vscode.languages.registerDocumentFormattingEditProvider(selector, { provideDocumentFormattingEdits }),
+    vscode.languages.registerCodeActionProvider(selector, { provideCodeActions }, { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }),
     vscode.workspace.onDidOpenTextDocument(refresh),
     vscode.workspace.onDidChangeTextDocument((e) => schedule(e.document)),
     vscode.workspace.onDidSaveTextDocument(refresh),
@@ -631,6 +632,41 @@ async function provideSignatureHelp(doc, position) {
   help.activeSignature = 0;
   help.activeParameter = info.activeParam || 0;
   return help;
+}
+
+async function provideCodeActions(doc, range, context) {
+  if (!isRose(doc) || (context && context.only && !context.only.contains(vscode.CodeActionKind.QuickFix))) {
+    return [];
+  }
+  let msg;
+  try {
+    msg = await request({
+      method: "code_actions",
+      offset: doc.offsetAt(range.start),
+      endOffset: doc.offsetAt(range.end),
+      ...payload(doc),
+    });
+  } catch (err) {
+    log(String(err.message || err));
+    return [];
+  }
+  const actions = [];
+  for (const item of msg.actions || []) {
+    const action = new vscode.CodeAction(item.title || "Quick fix", vscode.CodeActionKind.QuickFix);
+    const edit = new vscode.WorkspaceEdit();
+    for (const change of item.edits || []) {
+      const uri = !change.path || pathEquals(change.path, filePath(doc)) ? doc.uri : vscode.Uri.file(change.path);
+      const start = new vscode.Position(Math.max(0, (change.line || 1) - 1), Math.max(0, (change.col || 1) - 1));
+      const end = new vscode.Position(Math.max(0, (change.endLine || change.line || 1) - 1), Math.max(0, (change.endCol || change.col || 1) - 1));
+      edit.replace(uri, new vscode.Range(start, end), change.newText ?? "");
+    }
+    action.edit = edit;
+    if (context && context.diagnostics && context.diagnostics.length) {
+      action.diagnostics = context.diagnostics;
+    }
+    actions.push(action);
+  }
+  return actions;
 }
 
 async function provideDocumentFormattingEdits(doc) {
