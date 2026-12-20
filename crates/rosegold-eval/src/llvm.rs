@@ -178,6 +178,7 @@ fn emit_mode(checker: &Checker, test: bool, godot: bool) -> String {
             }
         }
     }
+    intern_deprecated(checker, &sel, &mut strings);
     let mut ir = String::from(HEADER);
     for (i, s) in strings.iter().enumerate() {
         emit_string_global(&mut ir, i, s);
@@ -460,6 +461,18 @@ fn emit_fn(
         attach_dbg(ir, dbg, sp, src_line, 1);
         ir.push_str(&format!("  call void @rg_copy(ptr %dst{i}, ptr %arg{i})\n"));
         attach_dbg(ir, dbg, sp, src_line, 1);
+    }
+    if let Some(func) = src {
+        if func.is_deprecated {
+            let msg = deprecated_text(&func.name);
+            let id = intern(strings, &msg);
+            ir.push_str("  %depwarn = alloca %RGValue\n");
+            ir.push_str(&format!(
+                "  call void @rg_set_string(ptr %depwarn, ptr @str{id})\n"
+            ));
+            ir.push_str("  call void @rg_print(ptr %depwarn, i32 1)\n");
+            attach_dbg(ir, dbg, sp, src_line, 1);
+        }
     }
     ir.push_str("  br label %b0\n");
     attach_dbg(ir, dbg, sp, src_line, 1);
@@ -1937,6 +1950,37 @@ fn collect_strings(func: &BcFn, strings: &mut Vec<String>) {
             if let Some(code) = inst.code.as_deref() {
                 collect_strings(code, strings);
             }
+        }
+    }
+}
+
+fn deprecated_text(name: &str) -> String {
+    format!("warning: '{name}' is deprecated")
+}
+
+fn intern_deprecated(checker: &Checker, sel: &Selection, strings: &mut Vec<String>) {
+    for func in compile::entry_fns(checker) {
+        if func.is_deprecated && sel.fns.iter().any(|n| n == &func.name) {
+            intern(strings, &deprecated_text(&func.name));
+        }
+    }
+    for key in &sel.methods {
+        if let Some(func) = type_method(checker, key) {
+            if func.is_deprecated {
+                intern(strings, &deprecated_text(&func.name));
+            }
+        }
+    }
+    for key in &sel.mod_fns {
+        if let Some(func) = module_fn_key(checker, key) {
+            if func.is_deprecated {
+                intern(strings, &deprecated_text(&func.name));
+            }
+        }
+    }
+    for (_, _, func) in ordered_static(checker) {
+        if func.is_deprecated {
+            intern(strings, &deprecated_text(&func.name));
         }
     }
 }

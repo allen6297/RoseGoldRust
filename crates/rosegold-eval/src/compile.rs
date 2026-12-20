@@ -143,6 +143,7 @@ struct Compiler<'a> {
     extra_captures: Vec<String>,
     forced_self: Option<Option<String>>,
     match_frames: Vec<MatchFrame>,
+    local_types: HashMap<String, String>,
 }
 
 struct MatchFrame {
@@ -176,6 +177,7 @@ impl<'a> Compiler<'a> {
             extra_captures: extra,
             forced_self,
             match_frames: Vec::new(),
+            local_types: HashMap::new(),
         };
         c.run().ok()
     }
@@ -636,6 +638,9 @@ impl<'a> Compiler<'a> {
                 let rhs = self.compile_expr(need(stmt.expr.as_ref())?)?;
                 let slot = self.alloc_named(&stmt.name, stmt.kind == StmtKind::Const);
                 self.emit(Op::Move, slot, rhs, 0, "", line, col);
+                if let Some(ty) = self.decl_type_hint(stmt) {
+                    self.local_types.insert(stmt.name.clone(), ty);
+                }
                 Ok(())
             }
             StmtKind::Assign => self.compile_assign(stmt),
@@ -1308,9 +1313,13 @@ impl<'a> Compiler<'a> {
         if lambda.is_abstract {
             return None;
         }
+        let mut owned = lambda.clone();
+        if owned.file.is_empty() {
+            owned.file = self.call_file();
+        }
         Compiler::compile(
             self.checker,
-            lambda,
+            &owned,
             captures.to_vec(),
             Some(self.self_type()),
         )
@@ -1462,9 +1471,11 @@ impl<'a> Compiler<'a> {
         }
         if use_ufcs {
             let ufcs = ufcs.unwrap();
-            let mut packed = Vec::new();
-            for kid in &e.kids {
-                packed.push(self.compile_expr(kid)?);
+            let provided: Vec<Expr> = e.kids.iter().skip(1).cloned().collect();
+            let full = call_args(Some(&ufcs), &provided, true);
+            let mut packed = vec![self.compile_expr(recv)?];
+            for arg in &full {
+                packed.push(self.compile_expr(arg)?);
             }
             let base = self.pack(&packed, line, col);
             let dest = self.alloc_temp();
@@ -1481,8 +1492,7 @@ impl<'a> Compiler<'a> {
             return Ok(dest);
         }
         let provided: Vec<Expr> = e.kids.iter().skip(1).cloned().collect();
-        let key = (self.func.file.clone(), e.span.offset);
-        let resolved = self.checker.resolved_calls.borrow().get(&key).cloned();
+        let resolved = self.resolved_method(e.span.offset);
         let method = resolved.or_else(|| {
             recv_ty
                 .as_ref()
@@ -1945,6 +1955,9 @@ impl<'a> Compiler<'a> {
             if recv.text == "self" {
                 return self.self_type();
             }
+            if let Some(ty) = self.local_types.get(&recv.text) {
+                return Some(ty.clone());
+            }
             if !self.slots.contains_key(&recv.text) && self.is_self_field(&recv.text) {
                 let ty = self.self_type()?;
                 let st = self.checker.find_struct(&ty)?;
@@ -1955,6 +1968,46 @@ impl<'a> Compiler<'a> {
                 }
                 return Some(type_head(&field_ty));
             }
+        }
+        None
+    }
+
+    fn call_file(&self) -> String {
+        if self.func.file.is_empty() {
+            self.checker.file.clone()
+        } else {
+            self.func.file.clone()
+        }
+    }
+
+    fn resolved_method(&self, offset: usize) -> Option<FnRc> {
+        let calls = self.checker.resolved_calls.borrow();
+        if let Some(hit) = calls.get(&(self.func.file.clone(), offset)) {
+            return Some(hit.clone());
+        }
+        let file = self.call_file();
+        if file != self.func.file {
+            return calls.get(&(file, offset)).cloned();
+        }
+        None
+    }
+
+    fn decl_type_hint(&self, stmt: &Stmt) -> Option<String> {
+        if !stmt.type_name.is_empty() {
+            return Some(type_head(&stmt.type_name));
+        }
+        let expr = stmt.expr.as_ref()?;
+        if expr.kind == ExprKind::StructLit && !expr.text.is_empty() {
+            return Some(expr.text.clone());
+        }
+        if expr.kind == ExprKind::Var {
+            return self.local_types.get(&expr.text).cloned().or_else(|| {
+                if expr.text == "self" {
+                    self.self_type()
+                } else {
+                    None
+                }
+            });
         }
         None
     }
