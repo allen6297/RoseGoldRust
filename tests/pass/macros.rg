@@ -1,4 +1,6 @@
-macro twice($n:expr) = $n + $n;
+macro twice {
+    ($n:expr) = $n + $n;
+}
 
 @derive(Debug, Clone, Eq)
 struct Wrap {

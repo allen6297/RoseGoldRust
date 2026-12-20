@@ -1,5 +1,5 @@
 trait Named {
-    fn label(): String;
+    fn label(self): String;
 }
 
 struct Point {
@@ -14,13 +14,15 @@ data Pair {
 
 class Animal {
     var n: String = "";
-    fn speak(): String {
+
+    fn speak(self): String {
         return n;
     }
 }
 
 class Dog extends Animal {
-    fn speak(): String {
+
+    fn speak(self): String {
         return "woof";
     }
 }
@@ -31,7 +33,7 @@ enum Flag {
 }
 
 impl Named for Point {
-    fn label(): String {
+    fn label(self): String {
         return "point";
     }
 }
@@ -44,8 +46,12 @@ fn main(): Int {
     var d = Dog { n: "rex" };
     checks.eq_string(d.speak(), "woof");
     match Flag.On {
-        Off { checks.that(false); }
-        On { checks.that(true); }
+        Off {
+            checks.that(false);
+        }
+        On {
+            checks.that(true);
+        }
     }
     var named: Named = p;
     checks.eq_string(named.label(), "point");
