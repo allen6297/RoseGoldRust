@@ -1,0 +1,7 @@
+# expect: expected 2 args
+fn add(a: Int, b: Int): Int {
+    return a + b;
+}
+fn main(): Int {
+    return add(1);
+}

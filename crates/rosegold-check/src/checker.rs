@@ -978,6 +978,15 @@ impl Checker {
             return;
         }
         for fn_ in &self.program.fns {
+            if self.fns.borrow().contains_key(&fn_.name) {
+                self.load_fail(
+                    &self.file.clone(),
+                    &format!("duplicate function '{}'", fn_.name),
+                    fn_.span.line,
+                    1,
+                );
+                continue;
+            }
             self.fns
                 .borrow_mut()
                 .insert(fn_.name.clone(), Rc::new(fn_.clone()));
