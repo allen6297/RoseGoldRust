@@ -93,16 +93,16 @@ fn assert_file_parity(path: &Path, allow_extern_fallback: bool) {
         fallback
     );
     if !allow_extern_fallback {
-        let externs: Vec<_> = coverage
+        let uncompiled_externs: Vec<_> = coverage
             .iter()
-            .filter(|item| user_file(item, path) && item.is_extern)
+            .filter(|item| user_file(item, path) && item.is_extern && !item.compiled)
             .map(|item| item.name.clone())
             .collect();
         assert!(
-            externs.is_empty(),
-            "{} has extern functions: {:?}",
+            uncompiled_externs.is_empty(),
+            "{} has uncompiled extern functions: {:?}",
             path.display(),
-            externs
+            uncompiled_externs
         );
     }
     if coverage.iter().any(|item| user_file(item, path) && item.compiled) {
@@ -175,8 +175,92 @@ fn examples_run_on_vm_with_interpreter_parity() {
     assert!(!files.is_empty(), "no examples under {}", root.display());
     for path in files {
         let ffi = path.ends_with("ffi/main.rg") || path.ends_with("ffi\\main.rg");
-        assert_file_parity(&path, ffi);
+        if ffi {
+            prepare_ffi_example();
+        }
+        assert_file_parity(&path, false);
+        if ffi {
+            let shown = path.display().to_string();
+            let vm = run_file(&path, &[shown]);
+            assert!(
+                vm.ok && vm.exit_code == 0,
+                "ffi example failed on the VM: {}\n{}",
+                vm.message,
+                vm.out
+            );
+        }
     }
+}
+
+fn native_suffix() -> &'static str {
+    if cfg!(windows) {
+        ".dll"
+    } else if cfg!(target_os = "macos") {
+        ".dylib"
+    } else {
+        ".so"
+    }
+}
+
+fn compile_shared(src: &Path, out: &Path, cpp: bool) {
+    let compilers: &[&str] = if cpp {
+        if cfg!(windows) {
+            &["clang++", "g++"]
+        } else {
+            &["clang++", "c++", "g++"]
+        }
+    } else if cfg!(windows) {
+        &["clang", "gcc"]
+    } else {
+        &["clang", "cc", "gcc"]
+    };
+    for compiler in compilers {
+        let mut cmd = std::process::Command::new(compiler);
+        cmd.args(["-shared", "-O0", "-o"]);
+        cmd.arg(out);
+        cmd.arg(src);
+        if !cfg!(windows) {
+            cmd.arg("-fPIC");
+        }
+        if cmd.output().map(|o| o.status.success()).unwrap_or(false) && out.is_file() {
+            return;
+        }
+    }
+    panic!("could not compile {}", src.display());
+}
+
+fn prepare_ffi_example() {
+    let example = repo_root().join("examples/ffi");
+    let c_lib = example.join(format!("c_add{}", native_suffix()));
+    let cpp_lib = example.join(format!("cpp_add{}", native_suffix()));
+    compile_shared(&example.join("c_add.c"), &c_lib, false);
+    compile_shared(&example.join("cpp_add.cpp"), &cpp_lib, true);
+    let manifest = example.join("rust_add/Cargo.toml");
+    let target = example.join("rust-target");
+    let out = std::process::Command::new("cargo")
+        .args([
+            "build",
+            "--manifest-path",
+            &manifest.display().to_string(),
+            "--target-dir",
+            &target.display().to_string(),
+            "--offline",
+        ])
+        .output()
+        .expect("cargo build rust_add");
+    assert!(
+        out.status.success(),
+        "cargo build rust_add failed\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let built = if cfg!(windows) {
+        target.join("debug").join("rust_add.dll")
+    } else if cfg!(target_os = "macos") {
+        target.join("debug").join("librust_add.dylib")
+    } else {
+        target.join("debug").join("librust_add.so")
+    };
+    fs::copy(&built, example.join(format!("rust_add{}", native_suffix()))).unwrap();
 }
 
 #[test]
@@ -319,4 +403,27 @@ fn deprecated_calls_keep_vm_parity() {
     );
     assert!(vm.ok, "{}", vm.message);
     assert_eq!(normalize(&vm.out), "warning: 'old' is deprecated\n1\n");
+}
+
+#[test]
+fn extern_ffi_calls_keep_vm_parity() {
+    let _cwd = cwd_lock();
+    prepare_ffi_example();
+    let path = repo_root().join("examples/ffi/main.rg");
+    assert_file_parity(&path, false);
+    let shown = path.display().to_string();
+    let vm = run_file(&path, &[shown.clone()]);
+    let tree = run_file_tree_walk(&path, &[shown]);
+    assert!(vm.ok && vm.exit_code == 0, "{}", vm.message);
+    assert_eq!(normalize(&vm.out), normalize(&tree.out));
+    assert_eq!(
+        normalize(&vm.out),
+        "6\n7\n8\n9\nrust hi\n0.5\nvoid\n4\n6\n11\n5\n6\n10\ntrue\n8\nfalse\n9\n6\n4\n2\n4\n8\n9\n5\n15\n7\n0\n2\ntrue\n"
+    );
+    let coverage = bytecode_coverage(&fs::read_to_string(&path).unwrap(), &path.display().to_string())
+        .unwrap();
+    assert!(
+        coverage.iter().any(|item| item.is_extern && item.compiled),
+        "extern functions should compile to bytecode"
+    );
 }

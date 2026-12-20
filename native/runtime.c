@@ -7,7 +7,7 @@
 #endif
 #endif
 
-#include "rg_value.h"
+#include "runtime.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -4451,3 +4451,5 @@ int64_t rg_to_exit(const RGValue *v) {
     }
     return 0;
 }
+
+#include "ffi.c"

@@ -1355,6 +1355,14 @@ impl Interp {
             self.emit(&format!("warning: '{}' is deprecated\n", func.name));
         }
         if func.is_extern() {
+            let code = code.clone().or_else(|| {
+                self.compiled
+                    .get(&compile::fn_key(func))
+                    .and_then(|c| c.clone())
+            });
+            if let Some(code) = code {
+                return vm::exec(self, &code, &args, None);
+            }
             return crate::ffi::call(self, func, &args, line, col);
         }
         self.call_depth += 1;

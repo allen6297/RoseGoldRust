@@ -174,4 +174,9 @@ void rg_register_local(const char *type, const char *field);
 const char *rg_struct_name(const RGValue *v);
 int32_t rg_struct_has(const RGValue *v, const char *name);
 
+void rg_ffi_set_script(const char *path);
+void rg_ffi_type(const char *name, const char **fields, const char **types, int32_t n);
+void rg_ffi_invoke(RGValue *dest, RGValue *args, int32_t argc, const char *lang, const char *lib,
+        const char *symbol, const char *params, const char *ret);
+
 #endif
