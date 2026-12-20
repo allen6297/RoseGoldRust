@@ -301,9 +301,10 @@ fn main(): Int {
     assert!(session.attachments().iter().any(|(kind, id, value)| {
         kind == "places" && id == "rosegold:rose" && value == "rosegold:rose_block"
     }));
-    assert!(session.attachments().iter().any(|(kind, id, value)| {
-        kind == "stack" && id == "rosegold:rose" && value == "16"
-    }));
+    assert!(session
+        .attachments()
+        .iter()
+        .any(|(kind, id, value)| { kind == "stack" && id == "rosegold:rose" && value == "16" }));
     assert!(session
         .attachments()
         .iter()
@@ -335,13 +336,12 @@ fn main(): Int {
 "#;
     let session = Session::load(source, "entity-attach.rg", None).expect("script loads");
     assert!(session.attachments().iter().any(|(kind, id, value)| {
-        kind == "entity_model"
-            && id == "ember:shade"
-            && value.ends_with("zombie.bbmodel")
+        kind == "entity_model" && id == "ember:shade" && value.ends_with("zombie.bbmodel")
     }));
-    assert!(session.attachments().iter().any(|(kind, id, value)| {
-        kind == "hostile" && id == "ember:shade" && value == "1"
-    }));
+    assert!(session
+        .attachments()
+        .iter()
+        .any(|(kind, id, value)| { kind == "hostile" && id == "ember:shade" && value == "1" }));
     assert!(session.attachments().iter().any(|(kind, id, value)| {
         kind == "spawn_egg" && id == "ember:shade" && value == "ember:shade_egg"
     }));
@@ -593,6 +593,12 @@ fn main(): Int {
         &["visible.rg".to_string()],
     );
     if result.message.contains("cannot create window") {
+        let desktop = cfg!(windows) || std::env::var("DISPLAY").ok().is_some_and(|v| !v.is_empty());
+        assert!(
+            !desktop,
+            "visible window failed even though a desktop is available: {}",
+            result.message
+        );
         return;
     }
     assert!(

@@ -938,6 +938,76 @@ static void rg_ui_clipboard_set_os(const char *s) {
 
 #else
 
+#include <dlfcn.h>
+
+typedef void *RGDisplay;
+typedef unsigned long RGXWindow;
+typedef unsigned long RGAtom;
+
+static void *g_x11;
+static RGDisplay g_display;
+static int32_t g_screen;
+static RGXWindow g_root;
+static RGAtom g_wm_delete;
+static int32_t g_x11_ready;
+
+static void *rg_x11_sym(const char *name) {
+    return g_x11 == NULL ? NULL : dlsym(g_x11, name);
+}
+
+static int32_t rg_ui_x11_connect(void) {
+    const char *display_name;
+    RGDisplay (*open_display)(const char *);
+    int32_t (*default_screen)(RGDisplay);
+    RGXWindow (*root_window)(RGDisplay, int32_t);
+    RGAtom (*intern)(RGDisplay, const char *, int32_t);
+    int32_t (*set_error)(void *);
+    if (g_x11_ready) {
+        return g_display != NULL;
+    }
+    g_x11_ready = 1;
+    display_name = getenv("DISPLAY");
+    if (display_name == NULL || display_name[0] == '\0' || rg_ui_forced_headless()) {
+        return 0;
+    }
+    g_x11 = dlopen("libX11.so.6", RTLD_LAZY);
+    if (g_x11 == NULL) {
+        g_x11 = dlopen("libX11.so", RTLD_LAZY);
+    }
+    if (g_x11 == NULL) {
+        return 0;
+    }
+    set_error = (int32_t (*)(void *)) rg_x11_sym("XSetErrorHandler");
+    if (set_error != NULL) {
+        set_error(NULL);
+    }
+    open_display = (RGDisplay (*)(const char *)) rg_x11_sym("XOpenDisplay");
+    default_screen = (int32_t (*)(RGDisplay)) rg_x11_sym("XDefaultScreen");
+    root_window = (RGXWindow (*)(RGDisplay, int32_t)) rg_x11_sym("XRootWindow");
+    intern = (RGAtom (*)(RGDisplay, const char *, int32_t)) rg_x11_sym("XInternAtom");
+    if (open_display == NULL || default_screen == NULL || root_window == NULL || intern == NULL) {
+        return 0;
+    }
+    g_display = open_display(NULL);
+    if (g_display == NULL) {
+        return 0;
+    }
+    g_screen = default_screen(g_display);
+    g_root = root_window(g_display, g_screen);
+    g_wm_delete = intern(g_display, "WM_DELETE_WINDOW", 0);
+    return 1;
+}
+
+static RGWin *rg_ui_from_xwin(RGXWindow hwnd) {
+    RGWin *win;
+    for (win = g_wins; win != NULL; win = win->next) {
+        if (win->hwnd == hwnd) {
+            return win;
+        }
+    }
+    return NULL;
+}
+
 static int32_t rg_ui_font_height(void) {
     return 16;
 }
@@ -954,23 +1024,331 @@ static void rg_ui_text(RGWin *win, int32_t x, int32_t y, const char *s, int64_t 
     (void) color;
 }
 
-static void rg_ui_create_hwnd(RGWin *win) {
-    (void) win;
+static void rg_ui_feed_key(RGWin *win, int32_t code, const char *text) {
+    if (win == NULL) {
+        return;
+    }
+    win->key_code = code;
+    free(win->key_text);
+    win->key_text = rg_strdup(text == NULL ? "" : text);
+    win->keyp = 1;
 }
 
 static void rg_ui_destroy_hwnd(RGWin *win) {
-    (void) win;
+    int32_t (*destroy)(RGDisplay, RGXWindow);
+    int32_t (*flush)(RGDisplay);
+    if (win == NULL || win->hwnd == 0 || g_display == NULL) {
+        if (win != NULL) {
+            win->hwnd = 0;
+        }
+        return;
+    }
+    destroy = (int32_t (*)(RGDisplay, RGXWindow)) rg_x11_sym("XDestroyWindow");
+    flush = (int32_t (*)(RGDisplay)) rg_x11_sym("XFlush");
+    if (destroy != NULL) {
+        destroy(g_display, win->hwnd);
+    }
+    if (flush != NULL) {
+        flush(g_display);
+    }
+    win->hwnd = 0;
+}
+
+static void rg_ui_create_hwnd(RGWin *win) {
+    unsigned long (*black)(RGDisplay, int32_t);
+    unsigned long (*white)(RGDisplay, int32_t);
+    RGXWindow (*create)(RGDisplay, RGXWindow, int32_t, int32_t, uint32_t, uint32_t, uint32_t, unsigned long, unsigned long);
+    int32_t (*select)(RGDisplay, RGXWindow, long);
+    int32_t (*protocols)(RGDisplay, RGXWindow, RGAtom *, int32_t);
+    int32_t (*store)(RGDisplay, RGXWindow, const char *);
+    int32_t (*map)(RGDisplay, RGXWindow);
+    int32_t (*flush)(RGDisplay);
+    RGAtom atom;
+    if (win == NULL || win->hwnd != 0 || rg_ui_forced_headless()) {
+        return;
+    }
+    if (!rg_ui_x11_connect()) {
+        return;
+    }
+    black = (unsigned long (*)(RGDisplay, int32_t)) rg_x11_sym("XBlackPixel");
+    white = (unsigned long (*)(RGDisplay, int32_t)) rg_x11_sym("XWhitePixel");
+    create = (RGXWindow (*)(RGDisplay, RGXWindow, int32_t, int32_t, uint32_t, uint32_t, uint32_t, unsigned long, unsigned long)) rg_x11_sym("XCreateSimpleWindow");
+    select = (int32_t (*)(RGDisplay, RGXWindow, long)) rg_x11_sym("XSelectInput");
+    protocols = (int32_t (*)(RGDisplay, RGXWindow, RGAtom *, int32_t)) rg_x11_sym("XSetWMProtocols");
+    store = (int32_t (*)(RGDisplay, RGXWindow, const char *)) rg_x11_sym("XStoreName");
+    map = (int32_t (*)(RGDisplay, RGXWindow)) rg_x11_sym("XMapRaised");
+    flush = (int32_t (*)(RGDisplay)) rg_x11_sym("XFlush");
+    if (create == NULL || black == NULL || white == NULL) {
+        return;
+    }
+    win->hwnd = create(g_display, g_root, 0, 0, (uint32_t) win->w, (uint32_t) win->h, 1,
+            black(g_display, g_screen), white(g_display, g_screen));
+    if (win->hwnd == 0) {
+        return;
+    }
+    if (select != NULL) {
+        select(g_display, win->hwnd, (1L << 0) | (1L << 2) | (1L << 3) | (1L << 6) | (1L << 15) | (1L << 17));
+    }
+    if (protocols != NULL) {
+        atom = g_wm_delete;
+        protocols(g_display, win->hwnd, &atom, 1);
+    }
+    if (store != NULL) {
+        store(g_display, win->hwnd, win->title != NULL ? win->title : "RoseGold");
+    }
+    if (win->mapped && map != NULL) {
+        map(g_display, win->hwnd);
+    }
+    if (flush != NULL) {
+        flush(g_display);
+    }
 }
 
 static int32_t rg_ui_any_hwnd(void) {
+    RGWin *win;
+    for (win = g_wins; win != NULL; win = win->next) {
+        if (win->alive && win->hwnd != 0) {
+            return 1;
+        }
+    }
     return 0;
 }
 
-static void rg_ui_pump(void) {
+static void rg_ui_present(RGWin *win) {
+    void *(*default_visual)(RGDisplay, int32_t);
+    int32_t (*default_depth)(RGDisplay, int32_t);
+    void *(*create_image)(RGDisplay, void *, uint32_t, int32_t, int32_t, char *, uint32_t, uint32_t, int32_t, int32_t);
+    void *(*default_gc)(RGDisplay, int32_t);
+    int32_t (*put)(RGDisplay, RGXWindow, void *, void *, int32_t, int32_t, int32_t, int32_t, uint32_t, uint32_t);
+    int32_t (*destroy_image)(void *);
+    int32_t (*flush)(RGDisplay);
+    void *image;
+    char **data_slot;
+    if (win == NULL || win->hwnd == 0 || g_display == NULL) {
+        return;
+    }
+    rg_ui_ensure_fb(win);
+    default_visual = (void *(*)(RGDisplay, int32_t)) rg_x11_sym("XDefaultVisual");
+    default_depth = (int32_t (*)(RGDisplay, int32_t)) rg_x11_sym("XDefaultDepth");
+    create_image = (void *(*)(RGDisplay, void *, uint32_t, int32_t, int32_t, char *, uint32_t, uint32_t, int32_t, int32_t)) rg_x11_sym("XCreateImage");
+    default_gc = (void *(*)(RGDisplay, int32_t)) rg_x11_sym("XDefaultGC");
+    put = (int32_t (*)(RGDisplay, RGXWindow, void *, void *, int32_t, int32_t, int32_t, int32_t, uint32_t, uint32_t)) rg_x11_sym("XPutImage");
+    destroy_image = (int32_t (*)(void *)) rg_x11_sym("XDestroyImage");
+    flush = (int32_t (*)(RGDisplay)) rg_x11_sym("XFlush");
+    if (create_image == NULL || put == NULL || destroy_image == NULL || default_visual == NULL || default_depth == NULL || default_gc == NULL) {
+        return;
+    }
+    image = create_image(g_display, default_visual(g_display, g_screen), (uint32_t) default_depth(g_display, g_screen),
+            2, 0, NULL, (uint32_t) win->fb_w, (uint32_t) win->fb_h, 32, 0);
+    if (image == NULL) {
+        return;
+    }
+    data_slot = (char **) ((char *) image + 16);
+    *data_slot = (char *) win->fb;
+    put(g_display, win->hwnd, default_gc(g_display, g_screen), image, 0, 0, 0, 0, (uint32_t) win->fb_w, (uint32_t) win->fb_h);
+    *data_slot = NULL;
+    destroy_image(image);
+    if (flush != NULL) {
+        flush(g_display);
+    }
 }
 
-static void rg_ui_present(RGWin *win) {
-    (void) win;
+static void rg_ui_pump(void) {
+    typedef union {
+        int32_t type;
+        long pad[24];
+    } RGXEvent;
+    int32_t (*pending)(RGDisplay);
+    int32_t (*next)(RGDisplay, RGXEvent *);
+    int32_t (*lookup)(RGXEvent *, char *, int32_t, unsigned long *, void *);
+    RGXEvent event;
+    RGWin *win;
+    if (g_display == NULL) {
+        return;
+    }
+    pending = (int32_t (*)(RGDisplay)) rg_x11_sym("XPending");
+    next = (int32_t (*)(RGDisplay, RGXEvent *)) rg_x11_sym("XNextEvent");
+    lookup = (int32_t (*)(RGXEvent *, char *, int32_t, unsigned long *, void *)) rg_x11_sym("XLookupString");
+    if (pending == NULL || next == NULL) {
+        return;
+    }
+    while (pending(g_display) > 0) {
+        unsigned long window;
+        int32_t x;
+        int32_t y;
+        next(g_display, &event);
+        window = event.type == 22 ? ((unsigned long *) &event)[5] : ((unsigned long *) &event)[4];
+        win = rg_ui_from_xwin(window);
+        if (event.type == 33) {
+            long *data = (long *) ((char *) &event + 56);
+            if (win != NULL && (RGAtom) data[0] == g_wm_delete) {
+                win->alive = 0;
+                rg_ui_destroy_hwnd(win);
+            }
+            continue;
+        }
+        if (win == NULL) {
+            continue;
+        }
+        if (event.type == 22) {
+            int32_t *wh = (int32_t *) ((char *) &event + 56);
+            if (wh[0] > 0 && wh[1] > 0 && wh[0] <= RG_UI_MAX && wh[1] <= RG_UI_MAX) {
+                win->w = wh[0];
+                win->h = wh[1];
+                rg_ui_ensure_fb(win);
+            }
+        } else if (event.type == 6) {
+            int32_t *xy = (int32_t *) ((char *) &event + 64);
+            win->mx = xy[0];
+            win->my = xy[1];
+        } else if (event.type == 4 || event.type == 5) {
+            int32_t *xy = (int32_t *) ((char *) &event + 64);
+            uint32_t *state_button = (uint32_t *) ((char *) &event + 80);
+            x = xy[0];
+            y = xy[1];
+            win->mx = x;
+            win->my = y;
+            if (state_button[1] == 4 || state_button[1] == 5) {
+                if (event.type == 4) {
+                    int32_t delta = state_button[1] == 4 ? 120 : -120;
+                    int32_t px;
+                    win->wheel_acc += delta;
+                    px = win->wheel_acc * 48 / 120;
+                    if (px != 0) {
+                        win->wheel_acc -= px * 120 / 48;
+                        if (!win->scrollp) {
+                            win->sdx = 0;
+                            win->sdy = 0;
+                        }
+                        win->sdy += px;
+                        win->scrollp = 1;
+                    }
+                }
+            } else if (state_button[1] == 1 && event.type == 4) {
+                win->down = 1;
+            } else if (state_button[1] == 1 && event.type == 5) {
+                win->down = 0;
+                win->click = 1;
+            } else if (state_button[1] == 3 && event.type == 5) {
+                win->rclick = 1;
+            }
+        } else if (event.type == 2 && lookup != NULL) {
+            char buf[32];
+            unsigned long keysym = 0;
+            int32_t n = lookup(&event, buf, (int32_t) sizeof(buf) - 1, &keysym, NULL);
+            uint32_t state = ((uint32_t *) ((char *) &event + 80))[0];
+            int32_t shift = (state & 1) != 0;
+            int32_t ctrl = (state & 4) != 0;
+            const char *mod = shift && ctrl ? "ctrl+shift" : shift ? "shift" : ctrl ? "ctrl" : "";
+            if (keysym == 0xff09) {
+                rg_ui_feed_key(win, 9, shift ? "shift" : "");
+            } else if (keysym == 0xff08) {
+                rg_ui_feed_key(win, 8, "");
+            } else if (keysym == 0xff0d) {
+                rg_ui_feed_key(win, 13, "");
+            } else if (keysym == 0xff1b) {
+                rg_ui_feed_key(win, 27, mod);
+            } else if (keysym == 0xff50) {
+                rg_ui_feed_key(win, 36, mod);
+            } else if (keysym == 0xff51) {
+                rg_ui_feed_key(win, 37, mod);
+            } else if (keysym == 0xff52) {
+                rg_ui_feed_key(win, 38, mod);
+            } else if (keysym == 0xff53) {
+                rg_ui_feed_key(win, 39, mod);
+            } else if (keysym == 0xff54) {
+                rg_ui_feed_key(win, 40, mod);
+            } else if (keysym == 0xff55) {
+                rg_ui_feed_key(win, 33, mod);
+            } else if (keysym == 0xff56) {
+                rg_ui_feed_key(win, 34, mod);
+            } else if (keysym == 0xff57) {
+                rg_ui_feed_key(win, 35, mod);
+            } else if (keysym == 0xffff) {
+                rg_ui_feed_key(win, 46, mod);
+            } else if (ctrl && (keysym == 'a' || keysym == 'A')) {
+                rg_ui_feed_key(win, 65, "ctrl");
+            } else if (ctrl && (keysym == 'c' || keysym == 'C')) {
+                rg_ui_feed_key(win, 67, "ctrl");
+            } else if (ctrl && (keysym == 'x' || keysym == 'X')) {
+                rg_ui_feed_key(win, 88, "ctrl");
+            } else if (ctrl && (keysym == 'v' || keysym == 'V')) {
+                rg_ui_feed_key(win, 86, "ctrl");
+            } else if (n > 0) {
+                buf[n] = 0;
+                rg_ui_feed_key(win, (unsigned char) buf[0], buf);
+            }
+        }
+    }
+}
+
+static void rg_ui_show_hwnd(RGWin *win, int32_t visible) {
+    int32_t (*map)(RGDisplay, RGXWindow);
+    int32_t (*unmap)(RGDisplay, RGXWindow);
+    int32_t (*flush)(RGDisplay);
+    if (win == NULL) {
+        return;
+    }
+    if (visible && win->hwnd == 0) {
+        rg_ui_create_hwnd(win);
+        return;
+    }
+    if (win->hwnd == 0 || g_display == NULL) {
+        return;
+    }
+    map = (int32_t (*)(RGDisplay, RGXWindow)) rg_x11_sym("XMapRaised");
+    unmap = (int32_t (*)(RGDisplay, RGXWindow)) rg_x11_sym("XUnmapWindow");
+    flush = (int32_t (*)(RGDisplay)) rg_x11_sym("XFlush");
+    if (visible && map != NULL) {
+        map(g_display, win->hwnd);
+    } else if (!visible && unmap != NULL) {
+        unmap(g_display, win->hwnd);
+    }
+    if (flush != NULL) {
+        flush(g_display);
+    }
+}
+
+static void rg_ui_set_title_hwnd(RGWin *win) {
+    int32_t (*store)(RGDisplay, RGXWindow, const char *);
+    if (win == NULL || win->hwnd == 0 || g_display == NULL) {
+        return;
+    }
+    store = (int32_t (*)(RGDisplay, RGXWindow, const char *)) rg_x11_sym("XStoreName");
+    if (store != NULL) {
+        store(g_display, win->hwnd, win->title != NULL ? win->title : "RoseGold");
+    }
+}
+
+static void rg_ui_resize_hwnd(RGWin *win) {
+    int32_t (*resize)(RGDisplay, RGXWindow, uint32_t, uint32_t);
+    if (win == NULL || win->hwnd == 0 || g_display == NULL) {
+        return;
+    }
+    resize = (int32_t (*)(RGDisplay, RGXWindow, uint32_t, uint32_t)) rg_x11_sym("XResizeWindow");
+    if (resize != NULL) {
+        resize(g_display, win->hwnd, (uint32_t) win->w, (uint32_t) win->h);
+    }
+}
+
+static void rg_ui_cursor_hwnd(RGWin *win) {
+    unsigned long (*create)(RGDisplay, uint32_t);
+    int32_t (*define)(RGDisplay, RGXWindow, unsigned long);
+    unsigned long cursor;
+    uint32_t shape;
+    if (win == NULL || win->hwnd == 0 || g_display == NULL) {
+        return;
+    }
+    shape = win->cursor == 1 ? 60 : win->cursor == 2 ? 152 : 68;
+    create = (unsigned long (*)(RGDisplay, uint32_t)) rg_x11_sym("XCreateFontCursor");
+    define = (int32_t (*)(RGDisplay, RGXWindow, unsigned long)) rg_x11_sym("XDefineCursor");
+    if (create == NULL || define == NULL) {
+        return;
+    }
+    cursor = create(g_display, shape);
+    if (cursor != 0) {
+        define(g_display, win->hwnd, cursor);
+    }
 }
 
 static char *rg_ui_clipboard_os(void) {
@@ -1005,7 +1383,14 @@ static void rg_ui_call(RGValue *dest, const char *name, RGValue *args, int32_t a
 #if defined(_WIN32)
         rg_set_string(dest, "win32");
 #else
-        rg_set_string(dest, rg_ui_forced_headless() ? "headless" : "linux");
+        {
+            const char *display_name = getenv("DISPLAY");
+            if (rg_ui_forced_headless() || display_name == NULL || display_name[0] == '\0') {
+                rg_set_string(dest, "headless");
+            } else {
+                rg_set_string(dest, "x11");
+            }
+        }
 #endif
         return;
     }
@@ -1167,7 +1552,7 @@ static void rg_ui_call(RGValue *dest, const char *name, RGValue *args, int32_t a
                 ShowWindow(win->hwnd, SW_SHOW);
             }
 #else
-            rg_ui_create_hwnd(win);
+            rg_ui_show_hwnd(win, 1);
 #endif
         }
         rg_set_void(dest);
@@ -1180,6 +1565,8 @@ static void rg_ui_call(RGValue *dest, const char *name, RGValue *args, int32_t a
             if (win->hwnd != NULL) {
                 ShowWindow(win->hwnd, SW_HIDE);
             }
+#else
+            rg_ui_show_hwnd(win, 0);
 #endif
         }
         rg_set_void(dest);
@@ -1200,6 +1587,8 @@ static void rg_ui_call(RGValue *dest, const char *name, RGValue *args, int32_t a
                 SetWindowTextW(win->hwnd, w);
                 free(w);
             }
+#else
+            rg_ui_set_title_hwnd(win);
 #endif
         }
         rg_set_void(dest);
@@ -1235,6 +1624,8 @@ static void rg_ui_call(RGValue *dest, const char *name, RGValue *args, int32_t a
                 SetWindowPos(win->hwnd, NULL, 0, 0, rc.right - rc.left, rc.bottom - rc.top,
                         SWP_NOMOVE | SWP_NOZORDER);
             }
+#else
+            rg_ui_resize_hwnd(win);
 #endif
         }
         rg_set_void(dest);
@@ -1487,6 +1878,9 @@ static void rg_ui_call(RGValue *dest, const char *name, RGValue *args, int32_t a
         if (win != NULL) {
             int32_t kind = (int32_t) rg_ui_int(args, 1, argc);
             win->cursor = kind < 0 || kind > 2 ? 0 : kind;
+#if !defined(_WIN32)
+            rg_ui_cursor_hwnd(win);
+#endif
         }
         rg_set_void(dest);
         return;

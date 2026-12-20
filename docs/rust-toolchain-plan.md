@@ -99,7 +99,7 @@ Host calls go through the interpreter host modules `checks`, `process`, `__math`
 | `regex` | `valid`, `is_match`, `find`, `find_match`, `captures`, `findall`, `replace`, `split` |
 | `time` | `now`, `sleep`, `async delay` |
 | `vec` | `Vec2` and `Vec3 extends Vec2` |
-| `ui` | Desktop widget tree. Checking `builtin/std/ui/lib.rg` loads the sibling `widgets.rg` and `color.rg` files as one crate |
+| `ui` | Desktop widget tree. Checking `builtin/std/ui/lib.rg` loads the sibling `widgets.rg` and `color.rg` files as one crate. Visible windows use Win32 on Windows and X11 on Linux; hidden windows work headless |
 | `ConfigAPI` | `ConfigAPI.define(name, value)` for TerraLite mods |
 
 `builtin/godot/lib.rg` holds generated Godot stubs.

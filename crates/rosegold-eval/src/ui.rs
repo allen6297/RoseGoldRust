@@ -1,14 +1,14 @@
 //! Software `__ui` host. Hidden windows always succeed. A visible window uses
-//! the Win32 desktop when one exists and throws `"cannot create window"` when
-//! it does not, matching `HostUi`. Drawing, input queues, clipboard, and image
-//! decode follow the Java host.
+//! the platform desktop (Win32 on Windows, X11 on Linux) when one exists and
+//! throws `"cannot create window"` when it does not, matching `HostUi`.
+//! Drawing, input queues, clipboard, and image decode follow the Java host.
 
 #[path = "font.rs"]
 mod font;
+#[path = "native.rs"]
+mod native;
 #[path = "svg.rs"]
 mod svg;
-#[path = "win32.rs"]
-mod win32;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -125,7 +125,7 @@ impl Interp {
                         win.alive = false;
                         win.hwnd = 0;
                     }
-                    win32::destroy(hwnd);
+                    native::destroy(hwnd);
                     self.ui_native_poll();
                 }
                 Ok(Value::Void)
@@ -141,7 +141,7 @@ impl Interp {
                 if let Some(win) = self.ui.alive_mut(id) {
                     win.mapped = true;
                     let hwnd = win.hwnd;
-                    win32::show(hwnd, true);
+                    native::show(hwnd, true);
                 }
                 Ok(Value::Void)
             }
@@ -151,7 +151,7 @@ impl Interp {
                 if let Some(win) = self.ui.alive_mut(id) {
                     win.mapped = false;
                     let hwnd = win.hwnd;
-                    win32::show(hwnd, false);
+                    native::show(hwnd, false);
                 }
                 Ok(Value::Void)
             }
@@ -179,7 +179,7 @@ impl Interp {
                     };
                     let hwnd = win.hwnd;
                     let title = win.title.clone();
-                    win32::set_title(hwnd, &title);
+                    native::set_title(hwnd, &title);
                 }
                 Ok(Value::Void)
             }
@@ -198,7 +198,7 @@ impl Interp {
                     win.height = h;
                     let hwnd = win.hwnd;
                     ensure_fb(win);
-                    win32::set_client_size(hwnd, w, h);
+                    native::set_client_size(hwnd, w, h);
                 }
                 Ok(Value::Void)
             }
@@ -361,14 +361,14 @@ impl Interp {
                         win.cursor = if !(0..=2).contains(&kind) { 0 } else { kind };
                         let hwnd = win.hwnd;
                         let cursor = win.cursor;
-                        win32::set_cursor(hwnd, cursor);
+                        native::set_cursor(hwnd, cursor);
                     }
                 } else if let Some(win) = self.ui.wins.get(&id).filter(|w| w.alive) {
                     let hwnd = win.hwnd;
                     let w = win.fb_w;
                     let h = win.fb_h;
                     let fb = win.fb.clone();
-                    win32::present(hwnd, &fb, w, h);
+                    native::present(hwnd, &fb, w, h);
                 }
                 Ok(Value::Void)
             }
@@ -556,7 +556,7 @@ impl Interp {
         let id = self.ui.next_id;
         self.ui.next_id += 1;
         let hwnd = if visible {
-            win32::open(id, &title, w as i32, h as i32, true).unwrap_or(0)
+            native::open(id, &title, w as i32, h as i32, true).unwrap_or(0)
         } else {
             0
         };
@@ -798,26 +798,26 @@ impl Interp {
         }
     }
 
-    fn ui_apply_native(&mut self, events: Vec<win32::NativeEvent>) {
+    fn ui_apply_native(&mut self, events: Vec<native::NativeEvent>) {
         for event in events {
             match event {
-                win32::NativeEvent::Mouse { id, x, y, kind } => {
+                native::NativeEvent::Mouse { id, x, y, kind } => {
                     if let Some(win) = self.ui.alive_mut(id) {
                         win.mouse_x = x;
                         win.mouse_y = y;
                         match kind {
-                            win32::MouseKind::LeftDown => win.mouse_down = true,
-                            win32::MouseKind::LeftUp => {
+                            native::MouseKind::LeftDown => win.mouse_down = true,
+                            native::MouseKind::LeftUp => {
                                 win.mouse_down = false;
                                 win.mouse_click = true;
                             }
-                            win32::MouseKind::RightUp => win.mouse_right_click = true,
-                            win32::MouseKind::Move => {}
+                            native::MouseKind::RightUp => win.mouse_right_click = true,
+                            native::MouseKind::Move => {}
                         }
                         win.needs_frame = true;
                     }
                 }
-                win32::NativeEvent::Key { id, code, text } => {
+                native::NativeEvent::Key { id, code, text } => {
                     if let Some(win) = self.ui.alive_mut(id) {
                         win.key_code = code;
                         win.key_text = text;
@@ -825,7 +825,7 @@ impl Interp {
                         win.needs_frame = true;
                     }
                 }
-                win32::NativeEvent::Wheel { id, x, y, delta } => {
+                native::NativeEvent::Wheel { id, x, y, delta } => {
                     if let Some(win) = self.ui.alive_mut(id) {
                         win.mouse_x = x;
                         win.mouse_y = y;
@@ -841,7 +841,7 @@ impl Interp {
                         }
                     }
                 }
-                win32::NativeEvent::Resize { id, w, h } => {
+                native::NativeEvent::Resize { id, w, h } => {
                     if let Some(win) = self.ui.alive_mut(id) {
                         if w >= 1 && h >= 1 {
                             win.width = w.min(MAX_SIZE);
@@ -851,7 +851,7 @@ impl Interp {
                         }
                     }
                 }
-                win32::NativeEvent::Close { id } => {
+                native::NativeEvent::Close { id } => {
                     if let Some(win) = self.ui.wins.get_mut(&id) {
                         win.alive = false;
                         win.hwnd = 0;
@@ -866,7 +866,7 @@ impl Interp {
         if self.ui.in_frame {
             return;
         }
-        let events = win32::pump();
+        let events = native::pump();
         self.ui_apply_native(events);
         let due: Vec<i64> = self
             .ui
@@ -984,17 +984,14 @@ fn wheel_pixels(win: &mut Win, delta: i32) -> i32 {
 }
 
 fn backend_name() -> String {
+    if native::forced_headless() {
+        return "none".to_string();
+    }
     if cfg!(windows) {
         return "win32".to_string();
     }
     if cfg!(target_os = "macos") {
         return "cocoa".to_string();
-    }
-    if std::env::var("WAYLAND_DISPLAY")
-        .ok()
-        .is_some_and(|v| !v.is_empty())
-    {
-        return "wayland".to_string();
     }
     if std::env::var("DISPLAY").ok().is_some_and(|v| !v.is_empty()) {
         return "x11".to_string();

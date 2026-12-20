@@ -39,6 +39,10 @@ If those directories are absent, the matching tests skip. The Windows sibling pa
 
 `rg llvm --run` needs `clang` on `PATH`.
 
+`extern` FFI returns structs by value on Windows x64 and Linux (System V AMD64). A 2-slot struct uses the platform ABI: a hidden result pointer on Windows, and register pairs on Linux. Larger aggregates use a hidden result pointer on both.
+
+`std.ui` opens a Win32 window on Windows and an X11 window on Linux when `DISPLAY` is set (including XWayland). Hidden windows always work. A visible `ui.open` throws `cannot create window` when no desktop is available, or when `RG_UI_HEADLESS=1`.
+
 ## CLI
 
 ```text
