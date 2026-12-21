@@ -1,5 +1,5 @@
-//! LLVM IR and clang link, matching `Llvm.java` / `LlvmLink.java` for programs
-//! that lower, including `llvm --godot` shared libraries.
+//! LLVM IR and clang link for programs that lower, including `llvm --godot`
+//! shared libraries.
 
 use indexmap::IndexMap;
 use std::collections::{HashMap, HashSet};
@@ -51,6 +51,7 @@ declare void @rg_member_raw(ptr, ptr, ptr)
 declare void @rg_field_set(ptr, ptr, ptr)
 declare void @rg_field_set_raw(ptr, ptr, ptr)
 declare void @rg_register_method(ptr, ptr, ptr)
+declare void @rg_register_async_method(ptr, ptr, ptr)
 declare void @rg_register_parent(ptr, ptr)
 declare void @rg_call_method(ptr, ptr, i32, ptr)
 declare void @rg_enum_type(ptr, ptr)
@@ -372,8 +373,14 @@ fn emit_mode(checker: &Checker, test: bool, godot: bool) -> String {
         for key in &sel.methods {
             let t = intern(&mut strings, &method_type(key));
             let m = intern(&mut strings, &method_name(key));
+            let async_fn = type_method(checker, key).is_some_and(|func| func.is_async);
+            let reg = if async_fn {
+                "rg_register_async_method"
+            } else {
+                "rg_register_method"
+            };
             ir.push_str(&format!(
-                "  call void @rg_register_method(ptr @str{t}, ptr @str{m}, ptr @{})\n",
+                "  call void @{reg}(ptr @str{t}, ptr @str{m}, ptr @{})\n",
                 mangle_method(&method_type(key), &method_name(key))
             ));
         }
@@ -2146,7 +2153,7 @@ fn llvm_double(n: f64) -> String {
             "0xFFF0000000000000".to_string()
         };
     }
-    let s = java_double(n);
+    let s = format_float(n);
     if !s.contains('.') && !s.contains('E') && !s.contains('e') {
         format!("{s}.0")
     } else {
@@ -2154,7 +2161,7 @@ fn llvm_double(n: f64) -> String {
     }
 }
 
-fn java_double(n: f64) -> String {
+fn format_float(n: f64) -> String {
     if n.is_nan() {
         return "NaN".to_string();
     }
@@ -2316,7 +2323,7 @@ impl Dbg {
     }
 
     fn file_id(&mut self, path: &str) -> i32 {
-        let (key, file, dir) = java_file(path);
+        let (key, file, dir) = split_source_path(path);
         if let Some(hit) = self.files.get(&key) {
             return *hit;
         }
@@ -2376,7 +2383,7 @@ fn esc(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-fn java_file(path: &str) -> (String, String, String) {
+fn split_source_path(path: &str) -> (String, String, String) {
     let raw = if path.is_empty() { "unknown.rg" } else { path };
     let path = PathBuf::from(raw);
     let path = if path.is_absolute() {
@@ -2829,7 +2836,7 @@ fn godot_members(items: &[GodotMember], with_params: bool) -> String {
 fn json_literal(expr: &Expr) -> String {
     match expr.kind {
         ExprKind::Int => expr.number.to_string(),
-        ExprKind::Float => java_double(expr.real),
+        ExprKind::Float => format_float(expr.real),
         ExprKind::Bool => expr.boolean_value.to_string(),
         ExprKind::String => json_string(&expr.text),
         _ => String::new(),
@@ -3134,6 +3141,14 @@ pub fn link_and_run(
     headless: bool,
 ) -> Native {
     let ir = emit(checker, test);
+    if !test && !ir.contains("define i32 @main(") && !ir.contains("{ not lowered to llvm }") {
+        return Native {
+            ok: true,
+            exit_code: 0,
+            stdout: String::new(),
+            message: String::new(),
+        };
+    }
     if !fully_lowered(&ir) {
         return Native {
             ok: false,
@@ -3737,8 +3752,8 @@ fn compiler_root() -> PathBuf {
 fn rose_host_library(_script: &Path) -> Result<Option<PathBuf>, String> {
     let name = host_library_name();
     // Only this compiler's host. A script that lives under another checkout
-    // (RoseGoldJava's godot/_dbg/bin, for example) must not win: that library
-    // calls a different compiler and the scene then starts with no script.
+    // must not pick up a foreign host library: that library calls a different
+    // compiler and the scene then starts with no script.
     let root = compiler_root();
     for rel in ["godot/demo/bin", "godot/_dbg/bin"] {
         let cand = root.join(rel).join(name);
@@ -4010,7 +4025,7 @@ pub struct NativeFile {
     pub outcome: super::Outcome,
 }
 
-/// Java `NativeRun.execFile`. `lowered` is false when the file should fall back to the interpreter.
+/// Run a linked native file. `lowered` is false when the file should fall back to the interpreter.
 pub fn exec_native_file(
     path: &Path,
     argv: &[String],
@@ -4273,7 +4288,7 @@ mod godot_emit_test {
     use super::emit_godot;
 
     #[test]
-    fn tiny_script_matches_java_constructor() {
+    fn tiny_script_emits_godot_constructor() {
         let path = "examples/tiny_godot.rg";
         let source = "\
 class Player extends Node2D {

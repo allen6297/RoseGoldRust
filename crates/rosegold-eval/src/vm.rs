@@ -1,5 +1,5 @@
 //! Register machine. Operations that need the language runtime call back into
-//! the tree-walk interpreter, the same way `Vm.java` calls `Interp`.
+//! the tree-walk interpreter.
 
 use std::collections::HashMap;
 

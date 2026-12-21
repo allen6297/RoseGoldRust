@@ -1,7 +1,7 @@
 //! Software `__ui` host. Hidden windows always succeed. A visible window uses
 //! the platform desktop (Win32 on Windows, X11 on Linux) when one exists and
-//! throws `"cannot create window"` when it does not, matching `HostUi`.
-//! Drawing, input queues, clipboard, and image decode follow the Java host.
+//! throws `"cannot create window"` when it does not.
+//! Drawing, input queues, clipboard, and image decode are part of this host.
 
 #[path = "font.rs"]
 mod font;

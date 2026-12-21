@@ -1,4 +1,4 @@
-/// Source position. `line` and `col` are 1-based, matching the Java lexer.
+/// Source position. `line` and `col` are 1-based.
 /// `offset` is a byte index into the source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span {

@@ -611,8 +611,9 @@ static void json_number(JsonP *p, RGValue *dest) {
     {
         char *end = NULL;
         double n = strtod(tok, &end);
+        int bad = end == NULL || *end != '\0' || !isfinite(n);
         free(tok);
-        if (end == NULL || *end != '\0' || !isfinite(n)) {
+        if (bad) {
             json_fail(p, "invalid JSON");
             return;
         }

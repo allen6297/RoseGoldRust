@@ -256,8 +256,7 @@ pub fn crate_dir(name: &str, from_file: &str) -> Option<PathBuf> {
     } else {
         return None;
     };
-    // `ui` ships with this compiler. A script inside the Java checkout must
-    // not pick up `RoseGoldJava/builtin/std/ui`.
+    // `ui` ships with this compiler. Prefer the bundled copy over a sibling tree.
     if child == "ui" {
         if let Some(dir) = bundled_ui_dir() {
             return Some(dir);
@@ -564,8 +563,8 @@ pub fn stdlib_children() -> &'static [&'static str] {
     CHILDREN
 }
 
-/// Java `Path.toAbsolutePath().normalize()` without resolving symlinks.
-pub fn java_abs(p: &Path) -> PathBuf {
+/// Absolute path with `.` and `..` folded, without resolving symlinks.
+pub fn normalize_abs(p: &Path) -> PathBuf {
     let abs = if p.is_absolute() {
         p.to_path_buf()
     } else {
@@ -596,11 +595,11 @@ pub fn files_for_crate(crate_name: &str, from_file: &str) -> Vec<PathBuf> {
         },
     };
     if dir.is_file() {
-        files.push(java_abs(&dir));
+        files.push(normalize_abs(&dir));
         return files;
     }
     for file in list_rg_files(&dir) {
-        files.push(java_abs(&file));
+        files.push(normalize_abs(&file));
     }
     files
 }
@@ -762,8 +761,8 @@ mod tests {
     }
 
     #[test]
-    fn ui_loads_from_the_rust_tree_even_inside_the_java_checkout() {
-        let from = "/missing/RoseGoldJava/tests/pass/stdlib_ui.rg";
+    fn ui_loads_from_the_bundled_tree() {
+        let from = "/missing/other-tree/tests/pass/stdlib_ui.rg";
         let dir = crate_dir("ui", from).expect("ui");
         let bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../builtin/std/ui");
         assert!(same_file(&dir, &bundled), "{}", dir.display());
@@ -772,7 +771,6 @@ mod tests {
         assert!(dir.join("widgets.rg").is_file());
         let shown = generic(&weakly_canonical(&dir)).to_lowercase();
         assert!(shown.contains("rosegoldrust/builtin/std/ui"));
-        assert!(!shown.contains("rosegoldjava"));
         let std_ui = crate_dir("std.ui", from).expect("std.ui");
         assert!(same_file(&std_ui, &bundled));
     }

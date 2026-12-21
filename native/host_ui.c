@@ -878,34 +878,6 @@ static void rg_ui_pump(void) {
     }
 }
 
-static char *rg_ui_clipboard_os(void) {
-    HANDLE mem;
-    wchar_t *w;
-    int n;
-    char *utf8;
-    if (!OpenClipboard(NULL)) {
-        return NULL;
-    }
-    mem = GetClipboardData(CF_UNICODETEXT);
-    if (mem == NULL) {
-        CloseClipboard();
-        return NULL;
-    }
-    w = (wchar_t *) GlobalLock(mem);
-    if (w == NULL) {
-        CloseClipboard();
-        return NULL;
-    }
-    n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
-    utf8 = n > 0 ? (char *) malloc((size_t) n) : NULL;
-    if (utf8 != NULL) {
-        WideCharToMultiByte(CP_UTF8, 0, w, -1, utf8, n, NULL, NULL);
-    }
-    GlobalUnlock(mem);
-    CloseClipboard();
-    return utf8;
-}
-
 static void rg_ui_clipboard_set_os(const char *s) {
     wchar_t *w;
     size_t n;
@@ -1351,10 +1323,6 @@ static void rg_ui_cursor_hwnd(RGWin *win) {
     }
 }
 
-static char *rg_ui_clipboard_os(void) {
-    return NULL;
-}
-
 static void rg_ui_clipboard_set_os(const char *s) {
     (void) s;
 }
@@ -1386,7 +1354,7 @@ static void rg_ui_call(RGValue *dest, const char *name, RGValue *args, int32_t a
         {
             const char *display_name = getenv("DISPLAY");
             if (rg_ui_forced_headless() || display_name == NULL || display_name[0] == '\0') {
-                rg_set_string(dest, "headless");
+                rg_set_string(dest, "none");
             } else {
                 rg_set_string(dest, "x11");
             }
@@ -1417,13 +1385,7 @@ static void rg_ui_call(RGValue *dest, const char *name, RGValue *args, int32_t a
         return;
     }
     if (strcmp(name, "clipboard_get") == 0) {
-        char *os = rg_ui_clipboard_os();
-        if (os != NULL) {
-            rg_set_string(dest, os);
-            free(os);
-        } else {
-            rg_set_string(dest, g_clip != NULL ? g_clip : "");
-        }
+        rg_set_string(dest, g_clip != NULL ? g_clip : "");
         return;
     }
     if (strcmp(name, "clipboard_set") == 0) {

@@ -5,6 +5,26 @@ use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+/// Tree-walk frames are large. Windows main threads default to 1 MiB, which
+/// overflows before `MAX_CALL_DEPTH` can report `call stack overflow`.
+const INTERP_STACK: usize = 16 * 1024 * 1024;
+
+fn on_interp_stack<T, F>(f: F) -> T
+where
+    T: Send,
+    F: FnOnce() -> T + Send,
+{
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("rosegold-interp".into())
+            .stack_size(INTERP_STACK)
+            .spawn_scoped(scope, f)
+            .expect("spawn interpreter thread")
+            .join()
+            .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+    })
+}
+
 use regex::Regex;
 use rosegold_check::{Checker, FnRc};
 use rosegold_syntax::{Expr, ExprKind, FnDecl, Pat, Stmt, StmtKind};
@@ -311,7 +331,7 @@ impl Rng {
         if n <= 0 {
             return 0;
         }
-        // Low bits of an LCG cycle every 2^k steps. Java's Random.nextInt uses the high bits.
+        // Low bits of an LCG cycle every 2^k steps, so nextInt uses the high bits.
         let bits = (self.next_u64() >> 33) as u32;
         (bits % n as u32) as i32
     }
@@ -369,12 +389,12 @@ pub struct Interp {
 }
 
 pub fn run_source(source: &str, path: &str, argv: &[String]) -> Outcome {
-    run_source_mode(source, path, argv, false)
+    on_interp_stack(|| run_source_mode(source, path, argv, false))
 }
 
 /// Tree-walk execution used by VM parity tests. Bytecode is discarded after lowering.
 pub fn run_source_tree_walk(source: &str, path: &str, argv: &[String]) -> Outcome {
-    run_source_mode(source, path, argv, true)
+    on_interp_stack(|| run_source_mode(source, path, argv, true))
 }
 
 fn run_source_mode(source: &str, path: &str, argv: &[String], tree: bool) -> Outcome {
@@ -464,6 +484,10 @@ pub(crate) fn load_for_test(source: &str, path: &str) -> Result<Interp, String> 
 }
 
 pub fn test_source(source: &str, path: &str) -> Outcome {
+    on_interp_stack(|| test_source_on_stack(source, path))
+}
+
+fn test_source_on_stack(source: &str, path: &str) -> Outcome {
     let (program, parse_diags) = rosegold_syntax::parse_source(source, path);
     if let Some(d) = parse_diags.first() {
         let kind = if d.kind.is_empty() {
@@ -4622,7 +4646,7 @@ impl Interp {
                 }
                 "floor" => Ok(Value::Float(n.floor())),
                 "ceil" => Ok(Value::Float(n.ceil())),
-                _ => Ok(Value::Int(java_trunc_i64(n))),
+                _ => Ok(Value::Int(trunc_i64(n))),
             };
         }
         if name == "atan2" || name == "powf" {
@@ -4710,16 +4734,16 @@ impl Interp {
                 }
                 let s = need_str(0)?;
                 Ok(Value::String(if name == "upper" {
-                    java_upper(&s)
+                    upper_text(&s)
                 } else {
-                    java_lower(&s)
+                    lower_text(&s)
                 }))
             }
             "trim" => {
                 if args.len() != 1 {
                     return Err(self.runtime("str.trim takes 1 argument", line, col));
                 }
-                Ok(Value::String(java_trim(&need_str(0)?)))
+                Ok(Value::String(trim_text(&need_str(0)?)))
             }
             "slice" => {
                 if args.len() != 3 {
@@ -6304,7 +6328,7 @@ fn map_key(v: &Value, _line: u32, _col: u32) -> Result<String, String> {
     }
 }
 
-fn java_trunc_i64(n: f64) -> i64 {
+fn trunc_i64(n: f64) -> i64 {
     if n.is_nan() {
         return 0;
     }

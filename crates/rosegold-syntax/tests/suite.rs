@@ -3,30 +3,8 @@ use std::path::{Path, PathBuf};
 
 use rosegold_syntax::{parse_source, tokenize, Tok};
 
-fn java_root() -> Option<PathBuf> {
-    checkout("ROSEGOLD_JAVA", "RoseGoldJava")
-}
-
-fn checkout(env_key: &str, sibling: &str) -> Option<PathBuf> {
-    if let Ok(raw) = std::env::var(env_key) {
-        let path = PathBuf::from(raw);
-        if path.is_dir() {
-            return path.canonicalize().ok().or(Some(path));
-        }
-        eprintln!("skipping: {env_key} is not a directory: {}", path.display());
-        return None;
-    }
-    let sibling_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .join(sibling);
-    if sibling_path.is_dir() {
-        return sibling_path.canonicalize().ok().or(Some(sibling_path));
-    }
-    let windows = PathBuf::from(format!(r"C:\CODE\{sibling}"));
-    if windows.is_dir() {
-        return windows.canonicalize().ok().or(Some(windows));
-    }
-    None
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 fn read_expect(source: &str) -> String {
@@ -41,7 +19,7 @@ fn read_expect(source: &str) -> String {
     String::new()
 }
 
-/// Fail-file expects that the Java parser or lexer emits. Everything else in
+/// Fail-file expects that the parser or lexer emits. Everything else in
 /// the suite must parse with no diagnostics; the checker owns those messages.
 const PARSE_EXPECTS: &[&str] = &[
     "abstract cannot apply to data",
@@ -49,7 +27,7 @@ const PARSE_EXPECTS: &[&str] = &[
     "abstract cannot apply to function",
     "abstract cannot apply to struct",
     "data cannot declare signals",
-    "duplicate field",
+    "duplicate method",
     "integer literal too large",
     "conflicts with field",
     "@optional cannot apply to function",
@@ -59,10 +37,14 @@ const PARSE_EXPECTS: &[&str] = &[
     "unexpected character",
     "protected cannot apply to function",
     "protected cannot apply to struct field",
+    "expected ';'",
+    "unterminated string",
+    "@derive applies to a struct, data, or class",
+    "ffi language must be rust, c, cpp, or lua",
 ];
 
 fn is_parse_expect(expect: &str) -> bool {
-    PARSE_EXPECTS.iter().any(|needle| expect.contains(needle))
+    expect == "duplicate field" || PARSE_EXPECTS.iter().any(|needle| expect.contains(needle))
 }
 
 fn walk_rg(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -90,13 +72,8 @@ fn suite_files(root: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
-fn java_suite_parses() {
-    let Some(root) = java_root() else {
-        eprintln!(
-            "skipping java_suite_parses: RoseGoldJava checkout not found (set ROSEGOLD_JAVA)"
-        );
-        return;
-    };
+fn suite_parses() {
+    let root = repo_root();
     let mut problems = Vec::new();
     let mut parsed = 0usize;
     let mut parse_errors = 0usize;

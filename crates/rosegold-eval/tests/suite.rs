@@ -5,50 +5,29 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use rosegold_eval::{run_file, run_source, Outcome, Session};
 use rosegold_syntax::parse_source;
 
-fn java_root() -> Option<PathBuf> {
-    if let Ok(raw) = std::env::var("ROSEGOLD_JAVA") {
-        let path = PathBuf::from(raw);
-        if path.is_dir() {
-            return Some(path);
-        }
-        eprintln!(
-            "skipping: ROSEGOLD_JAVA is not a directory: {}",
-            path.display()
-        );
-        return None;
-    }
-    let sibling = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../RoseGoldJava");
-    if sibling.is_dir() {
-        return Some(sibling);
-    }
-    let windows = PathBuf::from(r"C:\CODE\RoseGoldJava");
-    if windows.is_dir() {
-        return Some(windows);
-    }
-    None
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 fn cwd_mutex() -> MutexGuard<'static, ()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(())).lock().unwrap()
+    LOCK.get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
 }
 
-fn cwd_lock() -> Option<MutexGuard<'static, ()>> {
+fn cwd_lock() -> MutexGuard<'static, ()> {
     let guard = cwd_mutex();
-    let Some(root) = java_root() else {
-        eprintln!("skipping: RoseGoldJava checkout not found (set ROSEGOLD_JAVA)");
-        return None;
-    };
+    let root = repo_root();
     std::env::set_current_dir(&root).unwrap_or_else(|err| {
         panic!("set cwd to {}: {err}", root.display());
     });
-    Some(guard)
+    guard
 }
 
-fn require_java() -> Option<(MutexGuard<'static, ()>, PathBuf)> {
-    let cwd = cwd_lock()?;
-    let root = java_root()?;
-    Some((cwd, root))
+fn require_repo() -> (MutexGuard<'static, ()>, PathBuf) {
+    let cwd = cwd_lock();
+    (cwd, repo_root())
 }
 
 fn walk_rg(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -83,9 +62,7 @@ fn show(path: &Path, result: &Outcome) -> String {
 
 #[test]
 fn pass_files_exit_zero() {
-    let Some((_cwd, root)) = require_java() else {
-        return;
-    };
+    let (_cwd, root) = require_repo();
     let root = root.join("tests/pass");
     let mut files = Vec::new();
     walk_rg(&root, &mut files);
@@ -114,7 +91,7 @@ fn pass_files_exit_zero() {
 }
 
 #[test]
-fn math_import_works_outside_the_java_tree() {
+fn math_import_works_outside_the_source_tree() {
     let path = "/__rg_no_stdlib__/mods/probe.rg";
     let source = r#"
 import math;
@@ -146,7 +123,7 @@ fn main(): Int {
 }
 
 #[test]
-fn str_and_collections_import_outside_the_java_tree() {
+fn str_and_collections_import_outside_the_source_tree() {
     let _cwd = cwd_mutex();
     let scratch = std::env::temp_dir();
     std::env::set_current_dir(&scratch).unwrap_or_else(|err| {
@@ -207,7 +184,7 @@ fn main(): Int {
 }
 
 #[test]
-fn helpers_import_outside_the_java_tree() {
+fn helpers_import_outside_the_source_tree() {
     let _cwd = cwd_mutex();
     let scratch = std::env::temp_dir();
     std::env::set_current_dir(&scratch).unwrap_or_else(|err| {
@@ -353,9 +330,7 @@ fn main(): Int {
 
 #[test]
 fn fail_files_contain_expect() {
-    let Some((_cwd, root)) = require_java() else {
-        return;
-    };
+    let (_cwd, root) = require_repo();
     let cases = [
         ("tests/fail/int_overflow_add.rg", "integer overflow"),
         ("tests/fail/int_overflow_div.rg", "integer overflow"),
@@ -378,10 +353,7 @@ fn fail_files_contain_expect() {
 }
 
 fn assert_out(rel: &str, argv: &[String], expected: &str) {
-    let Some(root) = java_root() else {
-        return;
-    };
-    let path = root.join(rel);
+    let path = repo_root().join(rel);
     let result = run_file(&path, argv);
     assert!(
         result.ok && result.exit_code == 0,
@@ -419,9 +391,7 @@ fn evaltest_stdout() {
     assert!(lambda.ok, "{}", lambda.message);
     assert_eq!(lambda.out, "8\n3\n3\n");
 
-    let Some((_cwd, root)) = require_java() else {
-        return;
-    };
+    let (_cwd, root) = require_repo();
     let file = |rel: &str| {
         let path = root.join(rel);
         vec![path.display().to_string()]
@@ -429,7 +399,7 @@ fn evaltest_stdout() {
     assert_out(
         "examples/hello.rg",
         &file("examples/hello.rg"),
-        "hello from RoseGold\n",
+        "5\n",
     );
     assert_out(
         "examples/control.rg",
@@ -508,9 +478,7 @@ fn evaltest_stdout() {
 
 #[test]
 fn stdlib_pass_files() {
-    let Some((_cwd, root)) = require_java() else {
-        return;
-    };
+    let (_cwd, root) = require_repo();
     let root = root.join("tests/pass");
     let mut files = Vec::new();
     walk_rg(&root, &mut files);
@@ -539,9 +507,7 @@ fn stdlib_pass_files() {
 
 #[test]
 fn examples_with_main_exit_zero() {
-    let Some((_cwd, root)) = require_java() else {
-        return;
-    };
+    let (_cwd, root) = require_repo();
     let root = root.join("examples");
     let mut files = Vec::new();
     walk_rg(&root, &mut files);
@@ -554,9 +520,14 @@ fn examples_with_main_exit_zero() {
             continue;
         }
         ran += 1;
-        // These call `Window.run` and block until the window closes, same as
-        // the Java Swing host. The automated suite does not sit on that loop.
+        // These call `Window.run` and block until the window closes.
+        // The automated suite does not sit on that loop.
         if text.contains(".run()") {
+            continue;
+        }
+        // FFI examples need the compiled native libraries from the ffi tests.
+        let shown = path.to_string_lossy().replace('\\', "/");
+        if shown.ends_with("/ffi/main.rg") {
             continue;
         }
         let arg = path.display().to_string();

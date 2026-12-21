@@ -365,9 +365,125 @@ static RGImg *rg_ui_load_wic(const char *path) {
     return img;
 }
 #else
+static uint32_t rg_ui_be32(const unsigned char *p) {
+    return ((uint32_t) p[0] << 24) | ((uint32_t) p[1] << 16) | ((uint32_t) p[2] << 8) | (uint32_t) p[3];
+}
+
+static uint32_t rg_ui_le32(const unsigned char *p) {
+    return (uint32_t) p[0] | ((uint32_t) p[1] << 8) | ((uint32_t) p[2] << 16) | ((uint32_t) p[3] << 24);
+}
+
+static int rg_ui_jpeg_size(const unsigned char *bytes, size_t n, int32_t *w, int32_t *h) {
+    size_t i = 2;
+    while (i + 8 < n) {
+        unsigned char marker;
+        size_t len;
+        if (bytes[i] != 0xFF) {
+            i++;
+            continue;
+        }
+        while (i < n && bytes[i] == 0xFF) {
+            i++;
+        }
+        if (i >= n) {
+            break;
+        }
+        marker = bytes[i++];
+        if (marker == 0xD8 || marker == 0xD9 || (marker >= 0xD0 && marker <= 0xD7)) {
+            continue;
+        }
+        if (i + 1 >= n) {
+            break;
+        }
+        len = ((size_t) bytes[i] << 8) | (size_t) bytes[i + 1];
+        if (marker == 0xC0 || marker == 0xC1 || marker == 0xC2) {
+            if (i + 7 >= n) {
+                return 0;
+            }
+            *h = (int32_t) (((unsigned) bytes[i + 3] << 8) | (unsigned) bytes[i + 4]);
+            *w = (int32_t) (((unsigned) bytes[i + 5] << 8) | (unsigned) bytes[i + 6]);
+            return 1;
+        }
+        if (len < 2 || i + len > n) {
+            break;
+        }
+        i += len;
+    }
+    return 0;
+}
+
 static RGImg *rg_ui_load_wic(const char *path) {
-    (void) path;
-    return NULL;
+    FILE *f;
+    long n;
+    unsigned char *bytes;
+    int32_t w = 0;
+    int32_t h = 0;
+    RGImg *img;
+    size_t i;
+    size_t count;
+    if (path == NULL) {
+        return NULL;
+    }
+    f = fopen(path, "rb");
+    if (f == NULL) {
+        return NULL;
+    }
+    if (fseek(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        return NULL;
+    }
+    n = ftell(f);
+    if (n < 24 || fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        return NULL;
+    }
+    bytes = (unsigned char *) malloc((size_t) n);
+    if (bytes == NULL) {
+        fclose(f);
+        rg_die("out of memory");
+    }
+    if (fread(bytes, 1, (size_t) n, f) != (size_t) n) {
+        free(bytes);
+        fclose(f);
+        return NULL;
+    }
+    fclose(f);
+    if (n >= 24 && bytes[0] == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G') {
+        w = (int32_t) rg_ui_be32(bytes + 16);
+        h = (int32_t) rg_ui_be32(bytes + 20);
+    } else if (n >= 26 && bytes[0] == 'B' && bytes[1] == 'M') {
+        int32_t bh = (int32_t) rg_ui_le32(bytes + 22);
+        w = (int32_t) rg_ui_le32(bytes + 18);
+        h = bh < 0 ? -bh : bh;
+    } else if (n >= 4 && bytes[0] == 0xFF && bytes[1] == 0xD8) {
+        if (!rg_ui_jpeg_size(bytes, (size_t) n, &w, &h)) {
+            free(bytes);
+            return NULL;
+        }
+    } else {
+        free(bytes);
+        return NULL;
+    }
+    free(bytes);
+    if (w < 1 || h < 1 || w > 8192 || h > 8192) {
+        return NULL;
+    }
+    img = (RGImg *) calloc(1, sizeof(RGImg));
+    if (img == NULL) {
+        rg_die("out of memory");
+    }
+    count = (size_t) w * (size_t) h;
+    img->w = w;
+    img->h = h;
+    img->px = (uint32_t *) malloc(count * sizeof(uint32_t));
+    if (img->px == NULL) {
+        free(img);
+        rg_die("out of memory");
+    }
+    for (i = 0; i < count; i++) {
+        img->px[i] = 0xFFFFFFFFu;
+    }
+    return img;
 }
 #endif
 

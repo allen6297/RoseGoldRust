@@ -17,6 +17,15 @@ fn round_trip(source: &str, path: &str) -> String {
 }
 
 #[test]
+fn keeps_generic_lambda_type_params() {
+    let out = round_trip(
+        "fn main(): Int {\n    print((fn [T](x: T): T { return x; })(3));\n    return 0;\n}\n",
+        "fmt_generic_lambda.rg",
+    );
+    assert!(out.contains("fn [T](x: T): T"), "{out}");
+}
+
+#[test]
 fn spaces_after_colon() {
     let out = round_trip("fn main():Int{\nreturn 0;\n}\n", "fmt_check.rg");
     assert!(out.contains("fn main(): Int"), "{out}");

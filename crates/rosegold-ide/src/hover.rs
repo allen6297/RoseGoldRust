@@ -791,13 +791,13 @@ fn strip_comment(t: &Token) -> String {
     } else if let Some(rest) = s.strip_prefix('#') {
         s = rest.to_string();
     }
-    java_trim(&s).to_string()
+    ascii_trim(&s).to_string()
 }
 
 fn trim_comment_block(s: &str) -> String {
     let mut kept = Vec::new();
     for line in s.split('\n') {
-        let trimmed = java_trim(line);
+        let trimmed = ascii_trim(line);
         if trimmed.is_empty() && kept.is_empty() {
             continue;
         }
@@ -809,7 +809,7 @@ fn trim_comment_block(s: &str) -> String {
     kept.join("\n")
 }
 
-fn java_trim(s: &str) -> &str {
+fn ascii_trim(s: &str) -> &str {
     let bytes = s.as_bytes();
     let mut i = 0usize;
     let mut j = bytes.len();
