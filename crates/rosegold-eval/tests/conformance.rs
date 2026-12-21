@@ -13,8 +13,8 @@ fn repo_root() -> PathBuf {
 }
 
 /// Fail files such as `call_stack_overflow.rg` recurse up to the interpreter
-/// limit. Cargo test threads have a smaller stack than the `rg` process, so
-/// run those files on a larger worker stack.
+/// limit. Keep a larger worker stack here as well, in case a caller skips the
+/// interpreter's own stack thread.
 fn run_fail_file(path: &Path, shown: &str) -> rosegold_eval::Outcome {
     let path = path.to_path_buf();
     let shown = shown.to_string();

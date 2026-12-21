@@ -219,6 +219,18 @@ fn ide_reads_stdin_one_line_at_a_time() {
 }
 
 #[test]
+fn call_stack_overflow_reports_without_crashing() {
+    let root = repo_root();
+    let (code, stdout, stderr) = rg(&root, &["run", "tests/fail/call_stack_overflow.rg"]);
+    let text = format!("{stdout}{stderr}");
+    assert_ne!(code, 0, "stdout={stdout} stderr={stderr}");
+    assert!(
+        text.contains("call stack overflow"),
+        "stdout={stdout} stderr={stderr}"
+    );
+}
+
+#[test]
 fn std_math_from_unrelated_cwd_via_exe_lookup() {
     let dir = temp("rg-exe-lookup");
     assert_std_math_from(&dir, &[("ROSEGOLD_HOME", None)]);
