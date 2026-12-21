@@ -570,6 +570,41 @@ fn llvm_case_variant_sibling_is_rejected() {
 }
 
 #[test]
+fn llvm_windows_trailing_space_dotdot_is_rejected() {
+    if !clang_available() {
+        eprintln!("skipping llvm_windows_trailing_space_dotdot_is_rejected: clang not on PATH");
+        return;
+    }
+    #[cfg(not(windows))]
+    {
+        eprintln!("skipping llvm_windows_trailing_space_dotdot_is_rejected: Unix keeps trailing spaces");
+        return;
+    }
+    #[cfg(windows)]
+    {
+        let root = std::env::temp_dir().join(format!("rg-llvm-win-dotdot-{}", std::process::id()));
+        let sandbox = root.join("sandbox");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&sandbox).unwrap();
+        fs::write(root.join("secret.txt"), "leaked").unwrap();
+        fs::write(
+            sandbox.join("escape.rg"),
+            "import io;\nfn main(): Int {\n    do {\n        print(try io.read_text(\".. /secret.txt\"));\n        print(\"leaked-read\");\n    } catch err {\n        print(\"blocked-read\");\n    }\n    do {\n        try io.write_text(\".. /pwned.txt\", \"nope\");\n        print(\"leaked-write\");\n    } catch err {\n        print(\"blocked-write\");\n    }\n    return 0;\n}\n",
+        )
+        .unwrap();
+        assert_parity_in(&sandbox, "escape.rg");
+        let (code, stdout, stderr) = rg_in(&sandbox, &["llvm", "--run", "escape.rg"]);
+        assert_eq!(code, 0, "stderr={stderr}");
+        assert_eq!(normalize_stdout(&stdout), "blocked-read\nblocked-write\n");
+        assert!(
+            !root.join("pwned.txt").exists(),
+            "write escaped the sandbox through a trailing-space parent component"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+}
+
+#[test]
 fn llvm_uncaught_runtime_error_keeps_message() {
     if !clang_available() {
         eprintln!("skipping llvm_uncaught_runtime_error_keeps_message: clang not on PATH");

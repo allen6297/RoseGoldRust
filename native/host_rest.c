@@ -204,22 +204,34 @@ static char *rg_norm_abs(const char *in) {
     for (tok = save; *tok != '\0';) {
         char *slash = strchr(tok, '/');
         size_t n = slash == NULL ? strlen(tok) : (size_t) (slash - tok);
-        if (n == 0 || (n == 1 && tok[0] == '.')) {
-            tok = slash == NULL ? tok + n : slash + 1;
+        char piece[RG_PATH_MAX];
+        if (n >= sizeof(piece)) {
+            rg_die("path too long");
+        }
+        memcpy(piece, tok, n);
+        piece[n] = '\0';
+#if defined(_WIN32)
+        /* CreateFile strips trailing spaces and dots from each component. */
+        while (n > 0 && (piece[n - 1] == ' ' || piece[n - 1] == '.')) {
+            piece[--n] = '\0';
+        }
+#endif
+        if (n == 0 || (n == 1 && piece[0] == '.')) {
+            tok = slash == NULL ? tok + strlen(tok) : slash + 1;
             continue;
         }
-        if (n == 2 && tok[0] == '.' && tok[1] == '.') {
+        if (n == 2 && piece[0] == '.' && piece[1] == '.') {
             if (nparts > 0) {
                 nparts--;
             }
-            tok = slash == NULL ? tok + n : slash + 1;
+            tok = slash == NULL ? tok + strlen(tok) : slash + 1;
             continue;
         }
         if (nparts >= 256) {
             rg_die("path too long");
         }
-        parts[nparts++] = rg_strndup(tok, n);
-        tok = slash == NULL ? tok + n : slash + 1;
+        parts[nparts++] = rg_strndup(piece, n);
+        tok = slash == NULL ? tok + strlen(tok) : slash + 1;
     }
     for (i = 0; i < nparts; i++) {
         if (out.n > 0 && out.s[out.n - 1] != '/') {
@@ -353,7 +365,8 @@ static char *rg_sandbox_path(const char *raw) {
         rg_fail(msg);
         return NULL;
     }
-    return canon;
+    free(canon);
+    return rg_strdup(resolved);
 }
 
 static int rg_file_exists(const char *path) {

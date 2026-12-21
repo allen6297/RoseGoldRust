@@ -5199,7 +5199,7 @@ impl Interp {
         if !within(&root_real, &resolved) {
             return Err(self.runtime(&format!("path outside sandbox '{raw}'"), line, col));
         }
-        Ok(canon)
+        Ok(resolved)
     }
 
     fn io_throw(&self, msg: &str, line: u32, col: u32) -> Halt {
@@ -6450,10 +6450,46 @@ fn normalize_abs(path: &Path) -> PathBuf {
             Component::ParentDir => {
                 out.pop();
             }
+            Component::Normal(name) => match windows_component(name) {
+                WindowsComponent::Skip => {}
+                WindowsComponent::Parent => {
+                    out.pop();
+                }
+                WindowsComponent::Name(part) => out.push(part),
+            },
             other => out.push(other.as_os_str()),
         }
     }
     out
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+enum WindowsComponent {
+    Skip,
+    Parent,
+    Name(std::ffi::OsString),
+}
+
+fn windows_component(name: &std::ffi::OsStr) -> WindowsComponent {
+    #[cfg(windows)]
+    {
+        let mut trimmed = name.to_string_lossy().into_owned();
+        // CreateFile strips trailing spaces and dots from each component.
+        while trimmed.ends_with(' ') || trimmed.ends_with('.') {
+            trimmed.pop();
+        }
+        if trimmed.is_empty() || trimmed == "." {
+            WindowsComponent::Skip
+        } else if trimmed == ".." {
+            WindowsComponent::Parent
+        } else {
+            WindowsComponent::Name(trimmed.into())
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        WindowsComponent::Name(name.to_os_string())
+    }
 }
 
 fn strip_verbatim(path: &Path) -> PathBuf {

@@ -650,3 +650,35 @@ fn io_sandbox_rejects_case_variant_sibling() {
         );
     }
 }
+
+#[test]
+fn io_sandbox_rejects_windows_trailing_space_dotdot() {
+    #[cfg(not(windows))]
+    {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        let _cwd = cwd_mutex();
+        let root = std::env::temp_dir().join(format!("rg-eval-win-dotdot-{}", std::process::id()));
+        let sandbox = root.join("sandbox");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&sandbox).unwrap();
+        fs::write(root.join("secret.txt"), "leaked").unwrap();
+        std::env::set_current_dir(&sandbox).unwrap();
+        let source = "import io;\nfn main(): Int {\n    do {\n        print(try io.read_text(\".. /secret.txt\"));\n        print(\"leaked-read\");\n    } catch err {\n        print(\"blocked-read\");\n    }\n    do {\n        try io.write_text(\".. /pwned.txt\", \"nope\");\n        print(\"leaked-write\");\n    } catch err {\n        print(\"blocked-write\");\n    }\n    return 0;\n}\n";
+        let result = run_source(source, "sandbox.rg", &["sandbox.rg".to_string()]);
+        let wrote = root.join("pwned.txt").exists();
+        let _ = std::env::set_current_dir(repo_root());
+        let _ = fs::remove_dir_all(&root);
+        assert!(result.ok, "{}", result.message);
+        assert_eq!(
+            result.out.replace("\r\n", "\n"),
+            "blocked-read\nblocked-write\n"
+        );
+        assert!(
+            !wrote,
+            "write escaped the sandbox through a trailing-space parent component"
+        );
+    }
+}
