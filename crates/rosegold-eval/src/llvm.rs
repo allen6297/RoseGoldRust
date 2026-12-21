@@ -431,6 +431,9 @@ fn emit_mode(checker: &Checker, test: bool, godot: bool) -> String {
         ir.push_str("  %e = trunc i64 %code to i32\n");
         ir.push_str("  ret i32 %e\n}\n");
     }
+    for (i, s) in strings.iter().enumerate() {
+        emit_string_global(&mut ir, i, s);
+    }
     dbg.emit(&mut ir);
     ir
 }
@@ -669,7 +672,7 @@ fn emit_inst(
                     inst.c
                 ));
             } else if !inst.module.is_empty() {
-                let name = mangle_mod(&inst.module, &inst.s);
+                let name = call_symbol(checker, &inst.module, &inst.s);
                 if callee_async(checker, &inst.module, &inst.s) {
                     ir.push_str(&format!(
                         "  call void @rg_spawn(ptr {dp}, ptr @{name}, ptr {bp}, i32 {})\n",
@@ -1099,7 +1102,25 @@ fn mark(start: &mut [bool], pc: i32) {
 fn may_throw(op: Op) -> bool {
     matches!(
         op,
-        Op::Call | Op::CallVal | Op::Method | Op::Await | Op::Super | Op::Extern
+        Op::Call
+            | Op::CallVal
+            | Op::Method
+            | Op::Await
+            | Op::Super
+            | Op::Extern
+            | Op::Bin
+            | Op::Unary
+            | Op::IndexGet
+            | Op::IndexSet
+            | Op::Member
+            | Op::Len
+            | Op::IterItems
+            | Op::Range
+            | Op::FieldSet
+            | Op::Static
+            | Op::MatchLit
+            | Op::MatchVar
+            | Op::Payload
     )
 }
 
@@ -1574,9 +1595,31 @@ fn is_async(checker: &Checker, name: &str) -> bool {
 
 fn callee_async(checker: &Checker, module: &str, name: &str) -> bool {
     if !module.is_empty() {
-        return module_fn(checker, module, name).is_some_and(|f| f.is_async);
+        if let Some(func) = module_fn(checker, module, name) {
+            return func.is_async;
+        }
+        return checker
+            .lookup_static(module, name)
+            .1
+            .is_some_and(|func| func.is_async);
     }
     is_async(checker, name)
+}
+
+fn call_symbol(checker: &Checker, module: &str, name: &str) -> String {
+    if module_fn(checker, module, name).is_some() {
+        return mangle_mod(module, name);
+    }
+    let (defined, static_fn) = checker.lookup_static(module, name);
+    if static_fn.is_some() {
+        let ty = if defined.is_empty() {
+            module
+        } else {
+            defined.as_str()
+        };
+        return mangle_method(ty, name);
+    }
+    mangle_mod(module, name)
 }
 
 fn is_enum_variant(checker: &Checker, name: &str) -> bool {
@@ -1851,17 +1894,53 @@ fn layouts(checker: &Checker) -> IndexMap<String, Vec<String>> {
         .collect()
 }
 
+fn intern_extern(func: &FnDecl, strings: &mut Vec<String>) {
+    if !func.is_extern() {
+        return;
+    }
+    intern(strings, &func.extern_lang);
+    intern(strings, &func.extern_lib);
+    intern(strings, &func.extern_symbol);
+    intern(strings, &func.param_types.join("|"));
+    intern(strings, &func.return_type);
+}
+
 fn intern_ffi(checker: &Checker, strings: &mut Vec<String>) {
     intern(strings, &checker.file);
     for func in compile::entry_fns(checker) {
-        if func.is_extern() {
-            intern(strings, &func.extern_lang);
-            intern(strings, &func.extern_lib);
-            intern(strings, &func.extern_symbol);
-            intern(strings, &func.param_types.join("|"));
-            intern(strings, &func.return_type);
+        intern_extern(&func, strings);
+    }
+    for func in checker.fns.borrow().values() {
+        intern_extern(func, strings);
+    }
+    for methods in checker.type_methods.borrow().values() {
+        for func in methods.values() {
+            intern_extern(func, strings);
         }
     }
+    for methods in checker.static_methods.borrow().values() {
+        for func in methods.values() {
+            intern_extern(func, strings);
+        }
+    }
+    let loaded = checker.loaded.borrow();
+    for module in loaded.values() {
+        let module = module.borrow();
+        for func in module
+            .fns
+            .values()
+            .chain(module.exports.values())
+            .chain(module.from_fns.values())
+        {
+            intern_extern(func, strings);
+        }
+        for group in module.ufcs_fns.values() {
+            for func in group {
+                intern_extern(func, strings);
+            }
+        }
+    }
+    drop(loaded);
     let types = checker.all_types.borrow();
     for (name, decl) in types.iter() {
         let decl = decl.borrow();
@@ -1917,7 +1996,9 @@ fn emit_ffi_tables(ir: &mut String, checker: &Checker, strings: &mut Vec<String>
 
 fn emit_ffi_init(ir: &mut String, checker: &Checker, strings: &mut Vec<String>) {
     let script = intern(strings, &checker.file);
-    ir.push_str(&format!("  call void @rg_ffi_set_script(ptr @str{script})\n"));
+    ir.push_str(&format!(
+        "  call void @rg_ffi_set_script(ptr @str{script})\n"
+    ));
     let types = checker.all_types.borrow();
     for (name, decl) in types.iter() {
         let decl = decl.borrow();
@@ -2061,6 +2142,11 @@ fn collect_strings(func: &BcFn, strings: &mut Vec<String>) {
                 intern(strings, &inst.module);
             }
         }
+        if inst.op == Op::Extern {
+            if let Some(func) = inst.proto.as_deref() {
+                intern_extern(func, strings);
+            }
+        }
         if inst.op == Op::LoadConst {
             if let Some(Const::Str(s)) = func.constants.get(inst.b as usize) {
                 intern(strings, s);
@@ -2195,16 +2281,33 @@ fn ident(name: &str) -> String {
         .collect()
 }
 
+fn mangle_atom(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else {
+            out.push('_');
+            out.push_str(&format!("{:02x}", c as u32));
+        }
+    }
+    if out.is_empty() {
+        "anon".to_string()
+    } else {
+        format!("{}_{}", name.len(), out)
+    }
+}
+
 fn mangle(name: &str) -> String {
     format!("rg_fn_{}", ident(name))
 }
 
 fn mangle_mod(module: &str, name: &str) -> String {
-    format!("rg_fn_{}_{}", ident(module), ident(name))
+    format!("rg_mod_{}_{}", mangle_atom(module), mangle_atom(name))
 }
 
 fn mangle_method(ty: &str, method: &str) -> String {
-    format!("rg_fn_{}_{}", ident(ty), ident(method))
+    format!("rg_meth_{}_{}", mangle_atom(ty), mangle_atom(method))
 }
 
 fn bin_op_id(op: &str) -> i32 {
@@ -3627,7 +3730,10 @@ pub fn open_godot(checker: &Checker, script: &Path, library: &Path, extra: &[Str
         };
     };
     let mut cmd = Command::new(&exe);
-    cmd.arg("--path").arg(&project).args(extra).current_dir(&project);
+    cmd.arg("--path")
+        .arg(&project)
+        .args(extra)
+        .current_dir(&project);
     let mut text = format!("{} --path {}\n", exe.display(), project.display());
     match cmd.output() {
         Ok(out) => {
@@ -3712,8 +3818,11 @@ fn write_godot_project(
             .map_err(|err| err.to_string())?;
         let dot = project.join(".godot");
         fs::create_dir_all(&dot).map_err(|err| err.to_string())?;
-        fs::write(dot.join("extension_list.cfg"), "res://rosegold.gdextension\n")
-            .map_err(|err| err.to_string())?;
+        fs::write(
+            dot.join("extension_list.cfg"),
+            "res://rosegold.gdextension\n",
+        )
+        .map_err(|err| err.to_string())?;
     }
     Ok(())
 }
@@ -3846,7 +3955,10 @@ fn build_rose_host() -> Result<PathBuf, String> {
     }
     fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
     let header = if let Some(compiler) = &compiler {
-        format!("#define ROSEGOLD_RG_PATH \"{}\"\n", c_path_literal(compiler))
+        format!(
+            "#define ROSEGOLD_RG_PATH \"{}\"\n",
+            c_path_literal(compiler)
+        )
     } else {
         "/* RoseGold compiler was not found beside this build */\n".to_string()
     };
@@ -3930,7 +4042,10 @@ pub fn launch_godot_project(project: &Path, extra: &[String]) -> Native {
         };
     };
     let mut cmd = Command::new(&exe);
-    cmd.arg("--path").arg(project).args(extra).current_dir(project);
+    cmd.arg("--path")
+        .arg(project)
+        .args(extra)
+        .current_dir(project);
     let mut text = format!("{} --path {}\n", exe.display(), project.display());
     match cmd.output() {
         Ok(out) => {
@@ -4285,7 +4400,7 @@ fn run_cache() -> Result<PathBuf, String> {
 
 #[cfg(test)]
 mod godot_emit_test {
-    use super::emit_godot;
+    use super::{emit_godot, mangle_method};
 
     #[test]
     fn tiny_script_emits_godot_constructor() {
@@ -4381,7 +4496,10 @@ class Probe extends Area2D {
             ir.contains("connect_once"),
             "signal await was not lowered to connect_once"
         );
-        assert!(ir.contains("define void @rg_fn_Probe__ready("));
+        assert!(ir.contains(&format!(
+            "define void @{}(",
+            mangle_method("Probe", "_ready")
+        )));
         let compiled = super::super::compile::attach(&checker);
         let mut found = None;
         for code in compiled.values().flatten() {
@@ -4430,10 +4548,17 @@ class Player extends Node2D {
         let (checker, diags) = rosegold_check::check_owned(program, source, &path, true);
         assert!(diags.iter().all(|d| d.severity != "error"), "{diags:?}");
         let ir = emit_godot(&checker);
-        let at = ir.find("define void @rg_fn_Player__ready").unwrap();
+        let at = ir
+            .find(&format!(
+                "define void @{}(",
+                mangle_method("Player", "_ready")
+            ))
+            .unwrap();
         let end = ir[at..].find("\n}\n").unwrap();
         let body = &ir[at..at + end];
-        let call = body.find("call void @rg_call_method(").expect("method call");
+        let call = body
+            .find("call void @rg_call_method(")
+            .expect("method call");
         assert!(
             body[..call].contains("call void @rg_set_bool("),
             "missing default bool before {body}"

@@ -5193,6 +5193,12 @@ impl Interp {
         if !within(&root, &canon) {
             return Err(self.runtime(&format!("path outside sandbox '{raw}'"), line, col));
         }
+        let root_real = canonicalize_existing(&root).unwrap_or_else(|| root.clone());
+        let resolved = resolve_sandbox_target(&canon)
+            .ok_or_else(|| self.runtime(&format!("path outside sandbox '{raw}'"), line, col))?;
+        if !within(&root_real, &resolved) {
+            return Err(self.runtime(&format!("path outside sandbox '{raw}'"), line, col));
+        }
         Ok(canon)
     }
 
@@ -6450,9 +6456,51 @@ fn normalize_abs(path: &Path) -> PathBuf {
     out
 }
 
+fn strip_verbatim(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        if let Some(unc) = rest.strip_prefix(r"UNC\") {
+            return PathBuf::from(format!(r"\\{unc}"));
+        }
+        return PathBuf::from(rest);
+    }
+    path.to_path_buf()
+}
+
+fn canonicalize_existing(path: &Path) -> Option<PathBuf> {
+    fs::canonicalize(path)
+        .ok()
+        .map(|p| normalize_abs(&strip_verbatim(&p)))
+}
+
+fn resolve_sandbox_target(path: &Path) -> Option<PathBuf> {
+    if path.symlink_metadata().is_ok() {
+        return canonicalize_existing(path);
+    }
+    let mut ancestor = path.to_path_buf();
+    let mut rest = Vec::new();
+    loop {
+        let name = ancestor.file_name()?.to_os_string();
+        rest.push(name);
+        if !ancestor.pop() {
+            return None;
+        }
+        if ancestor.symlink_metadata().is_ok() {
+            let mut resolved = canonicalize_existing(&ancestor)?;
+            for part in rest.iter().rev() {
+                resolved.push(part);
+            }
+            return Some(normalize_abs(&resolved));
+        }
+        if ancestor.as_os_str().is_empty() {
+            return None;
+        }
+    }
+}
+
 fn within(root: &Path, canon: &Path) -> bool {
-    let r = path_key(root);
-    let c = path_key(canon);
+    let r = path_key(&strip_verbatim(root));
+    let c = path_key(&strip_verbatim(canon));
     if c == r {
         return true;
     }

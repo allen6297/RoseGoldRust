@@ -300,6 +300,16 @@ static void rg_die(const char *msg) {
     exit(1);
 }
 
+static int g_thrown;
+static int g_runtime_throw;
+static RGValue g_exc;
+
+void rg_throw(RGValue *v);
+int32_t rg_has_throw(void);
+void rg_catch(RGValue *dest);
+void rg_check_uncaught(void);
+static void rg_fail(const char *msg);
+
 static RGArray *rg_alloc_array(int32_t n);
 static void rg_set_array(RGValue *dest, RGArray *arr);
 
@@ -397,6 +407,51 @@ static char *rg_strdup(const char *s) {
     return out;
 }
 
+void rg_throw(RGValue *v) {
+    if (v == NULL) {
+        return;
+    }
+    g_thrown = 1;
+    g_runtime_throw = 0;
+    rg_copy(&g_exc, v);
+}
+
+static void rg_fail(const char *msg) {
+    RGValue err;
+    if (g_thrown) {
+        return;
+    }
+    rg_set_string(&err, rg_strdup(msg != NULL ? msg : "runtime error"));
+    g_thrown = 1;
+    g_runtime_throw = 1;
+    rg_copy(&g_exc, &err);
+}
+
+int32_t rg_has_throw(void) {
+    return g_thrown;
+}
+
+void rg_catch(RGValue *dest) {
+    rg_copy(dest, &g_exc);
+    g_thrown = 0;
+    g_runtime_throw = 0;
+    rg_set_void(&g_exc);
+}
+
+void rg_check_uncaught(void) {
+    const char *msg;
+    if (!g_thrown) {
+        return;
+    }
+    msg = g_exc.kind == RG_STRING && g_exc.p != NULL ? g_exc.p : "uncaught throw";
+    if (g_runtime_throw) {
+        fprintf(stderr, "%s\n", msg);
+    } else {
+        fprintf(stderr, "uncaught throw: %s\n", msg);
+    }
+    exit(1);
+}
+
 static char *rg_strndup(const char *s, size_t n) {
     char *out;
     if (s == NULL) {
@@ -483,7 +538,8 @@ static void rg_map_put(RGMap *m, const char *key, const RGValue *val) {
 
 static const char *rg_method_key(const RGValue *v, char *buf, size_t n) {
     if (v == NULL) {
-        rg_die("map key must be String");
+        rg_fail("map key must be String");
+        return "";
     }
     if (v->kind == RG_STRING) {
         return v->p != NULL ? v->p : "";
@@ -495,7 +551,7 @@ static const char *rg_method_key(const RGValue *v, char *buf, size_t n) {
     if (v->kind == RG_BOOL) {
         return v->i ? "true" : "false";
     }
-    rg_die("map key must be String");
+    rg_fail("map key must be String");
     return "";
 }
 
@@ -532,8 +588,9 @@ static RGArray *rg_array_push(RGArray *arr, const RGValue *v) {
 }
 
 static void rg_key_missing(const char *key) {
-    fprintf(stderr, "key '%s' not found\n", key != NULL ? key : "");
-    exit(1);
+    char msg[512];
+    snprintf(msg, sizeof(msg), "key '%s' not found", key != NULL ? key : "");
+    rg_fail(msg);
 }
 
 static RGArray *rg_alloc_array(int32_t n) {
@@ -570,8 +627,9 @@ static void rg_set_array(RGValue *dest, RGArray *arr) {
 }
 
 static void rg_index_oob(int64_t i) {
-    fprintf(stderr, "index %lld out of bounds\n", (long long) i);
-    exit(1);
+    char msg[64];
+    snprintf(msg, sizeof(msg), "index %lld out of bounds", (long long) i);
+    rg_fail(msg);
 }
 
 static double rg_f64(const RGValue *v) {
@@ -585,6 +643,222 @@ static double rg_f64(const RGValue *v) {
 
 static int rg_numeric(const RGValue *v) {
     return v != NULL && (v->kind == RG_INT || v->kind == RG_FLOAT);
+}
+
+static int rg_utf8_next(const unsigned char **p, const unsigned char *end, uint32_t *cp) {
+    unsigned char c;
+    uint32_t u;
+    int n;
+    int i;
+    if (*p >= end) {
+        return 0;
+    }
+    c = **p;
+    if (c < 0x80) {
+        *cp = c;
+        *p += 1;
+        return 1;
+    }
+    if ((c & 0xE0) == 0xC0) {
+        u = c & 0x1F;
+        n = 1;
+    } else if ((c & 0xF0) == 0xE0) {
+        u = c & 0x0F;
+        n = 2;
+    } else if ((c & 0xF8) == 0xF0) {
+        u = c & 0x07;
+        n = 3;
+    } else {
+        *cp = 0xFFFD;
+        *p += 1;
+        return 1;
+    }
+    if (*p + n >= end) {
+        *cp = 0xFFFD;
+        *p += 1;
+        return 1;
+    }
+    for (i = 1; i <= n; i++) {
+        unsigned char cc = (*p)[i];
+        if ((cc & 0xC0) != 0x80) {
+            *cp = 0xFFFD;
+            *p += 1;
+            return 1;
+        }
+        u = (u << 6) | (cc & 0x3F);
+    }
+    *p += n + 1;
+    *cp = u;
+    return 1;
+}
+
+static uint16_t *rg_utf16_units(const char *s, size_t *nunits) {
+    const unsigned char *p;
+    const unsigned char *end;
+    size_t cap = 8;
+    size_t n = 0;
+    uint16_t *units;
+    uint32_t cp;
+    if (s == NULL) {
+        s = "";
+    }
+    units = (uint16_t *) malloc(cap * sizeof(uint16_t));
+    if (units == NULL) {
+        rg_die("out of memory");
+    }
+    p = (const unsigned char *) s;
+    end = p + strlen(s);
+    while (rg_utf8_next(&p, end, &cp)) {
+        if (n + 2 > cap) {
+            uint16_t *grown;
+            cap *= 2;
+            grown = (uint16_t *) realloc(units, cap * sizeof(uint16_t));
+            if (grown == NULL) {
+                free(units);
+                rg_die("out of memory");
+            }
+            units = grown;
+        }
+        if (cp <= 0xFFFF) {
+            units[n++] = (uint16_t) cp;
+        } else {
+            cp -= 0x10000;
+            units[n++] = (uint16_t) (0xD800 + (cp >> 10));
+            units[n++] = (uint16_t) (0xDC00 + (cp & 0x3FF));
+        }
+    }
+    *nunits = n;
+    return units;
+}
+
+static int64_t rg_utf16_len(const char *s) {
+    size_t n = 0;
+    uint16_t *units = rg_utf16_units(s, &n);
+    free(units);
+    return (int64_t) n;
+}
+
+static size_t rg_utf16_encode_unit(uint16_t u, char *out) {
+    if (u >= 0xD800 && u <= 0xDFFF) {
+        out[0] = (char) 0xEF;
+        out[1] = (char) 0xBF;
+        out[2] = (char) 0xBD;
+        return 3;
+    }
+    if (u <= 0x7F) {
+        out[0] = (char) u;
+        return 1;
+    }
+    if (u <= 0x7FF) {
+        out[0] = (char) (0xC0 | (u >> 6));
+        out[1] = (char) (0x80 | (u & 0x3F));
+        return 2;
+    }
+    out[0] = (char) (0xE0 | (u >> 12));
+    out[1] = (char) (0x80 | ((u >> 6) & 0x3F));
+    out[2] = (char) (0x80 | (u & 0x3F));
+    return 3;
+}
+
+static char *rg_utf16_from_units(const uint16_t *units, size_t n) {
+    size_t i = 0;
+    size_t len = 0;
+    char *out;
+    char tmp[4];
+    while (i < n) {
+        uint16_t u = units[i];
+        if (u >= 0xD800 && u <= 0xDBFF && i + 1 < n && units[i + 1] >= 0xDC00 && units[i + 1] <= 0xDFFF) {
+            len += 4;
+            i += 2;
+        } else {
+            len += rg_utf16_encode_unit(u, tmp);
+            i += 1;
+        }
+    }
+    out = (char *) malloc(len + 1);
+    if (out == NULL) {
+        rg_die("out of memory");
+    }
+    i = 0;
+    len = 0;
+    while (i < n) {
+        uint16_t u = units[i];
+        if (u >= 0xD800 && u <= 0xDBFF && i + 1 < n && units[i + 1] >= 0xDC00 && units[i + 1] <= 0xDFFF) {
+            uint32_t cp = 0x10000 + (((uint32_t) (u - 0xD800) << 10) | (uint32_t) (units[i + 1] - 0xDC00));
+            out[len++] = (char) (0xF0 | (cp >> 18));
+            out[len++] = (char) (0x80 | ((cp >> 12) & 0x3F));
+            out[len++] = (char) (0x80 | ((cp >> 6) & 0x3F));
+            out[len++] = (char) (0x80 | (cp & 0x3F));
+            i += 2;
+        } else {
+            len += rg_utf16_encode_unit(u, out + len);
+            i += 1;
+        }
+    }
+    out[len] = '\0';
+    return out;
+}
+
+static char *rg_utf16_index_char(const char *s, int64_t index) {
+    size_t n = 0;
+    uint16_t *units = rg_utf16_units(s, &n);
+    char *out;
+    if (index < 0 || (uint64_t) index >= n) {
+        free(units);
+        return NULL;
+    }
+    out = rg_utf16_from_units(&units[(size_t) index], 1);
+    free(units);
+    return out;
+}
+
+static char *rg_utf16_slice(const char *s, int64_t start, int64_t end) {
+    size_t n = 0;
+    uint16_t *units = rg_utf16_units(s, &n);
+    int64_t len = (int64_t) n;
+    char *out;
+    if (start < 0) {
+        start = 0;
+    }
+    if (start > len) {
+        start = len;
+    }
+    if (end < 0) {
+        end = 0;
+    }
+    if (end > len) {
+        end = len;
+    }
+    if (end < start) {
+        end = start;
+    }
+    out = rg_utf16_from_units(units + start, (size_t) (end - start));
+    free(units);
+    return out;
+}
+
+static int64_t rg_utf16_find(const char *hay, const char *needle) {
+    const char *hit;
+    const unsigned char *p;
+    const unsigned char *end;
+    uint32_t cp;
+    int64_t n = 0;
+    if (hay == NULL) {
+        hay = "";
+    }
+    if (needle == NULL) {
+        needle = "";
+    }
+    hit = strstr(hay, needle);
+    if (hit == NULL) {
+        return -1;
+    }
+    p = (const unsigned char *) hay;
+    end = (const unsigned char *) hit;
+    while (p < end && rg_utf8_next(&p, end, &cp)) {
+        n += cp > 0xFFFF ? 2 : 1;
+    }
+    return n;
 }
 
 static int rg_num_eq(double a, double b) {
@@ -825,7 +1099,8 @@ static void rg_num_text(const RGValue *v, char *buf, size_t n) {
 
 void rg_bin(RGValue *dest, const RGValue *a, const RGValue *b, int32_t op) {
     if (dest == NULL || a == NULL || b == NULL) {
-        rg_die("operands must be numbers");
+        rg_fail("operands must be numbers");
+        return;
     }
     if (op == RG_BIN_ADD && ((a->kind == RG_STRING && (b->kind == RG_STRING || b->kind == RG_INT || b->kind == RG_FLOAT))
             || ((a->kind == RG_INT || a->kind == RG_FLOAT) && b->kind == RG_STRING))) {
@@ -868,7 +1143,8 @@ void rg_bin(RGValue *dest, const RGValue *a, const RGValue *b, int32_t op) {
         if (g_godot_eval != NULL && g_godot_eval(op, 0, a, b, dest)) {
             return;
         }
-        rg_die("operands must be numbers");
+        rg_fail("operands must be numbers");
+        return;
     }
     int both_int = a->kind == RG_INT && b->kind == RG_INT;
     if (both_int) {
@@ -878,37 +1154,44 @@ void rg_bin(RGValue *dest, const RGValue *a, const RGValue *b, int32_t op) {
         switch (op) {
             case RG_BIN_ADD:
                 if (__builtin_add_overflow(x, y, &z)) {
-                    rg_die("integer overflow");
+                    rg_fail("integer overflow");
+                    return;
                 }
                 rg_set_int(dest, z);
                 return;
             case RG_BIN_SUB:
                 if (__builtin_sub_overflow(x, y, &z)) {
-                    rg_die("integer overflow");
+                    rg_fail("integer overflow");
+                    return;
                 }
                 rg_set_int(dest, z);
                 return;
             case RG_BIN_MUL:
                 if (__builtin_mul_overflow(x, y, &z)) {
-                    rg_die("integer overflow");
+                    rg_fail("integer overflow");
+                    return;
                 }
                 rg_set_int(dest, z);
                 return;
             case RG_BIN_DIV:
                 if (y == 0) {
-                    rg_die("division by zero");
+                    rg_fail("division by zero");
+                    return;
                 }
                 if (x == INT64_MIN && y == -1) {
-                    rg_die("integer overflow");
+                    rg_fail("integer overflow");
+                    return;
                 }
                 rg_set_int(dest, x / y);
                 return;
             case RG_BIN_MOD:
                 if (y == 0) {
-                    rg_die("modulo by zero");
+                    rg_fail("modulo by zero");
+                    return;
                 }
                 if (x == INT64_MIN && y == -1) {
-                    rg_die("integer overflow");
+                    rg_fail("integer overflow");
+                    return;
                 }
                 rg_set_int(dest, x % y);
                 return;
@@ -926,13 +1209,15 @@ void rg_bin(RGValue *dest, const RGValue *a, const RGValue *b, int32_t op) {
                 return;
             case RG_BIN_SHL:
                 if (y < 0 || y >= 64) {
-                    rg_die("shift out of range");
+                    rg_fail("shift out of range");
+                    return;
                 }
                 rg_set_int(dest, (int64_t) ((uint64_t) x << (uint64_t) y));
                 return;
             case RG_BIN_SHR:
                 if (y < 0 || y >= 64) {
-                    rg_die("shift out of range");
+                    rg_fail("shift out of range");
+                    return;
                 }
                 rg_set_int(dest, x >> y);
                 return;
@@ -946,11 +1231,13 @@ void rg_bin(RGValue *dest, const RGValue *a, const RGValue *b, int32_t op) {
                 rg_set_int(dest, x | y);
                 return;
             default:
-                rg_die("unknown operator");
+                rg_fail("unknown operator");
+                return;
         }
     }
     if (op == RG_BIN_SHL || op == RG_BIN_SHR || op == RG_BIN_BIT_AND || op == RG_BIN_BIT_XOR || op == RG_BIN_BIT_OR) {
-        rg_die("bitwise operators need Int");
+        rg_fail("bitwise operators need Int");
+        return;
     }
     double x = rg_f64(a);
     double y = rg_f64(b);
@@ -966,13 +1253,15 @@ void rg_bin(RGValue *dest, const RGValue *a, const RGValue *b, int32_t op) {
             return;
         case RG_BIN_DIV:
             if (y == 0.0) {
-                rg_die("division by zero");
+                rg_fail("division by zero");
+                return;
             }
             rg_set_float(dest, x / y);
             return;
         case RG_BIN_MOD:
             if (y == 0.0) {
-                rg_die("modulo by zero");
+                rg_fail("modulo by zero");
+                return;
             }
             rg_set_float(dest, fmod(x, y));
             return;
@@ -989,13 +1278,15 @@ void rg_bin(RGValue *dest, const RGValue *a, const RGValue *b, int32_t op) {
             rg_set_bool(dest, x >= y);
             return;
         default:
-            rg_die("unknown operator");
+            rg_fail("unknown operator");
+            return;
     }
 }
 
 void rg_unary(RGValue *dest, const RGValue *src, int32_t op) {
     if (dest == NULL || src == NULL) {
-        rg_die("unary '-' expects a number");
+        rg_fail("unary '-' expects a number");
+        return;
     }
     if (op == RG_UN_NEG) {
         if (src->kind == RG_FLOAT) {
@@ -1006,17 +1297,20 @@ void rg_unary(RGValue *dest, const RGValue *src, int32_t op) {
             if (g_godot_eval != NULL && g_godot_eval(op, 1, src, NULL, dest)) {
                 return;
             }
-            rg_die("unary '-' expects a number");
+            rg_fail("unary '-' expects a number");
+            return;
         }
         if (src->i == INT64_MIN) {
-            rg_die("integer overflow");
+            rg_fail("integer overflow");
+            return;
         }
         rg_set_int(dest, -src->i);
         return;
     }
     if (op == RG_UN_BIT_NOT) {
         if (src->kind != RG_INT) {
-            rg_die("bitwise not needs Int");
+            rg_fail("bitwise not needs Int");
+            return;
         }
         rg_set_int(dest, ~src->i);
         return;
@@ -1043,10 +1337,12 @@ void rg_range(RGValue *dest, const RGValue *start, const RGValue *end, int32_t i
         return;
     }
     if (start == NULL || start->kind != RG_INT) {
-        rg_die("range start must be Int");
+        rg_fail("range start must be Int");
+        return;
     }
     if (end == NULL || end->kind != RG_INT) {
-        rg_die("range end must be Int");
+        rg_fail("range end must be Int");
+        return;
     }
     RGRange *r = (RGRange *) malloc(sizeof(RGRange));
     if (r == NULL) {
@@ -1065,76 +1361,83 @@ void rg_index_get(RGValue *dest, const RGValue *obj, const RGValue *idx) {
     }
     if (obj != NULL && obj->kind == RG_MAP) {
         if (idx == NULL || idx->kind != RG_STRING) {
-            rg_die("map key must be String");
+            rg_fail("map key must be String");
+            return;
         }
         const char *key = idx->p != NULL ? idx->p : "";
         RGMap *m = rg_as_map(obj);
         int32_t i = rg_map_find(m, key);
         if (i < 0) {
             rg_key_missing(key);
+            return;
         }
         rg_copy(dest, &m->entries[i].value);
         return;
     }
     if (obj != NULL && obj->kind == RG_ARRAY) {
         if (idx == NULL || idx->kind != RG_INT) {
-            rg_die("index must be Int");
+            rg_fail("index must be Int");
+            return;
         }
         if (idx->i < 0) {
             rg_index_oob(idx->i);
+            return;
         }
         RGArray *arr = rg_as_array(obj);
         if (arr == NULL || idx->i >= arr->len) {
             rg_index_oob(idx->i);
+            return;
         }
         rg_copy(dest, &arr->items[(int32_t) idx->i]);
         return;
     }
     if (obj != NULL && obj->kind == RG_STRING) {
+        char *ch;
         if (idx == NULL || idx->kind != RG_INT) {
-            rg_die("index must be Int");
+            rg_fail("index must be Int");
+            return;
         }
         if (idx->i < 0) {
             rg_index_oob(idx->i);
+            return;
         }
-        const char *s = obj->p != NULL ? obj->p : "";
-        size_t n = strlen(s);
-        if ((uint64_t) idx->i >= n) {
-            rg_index_oob(idx->i);
-        }
-        char *ch = (char *) malloc(2);
+        ch = rg_utf16_index_char(obj->p != NULL ? obj->p : "", idx->i);
         if (ch == NULL) {
-            rg_die("out of memory");
+            rg_index_oob(idx->i);
+            return;
         }
-        ch[0] = s[(size_t) idx->i];
-        ch[1] = '\0';
         rg_set_string(dest, ch);
         return;
     }
-    rg_die("cannot index value");
+    rg_fail("cannot index value");
 }
 
 void rg_index_set(RGValue *obj, const RGValue *idx, const RGValue *value) {
     if (obj != NULL && obj->kind == RG_MAP) {
         RGMap *m = rg_as_map(obj);
         if (m == NULL) {
-            rg_die("cannot assign to value");
+            rg_fail("cannot assign to value");
+            return;
         }
         if (idx == NULL || idx->kind != RG_STRING) {
-            rg_die("map key must be String");
+            rg_fail("map key must be String");
+            return;
         }
         rg_map_put(m, idx->p != NULL ? idx->p : "", value);
         return;
     }
     if (obj == NULL || obj->kind != RG_ARRAY) {
-        rg_die("cannot assign to value");
+        rg_fail("cannot assign to value");
+        return;
     }
     RGArray *arr = rg_as_array(obj);
     if (arr == NULL) {
-        rg_die("cannot assign to value");
+        rg_fail("cannot assign to value");
+        return;
     }
     if (idx == NULL || idx->kind != RG_INT || idx->i < 0 || idx->i >= arr->len) {
         rg_index_oob(idx != NULL && idx->kind == RG_INT ? idx->i : -1);
+        return;
     }
     rg_copy(&arr->items[(int32_t) idx->i], value);
 }
@@ -1165,20 +1468,20 @@ void rg_iter_items(RGValue *dest, const RGValue *iter) {
     }
     if (iter != NULL && iter->kind == RG_STRING) {
         const char *s = iter->p != NULL ? iter->p : "";
-        size_t n = strlen(s);
+        size_t n = 0;
+        uint16_t *units = rg_utf16_units(s, &n);
+        RGArray *arr;
+        size_t i;
         if (n > RG_MAX_RANGE) {
-            rg_die("range too large");
+            free(units);
+            rg_fail("range too large");
+            return;
         }
-        RGArray *arr = rg_alloc_array((int32_t) n);
-        for (size_t i = 0; i < n; i++) {
-            char *ch = (char *) malloc(2);
-            if (ch == NULL) {
-                rg_die("out of memory");
-            }
-            ch[0] = s[i];
-            ch[1] = '\0';
-            rg_set_string(&arr->items[i], ch);
+        arr = rg_alloc_array((int32_t) n);
+        for (i = 0; i < n; i++) {
+            rg_set_string(&arr->items[i], rg_utf16_from_units(&units[i], 1));
         }
+        free(units);
         rg_set_array(dest, arr);
         return;
     }
@@ -1188,7 +1491,8 @@ void rg_iter_items(RGValue *dest, const RGValue *iter) {
             return;
         }
         if (iter->i > RG_MAX_RANGE) {
-            rg_die("range too large");
+            rg_fail("range too large");
+            return;
         }
         int32_t n = (int32_t) iter->i;
         RGArray *arr = rg_alloc_array(n);
@@ -1201,14 +1505,16 @@ void rg_iter_items(RGValue *dest, const RGValue *iter) {
     if (iter != NULL && iter->kind == RG_RANGE) {
         RGRange *r = rg_as_range(iter);
         if (r == NULL) {
-            rg_die("cannot iterate over value");
+            rg_fail("cannot iterate over value");
+            return;
         }
         int32_t n = 0;
         if (r->inclusive) {
             for (int64_t x = iter->i; x <= r->end; x++) {
                 n++;
                 if (n > RG_MAX_RANGE) {
-                    rg_die("range too large");
+                    rg_fail("range too large");
+                    return;
                 }
                 if (x == INT64_MAX) {
                     break;
@@ -1218,7 +1524,8 @@ void rg_iter_items(RGValue *dest, const RGValue *iter) {
             for (int64_t x = iter->i; x < r->end; x++) {
                 n++;
                 if (n > RG_MAX_RANGE) {
-                    rg_die("range too large");
+                    rg_fail("range too large");
+                    return;
                 }
             }
         }
@@ -1239,7 +1546,7 @@ void rg_iter_items(RGValue *dest, const RGValue *iter) {
         rg_set_array(dest, arr);
         return;
     }
-    rg_die("cannot iterate over value");
+    rg_fail("cannot iterate over value");
 }
 
 void rg_map_key_at(RGValue *dest, const RGValue *map, int32_t index) {
@@ -1266,7 +1573,7 @@ void rg_len(RGValue *dest, const RGValue *src) {
     }
     if (src != NULL && src->kind == RG_STRING) {
         const char *s = src->p != NULL ? src->p : "";
-        rg_set_int(dest, (int64_t) strlen(s));
+        rg_set_int(dest, rg_utf16_len(s));
         return;
     }
     if (src != NULL && src->kind == RG_MAP) {
@@ -1274,7 +1581,7 @@ void rg_len(RGValue *dest, const RGValue *src) {
         rg_set_int(dest, m == NULL ? 0 : m->len);
         return;
     }
-    rg_die("len expects Array, String, or Map");
+    rg_fail("len expects Array, String, or Map");
 }
 
 void rg_assert(RGValue *dest, RGValue *args, int32_t argc) {
@@ -1305,14 +1612,16 @@ void rg_map(RGValue *dest, RGValue *base, int32_t argc) {
         return;
     }
     if (argc < 0 || argc % 2 != 0) {
-        rg_die("invalid map literal");
+        rg_fail("invalid map literal");
+        return;
     }
     RGMap *m = rg_alloc_map(argc / 2);
     for (int32_t i = 0; i < argc; i += 2) {
         RGValue *key = base != NULL ? &base[i] : NULL;
         RGValue *val = base != NULL ? &base[i + 1] : NULL;
         if (key == NULL || key->kind != RG_STRING) {
-            rg_die("map key must be String");
+            rg_fail("map key must be String");
+            return;
         }
         rg_map_put(m, key->p != NULL ? key->p : "", val);
     }
@@ -1324,13 +1633,15 @@ void rg_method(RGValue *dest, RGValue *base, int32_t argc, int32_t op) {
         return;
     }
     if (base == NULL || argc < 1) {
-        rg_die("can only call a function");
+        rg_fail("can only call a function");
+        return;
     }
     RGValue *recv = &base[0];
     int32_t nargs = argc - 1;
     if (op == RG_M_LEN) {
         if (nargs != 0) {
-            rg_die("len takes 0 arguments");
+            rg_fail("len takes 0 arguments");
+            return;
         }
         rg_len(dest, recv);
         return;
@@ -1339,10 +1650,12 @@ void rg_method(RGValue *dest, RGValue *base, int32_t argc, int32_t op) {
         RGArray *arr = rg_as_array(recv);
         if (op == RG_M_PUSH) {
             if (nargs != 1) {
-                rg_die("Array.push takes 1 argument");
+                rg_fail("Array.push takes 1 argument");
+                return;
             }
             if (arr == NULL) {
-                rg_die("cannot push on array");
+                rg_fail("cannot push on array");
+                return;
             }
             arr = rg_array_reserve(arr, arr->len + 1);
             rg_copy(&arr->items[arr->len], &base[1]);
@@ -1352,25 +1665,30 @@ void rg_method(RGValue *dest, RGValue *base, int32_t argc, int32_t op) {
         }
         if (op == RG_M_POP) {
             if (nargs != 0) {
-                rg_die("Array.pop takes 0 arguments");
+                rg_fail("Array.pop takes 0 arguments");
+                return;
             }
             if (arr == NULL || arr->len <= 0) {
-                rg_die("pop from empty array");
+                rg_fail("pop from empty array");
+                return;
             }
             arr->len--;
             rg_copy(dest, &arr->items[arr->len]);
             return;
         }
-        rg_die("Array has no method");
+        rg_fail("Array has no method");
+        return;
     }
     if (recv->kind == RG_MAP) {
         RGMap *m = rg_as_map(recv);
         if (m == NULL) {
-            rg_die("cannot call method on value");
+            rg_fail("cannot call method on value");
+            return;
         }
         if (op == RG_M_HAS) {
             if (nargs != 1) {
-                rg_die("Map.has takes 1 argument");
+                rg_fail("Map.has takes 1 argument");
+                return;
             }
             char buf[64];
             const char *key = rg_method_key(&base[1], buf, sizeof(buf));
@@ -1379,7 +1697,8 @@ void rg_method(RGValue *dest, RGValue *base, int32_t argc, int32_t op) {
         }
         if (op == RG_M_KEYS) {
             if (nargs != 0) {
-                rg_die("Map.keys takes 0 arguments");
+                rg_fail("Map.keys takes 0 arguments");
+                return;
             }
             RGArray *arr = rg_alloc_array(m->len);
             for (int32_t i = 0; i < m->len; i++) {
@@ -1390,13 +1709,15 @@ void rg_method(RGValue *dest, RGValue *base, int32_t argc, int32_t op) {
         }
         if (op == RG_M_REMOVE) {
             if (nargs != 1) {
-                rg_die("Map.remove takes 1 argument");
+                rg_fail("Map.remove takes 1 argument");
+                return;
             }
             char buf[64];
             const char *key = rg_method_key(&base[1], buf, sizeof(buf));
             int32_t i = rg_map_find(m, key);
             if (i < 0) {
                 rg_key_missing(key);
+                return;
             }
             rg_copy(dest, &m->entries[i].value);
             free(m->entries[i].key);
@@ -1408,7 +1729,8 @@ void rg_method(RGValue *dest, RGValue *base, int32_t argc, int32_t op) {
         }
         if (op == RG_M_INSERT) {
             if (nargs != 2) {
-                rg_die("Map.insert takes 2 arguments");
+                rg_fail("Map.insert takes 2 arguments");
+                return;
             }
             char buf[64];
             const char *key = rg_method_key(&base[1], buf, sizeof(buf));
@@ -1416,12 +1738,15 @@ void rg_method(RGValue *dest, RGValue *base, int32_t argc, int32_t op) {
             rg_set_void(dest);
             return;
         }
-        rg_die("Map has no method");
+        rg_fail("Map has no method");
+        return;
     }
     if (recv->kind == RG_STRING) {
-        rg_die("String has no method");
+        rg_fail("String has no method");
+        return;
     }
-    rg_die("cannot call method on value");
+    rg_fail("cannot call method on value");
+    return;
 }
 
 static int32_t rg_struct_find(const RGStruct *s, const char *name) {
@@ -1861,7 +2186,8 @@ void rg_member(RGValue *dest, const RGValue *obj, const char *name) {
     }
     RGStruct *s = rg_as_struct(obj);
     if (s == NULL) {
-        rg_die("cannot read field on value");
+        rg_fail("cannot read field on value");
+        return;
     }
     if (s->object_id != 0 && !rg_local_field(s->name, name)) {
         RGSignal *live = rg_struct_signal(s, name);
@@ -1889,8 +2215,11 @@ void rg_member(RGValue *dest, const RGValue *obj, const char *name) {
         dest->p = (const char *) sig;
         return;
     }
-    fprintf(stderr, "struct %s has no field '%s'\n", s->name != NULL ? s->name : "", name);
-    exit(1);
+    {
+        char msg[512];
+        snprintf(msg, sizeof(msg), "struct %s has no field '%s'", s->name != NULL ? s->name : "", name);
+        rg_fail(msg);
+    }
 }
 
 void rg_field_set(RGValue *obj, const char *name, const RGValue *val) {
@@ -1904,7 +2233,8 @@ void rg_field_set(RGValue *obj, const char *name, const RGValue *val) {
     }
     s = rg_as_struct(obj);
     if (s == NULL) {
-        rg_die("cannot assign field on value");
+        rg_fail("cannot assign field on value");
+        return;
     }
     if (s->object_id != 0 && !rg_local_field(s->name, name)) {
         rg_prop_write_value(s->object_id, name, val);
@@ -1915,12 +2245,20 @@ void rg_field_set(RGValue *obj, const char *name, const RGValue *val) {
     }
     int32_t i = rg_struct_find(s, name);
     if (i < 0) {
-        fprintf(stderr, "struct %s has no field '%s'\n", s->name != NULL ? s->name : "", name);
-        exit(1);
+        {
+            char msg[512];
+            snprintf(msg, sizeof(msg), "struct %s has no field '%s'", s->name != NULL ? s->name : "", name);
+            rg_fail(msg);
+            return;
+        }
     }
     if (s->is_data) {
-        fprintf(stderr, "cannot assign to data field '%s'\n", name);
-        exit(1);
+        {
+            char msg[512];
+            snprintf(msg, sizeof(msg), "cannot assign to data field '%s'", name);
+            rg_fail(msg);
+            return;
+        }
     }
     rg_copy(&s->values[i], val);
     rg_prop_write_struct(s);
@@ -2041,7 +2379,8 @@ static RGFn rg_lookup_method(const char *type, const char *method) {
 
 static void rg_invoke_method(RGValue *dest, RGValue *base, int32_t argc, RGMethodReg *hit) {
     if (hit == NULL || hit->fn == NULL) {
-        rg_die("cannot call method on value");
+        rg_fail("cannot call method on value");
+        return;
     }
     if (hit->is_async) {
         rg_spawn(dest, hit->fn, base, argc);
@@ -2074,10 +2413,12 @@ static int32_t rg_engine_signal(RGValue *dest, RGValue *base, int32_t argc, cons
     id = s->values[id_at].i;
     if (strcmp(name, "connect") == 0) {
         if (argc != 2) {
-            rg_die("signal connect takes 1 argument");
+            rg_fail("signal connect takes 1 argument");
+            return 0;
         }
         if (rg_as_fn(&base[1]) == NULL) {
-            rg_die("signal connect expects a function");
+            rg_fail("signal connect expects a function");
+            return 0;
         }
         g_godot_signal(id, sig_name, RG_GODOT_CONNECT, &base[1], 1);
         rg_set_void(dest);
@@ -2085,10 +2426,12 @@ static int32_t rg_engine_signal(RGValue *dest, RGValue *base, int32_t argc, cons
     }
     if (strcmp(name, "connect_once") == 0) {
         if (argc != 2) {
-            rg_die("signal connect takes 1 argument");
+            rg_fail("signal connect takes 1 argument");
+            return 0;
         }
         if (rg_as_fn(&base[1]) == NULL) {
-            rg_die("signal connect expects a function");
+            rg_fail("signal connect expects a function");
+            return 0;
         }
         g_godot_signal(id, sig_name, RG_GODOT_CONNECT_ONCE, &base[1], 1);
         rg_set_void(dest);
@@ -2096,10 +2439,12 @@ static int32_t rg_engine_signal(RGValue *dest, RGValue *base, int32_t argc, cons
     }
     if (strcmp(name, "disconnect") == 0) {
         if (argc != 2) {
-            rg_die("signal disconnect takes 1 argument");
+            rg_fail("signal disconnect takes 1 argument");
+            return 0;
         }
         if (rg_as_fn(&base[1]) == NULL) {
-            rg_die("signal disconnect expects a function");
+            rg_fail("signal disconnect expects a function");
+            return 0;
         }
         g_godot_signal(id, sig_name, RG_GODOT_DISCONNECT, &base[1], 1);
         rg_set_void(dest);
@@ -2110,9 +2455,12 @@ static int32_t rg_engine_signal(RGValue *dest, RGValue *base, int32_t argc, cons
         rg_set_void(dest);
         return 1;
     }
-    fprintf(stderr, "signal has no method '%s'\n", name);
-    exit(1);
-    return 1;
+    {
+        char msg[512];
+        snprintf(msg, sizeof(msg), "signal has no method '%s'", name);
+        rg_fail(msg);
+        return 1;
+    }
 }
 
 void rg_call_method(RGValue *dest, RGValue *base, int32_t argc, const char *name) {
@@ -2120,7 +2468,8 @@ void rg_call_method(RGValue *dest, RGValue *base, int32_t argc, const char *name
         return;
     }
     if (base == NULL || argc < 1) {
-        rg_die("can only call a function");
+        rg_fail("can only call a function");
+        return;
     }
     if (name == NULL) {
         name = "";
@@ -2131,14 +2480,16 @@ void rg_call_method(RGValue *dest, RGValue *base, int32_t argc, const char *name
             g_godot_fn(recv, name, argc > 1 ? &base[1] : NULL, argc > 1 ? argc - 1 : 0, dest);
             return;
         }
-        rg_die("cannot call method on value");
+        rg_fail("cannot call method on value");
+        return;
     }
     if (recv->kind == RG_OBJECT) {
         if (g_godot_call != NULL && recv->i != 0) {
             g_godot_call(recv->i, name, argc > 1 ? &base[1] : NULL, argc > 1 ? argc - 1 : 0, dest);
             return;
         }
-        rg_die("cannot call method on value");
+        rg_fail("cannot call method on value");
+        return;
     }
     if (recv->kind == RG_SIGNAL) {
         rg_signal_method(dest, base, argc, name);
@@ -2146,10 +2497,12 @@ void rg_call_method(RGValue *dest, RGValue *base, int32_t argc, const char *name
     }
     if (recv->kind == RG_FUTURE) {
         if (strcmp(name, "cancel") != 0) {
-            rg_die("Future has no method");
+            rg_fail("Future has no method");
+            return;
         }
         if (argc != 1) {
-            rg_die("Future.cancel takes 0 arguments");
+            rg_fail("Future.cancel takes 0 arguments");
+            return;
         }
         rg_future_cancel(rg_as_future(recv));
         rg_set_void(dest);
@@ -2170,8 +2523,12 @@ void rg_call_method(RGValue *dest, RGValue *base, int32_t argc, const char *name
                 g_godot_call(s->object_id, name, argc > 1 ? &base[1] : NULL, argc > 1 ? argc - 1 : 0, dest);
                 return;
             }
-            fprintf(stderr, "struct %s has no method '%s'\n", type, name);
-            exit(1);
+            {
+                char msg[512];
+                snprintf(msg, sizeof(msg), "struct %s has no method '%s'", type, name);
+                rg_fail(msg);
+                return;
+            }
         }
         rg_invoke_method(dest, base, argc, hit);
         return;
@@ -2203,8 +2560,12 @@ void rg_call_method(RGValue *dest, RGValue *base, int32_t argc, const char *name
         const char *type = en != NULL && en->type != NULL ? en->type : "";
         RGMethodReg *hit = rg_lookup_method_reg(type, name);
         if (hit == NULL) {
-            fprintf(stderr, "enum %s has no method '%s'\n", type, name);
-            exit(1);
+            {
+                char msg[512];
+                snprintf(msg, sizeof(msg), "enum %s has no method '%s'", type, name);
+                rg_fail(msg);
+                return;
+            }
         }
         rg_invoke_method(dest, base, argc, hit);
         return;
@@ -2213,7 +2574,8 @@ void rg_call_method(RGValue *dest, RGValue *base, int32_t argc, const char *name
         rg_make_enum(dest, recv->p, name, argc > 1 ? &base[1] : NULL, argc - 1);
         return;
     }
-    rg_die("cannot call method on value");
+    rg_fail("cannot call method on value");
+    return;
 }
 
 void rg_enum_type(RGValue *dest, const char *name) {
@@ -2274,12 +2636,20 @@ static void rg_make_enum(RGValue *dest, const char *type, const char *variant, R
     }
     RGEnumReg *reg = rg_lookup_enum(type, variant);
     if (reg != NULL && argc != reg->arity) {
-        fprintf(stderr, "%s.%s takes %d argument(s)\n", type, variant, (int) reg->arity);
-        exit(1);
+        {
+            char msg[512];
+            snprintf(msg, sizeof(msg), "%s.%s takes %d argument(s)", type, variant, (int) reg->arity);
+            rg_fail(msg);
+            return;
+        }
     }
     if (reg == NULL && (argc != 0 || g_nenums > 0)) {
-        fprintf(stderr, "enum %s has no variant '%s'\n", type, variant);
-        exit(1);
+        {
+            char msg[512];
+            snprintf(msg, sizeof(msg), "enum %s has no variant '%s'", type, variant);
+            rg_fail(msg);
+            return;
+        }
     }
     RGEnum *en = (RGEnum *) malloc(sizeof(RGEnum));
     if (en == NULL) {
@@ -2340,7 +2710,8 @@ void rg_match_var(RGValue *dest, const RGValue *value, const char *name) {
     }
     RGEnum *en = rg_as_enum(value);
     if (en == NULL) {
-        rg_die("match pattern does not match value");
+        rg_fail("match pattern does not match value");
+        return;
     }
     if (name == NULL) {
         name = "";
@@ -2358,7 +2729,8 @@ void rg_payload(RGValue *dest, const RGValue *value, int32_t index, const char *
     RGValue *payload = en == NULL ? NULL : en->payload;
     if (field != NULL && field[0] != '\0') {
         if (en == NULL) {
-            rg_die("undefined enum");
+            rg_fail("undefined enum");
+            return;
         }
         int32_t idx = -1;
         if (en->fields != NULL) {
@@ -2371,9 +2743,13 @@ void rg_payload(RGValue *dest, const RGValue *value, int32_t index, const char *
             }
         }
         if (idx < 0) {
-            fprintf(stderr, "%s.%s has no field '%s'\n", en->type != NULL ? en->type : "",
-                    en->variant != NULL ? en->variant : "", field);
-            exit(1);
+            {
+                char msg[512];
+                snprintf(msg, sizeof(msg), "%s.%s has no field '%s'", en->type != NULL ? en->type : "",
+                        en->variant != NULL ? en->variant : "", field);
+                rg_fail(msg);
+                return;
+            }
         }
         rg_copy(dest, &payload[idx]);
         return;
@@ -2481,17 +2857,23 @@ void rg_call_val(RGValue *dest, RGValue *base, int32_t argc) {
         return;
     }
     if (base == NULL || argc < 1) {
-        rg_die("can only call a function");
+        rg_fail("can only call a function");
+        return;
     }
     RGFnVal *f = rg_as_fn(&base[0]);
     if (f == NULL || f->fn == NULL) {
-        rg_die("can only call a function");
+        rg_fail("can only call a function");
+        return;
     }
     int32_t nargs = argc - 1;
     int32_t take = f->arity < 0 ? nargs : f->arity;
     if (f->arity >= 0 && nargs != f->arity) {
-        fprintf(stderr, "<fn> takes %d argument(s)\n", (int) f->arity);
-        exit(1);
+        {
+            char msg[128];
+            snprintf(msg, sizeof(msg), "<fn> takes %d argument(s)", (int) f->arity);
+            rg_fail(msg);
+            return;
+        }
     }
     int32_t total = take + f->ncaps;
     RGValue *frame = NULL;
@@ -2511,33 +2893,6 @@ void rg_call_val(RGValue *dest, RGValue *base, int32_t argc) {
     free(frame);
 }
 
-static int g_thrown;
-static RGValue g_exc;
-
-void rg_throw(RGValue *v) {
-    g_thrown = 1;
-    rg_copy(&g_exc, v);
-}
-
-int32_t rg_has_throw(void) {
-    return g_thrown;
-}
-
-void rg_catch(RGValue *dest) {
-    rg_copy(dest, &g_exc);
-    g_thrown = 0;
-    rg_set_void(&g_exc);
-}
-
-void rg_check_uncaught(void) {
-    const char *msg;
-    if (!g_thrown) {
-        return;
-    }
-    msg = g_exc.kind == RG_STRING && g_exc.p != NULL ? g_exc.p : "uncaught throw";
-    fprintf(stderr, "uncaught throw: %s\n", msg);
-    exit(1);
-}
 
 static RGFuture *rg_as_future(const RGValue *v) {
     if (v == NULL || v->kind != RG_FUTURE || v->p == NULL) {
@@ -2812,7 +3167,8 @@ void rg_spawn(RGValue *dest, void (*fn)(RGValue *, RGValue *, int32_t), RGValue 
     RGTask *t;
     int32_t i;
     if (dest == NULL || fn == NULL) {
-        rg_die("invalid spawn");
+        rg_fail("invalid spawn");
+        return;
     }
     fut = (RGFuture *) malloc(sizeof(RGFuture));
     if (fut == NULL) {
@@ -2878,7 +3234,8 @@ static void rg_deadlock(void) {
 void rg_await(RGValue *dest, const RGValue *src) {
     RGFuture *f = rg_as_future(src);
     if (f == NULL) {
-        rg_die("can only await a Future");
+        rg_fail("can only await a Future");
+        return;
     }
     while (f->state == RG_FUT_PENDING) {
         if (!rg_pump_once(1)) {
@@ -3052,7 +3409,8 @@ static void rg_signal_emit_now(RGSignal *sig, RGValue *args, int32_t argc) {
         return;
     }
     if (g_emit_depth >= 64) {
-        rg_die("signal emit nested too deeply");
+        rg_fail("signal emit nested too deeply");
+        return;
     }
     n = sig->nlisten;
     copied = NULL;
@@ -3173,17 +3531,21 @@ static void rg_signal_method(RGValue *dest, RGValue *base, int32_t argc, const c
     RGSignal *sig = rg_as_signal(&base[0]);
     int32_t nargs = argc - 1;
     if (sig == NULL) {
-        rg_die("can only call signal methods on a signal");
+        rg_fail("can only call signal methods on a signal");
+        return;
     }
     if (strcmp(name, "connect") == 0) {
         if (nargs != 1) {
-            rg_die("signal connect takes 1 argument");
+            rg_fail("signal connect takes 1 argument");
+            return;
         }
         if (rg_as_fn(&base[1]) == NULL) {
-            rg_die("signal connect expects a function");
+            rg_fail("signal connect expects a function");
+            return;
         }
         if (rg_as_fn(&base[1])->arity >= 0 && rg_as_fn(&base[1])->arity != sig->arity) {
-            rg_die("signal connect expected different arity");
+            rg_fail("signal connect expected different arity");
+            return;
         }
         if (g_godot_signal != NULL && sig->object_id != 0) {
             g_godot_signal(sig->object_id, sig->name, RG_GODOT_CONNECT, &base[1], 1);
@@ -3196,13 +3558,16 @@ static void rg_signal_method(RGValue *dest, RGValue *base, int32_t argc, const c
     }
     if (strcmp(name, "connect_once") == 0) {
         if (nargs != 1) {
-            rg_die("signal connect takes 1 argument");
+            rg_fail("signal connect takes 1 argument");
+            return;
         }
         if (rg_as_fn(&base[1]) == NULL) {
-            rg_die("signal connect expects a function");
+            rg_fail("signal connect expects a function");
+            return;
         }
         if (rg_as_fn(&base[1])->arity >= 0 && rg_as_fn(&base[1])->arity != sig->arity) {
-            rg_die("signal connect expected different arity");
+            rg_fail("signal connect expected different arity");
+            return;
         }
         if (g_godot_signal != NULL && sig->object_id != 0) {
             g_godot_signal(sig->object_id, sig->name, RG_GODOT_CONNECT_ONCE, &base[1], 1);
@@ -3215,10 +3580,12 @@ static void rg_signal_method(RGValue *dest, RGValue *base, int32_t argc, const c
     }
     if (strcmp(name, "disconnect") == 0) {
         if (nargs != 1) {
-            rg_die("signal disconnect takes 1 argument");
+            rg_fail("signal disconnect takes 1 argument");
+            return;
         }
         if (rg_as_fn(&base[1]) == NULL) {
-            rg_die("signal disconnect expects a function");
+            rg_fail("signal disconnect expects a function");
+            return;
         }
         if (g_godot_signal != NULL && sig->object_id != 0) {
             g_godot_signal(sig->object_id, sig->name, RG_GODOT_DISCONNECT, &base[1], 1);
@@ -3231,7 +3598,8 @@ static void rg_signal_method(RGValue *dest, RGValue *base, int32_t argc, const c
     }
     if (strcmp(name, "emit") == 0 || strcmp(name, "emit_deferred") == 0) {
         if (nargs != sig->arity) {
-            rg_die("signal emit arity mismatch");
+            rg_fail("signal emit arity mismatch");
+            return;
         }
         if (g_godot_signal != NULL && sig->object_id != 0) {
             g_godot_signal(sig->object_id, sig->name, RG_GODOT_EMIT,
@@ -3272,8 +3640,11 @@ static void rg_signal_method(RGValue *dest, RGValue *base, int32_t argc, const c
         rg_set_void(dest);
         return;
     }
-    fprintf(stderr, "signal '%s' has no method '%s'\n", sig->name != NULL ? sig->name : "", name);
-    exit(1);
+    {
+        char msg[512];
+        snprintf(msg, sizeof(msg), "signal '%s' has no method '%s'", sig->name != NULL ? sig->name : "", name);
+        rg_fail(msg);
+    }
 }
 
 void rg_flush_deferred(void) {
@@ -3282,7 +3653,8 @@ void rg_flush_deferred(void) {
         RGDeferred *batch;
         RGDeferred *item;
         if (++waves > 64) {
-            rg_die("deferred emit nested too deeply");
+            rg_fail("deferred emit nested too deeply");
+            return;
         }
         batch = g_deferred_head;
         g_deferred_head = NULL;
@@ -3332,15 +3704,18 @@ static void rg_host_future_join(RGValue *dest, RGValue *args, int32_t argc, int3
     RGJoin *j;
     int32_t i;
     if (argc != 1) {
-        rg_die("Future join takes 1 argument");
+        rg_fail("Future join takes 1 argument");
+        return;
     }
     arr = rg_as_array(args);
     if (arr == NULL) {
-        rg_die("Future join expects Array of Future");
+        rg_fail("Future join expects Array of Future");
+        return;
     }
     for (i = 0; i < arr->len; i++) {
         if (rg_as_future(&arr->items[i]) == NULL) {
-            rg_die("Future join expects Array of Future");
+            rg_fail("Future join expects Array of Future");
+            return;
         }
     }
     if (arr->len == 0) {
@@ -3396,21 +3771,24 @@ static int32_t rg_ui_alive_id(int64_t id) {
 
 static int64_t rg_ui_int(RGValue *args, int32_t i, int32_t argc) {
     if (args == NULL || i < 0 || i >= argc || args[i].kind != RG_INT) {
-        rg_die("__ui expects Int");
+        rg_fail("__ui expects Int");
+        return 0;
     }
     return args[i].i;
 }
 
 static const char *rg_ui_str(RGValue *args, int32_t i, int32_t argc) {
     if (args == NULL || i < 0 || i >= argc || args[i].kind != RG_STRING) {
-        rg_die("__ui expects String");
+        rg_fail("__ui expects String");
+        return "";
     }
     return args[i].p != NULL ? args[i].p : "";
 }
 
 static int32_t rg_ui_bool(RGValue *args, int32_t i, int32_t argc) {
     if (args == NULL || i < 0 || i >= argc || args[i].kind != RG_BOOL) {
-        rg_die("__ui expects Bool");
+        rg_fail("__ui expects Bool");
+        return 0;
     }
     return args[i].i != 0;
 }
@@ -3437,16 +3815,20 @@ static uint32_t rg_rand32(void) {
 
 static const char *rg_arg_str(RGValue *args, int32_t i, int32_t argc, const char *who) {
     if (args == NULL || i < 0 || i >= argc || args[i].kind != RG_STRING) {
-        fprintf(stderr, "%s expects String\n", who);
-        exit(1);
+        char msg[256];
+        snprintf(msg, sizeof(msg), "%s expects String", who != NULL ? who : "value");
+        rg_fail(msg);
+        return "";
     }
     return args[i].p != NULL ? args[i].p : "";
 }
 
 static int64_t rg_arg_int(RGValue *args, int32_t i, int32_t argc, const char *who) {
     if (args == NULL || i < 0 || i >= argc || args[i].kind != RG_INT) {
-        fprintf(stderr, "%s expects Int\n", who);
-        exit(1);
+        char msg[256];
+        snprintf(msg, sizeof(msg), "%s expects Int", who != NULL ? who : "value");
+        rg_fail(msg);
+        return 0;
     }
     return args[i].i;
 }
@@ -3524,14 +3906,17 @@ static void rg_checks_call(RGValue *dest, const char *name, RGValue *args, int32
     if (strcmp(name, "eq") == 0 || strcmp(name, "neq") == 0) {
         int32_t same;
         if (argc != 2) {
-            rg_die("checks.eq takes 2 argument(s)");
+            rg_fail("checks.eq takes 2 argument(s)");
+            return;
         }
         if (!rg_numeric(&args[0]) || !rg_numeric(&args[1])) {
-            rg_die("checks.eq expects numbers");
+            rg_fail("checks.eq expects numbers");
+            return;
         }
         same = rg_eq(&args[0], &args[1]);
         if (strcmp(name, "eq") == 0 ? !same : same) {
-            rg_die("assertion failed");
+            rg_fail("assertion failed");
+            return;
         }
         rg_set_void(dest);
         return;
@@ -3540,33 +3925,39 @@ static void rg_checks_call(RGValue *dest, const char *name, RGValue *args, int32
         const char *a;
         const char *b;
         if (argc != 2) {
-            rg_die("checks.eq_string takes 2 argument(s)");
+            rg_fail("checks.eq_string takes 2 argument(s)");
+            return;
         }
         a = rg_arg_str(args, 0, argc, "checks.eq_string");
         b = rg_arg_str(args, 1, argc, "checks.eq_string");
         if (strcmp(a, b) != 0) {
-            rg_die("assertion failed");
+            rg_fail("assertion failed");
+            return;
         }
         rg_set_void(dest);
         return;
     }
     if (strcmp(name, "that") == 0 || strcmp(name, "truthy") == 0) {
         if (argc != 1) {
-            rg_die("checks.that takes 1 argument(s)");
+            rg_fail("checks.that takes 1 argument(s)");
+            return;
         }
         if (!rg_truthy(&args[0])) {
-            rg_die("assertion failed");
+            rg_fail("assertion failed");
+            return;
         }
         rg_set_void(dest);
         return;
     }
-    rg_die("unknown function checks");
+    rg_fail("unknown function checks");
+    return;
 }
 
 static void rg_process_call(RGValue *dest, const char *name, RGValue *args, int32_t argc) {
     if (strcmp(name, "argc") == 0 || strcmp(name, "argv_len") == 0) {
         if (argc != 0) {
-            rg_die("process.argc takes 0 arguments");
+            rg_fail("process.argc takes 0 arguments");
+            return;
         }
         rg_set_int(dest, g_argc);
         return;
@@ -3574,16 +3965,19 @@ static void rg_process_call(RGValue *dest, const char *name, RGValue *args, int3
     if (strcmp(name, "argv") == 0) {
         int64_t i;
         if (argc != 1 || args == NULL || args[0].kind != RG_INT) {
-            rg_die("argv index must be Int");
+            rg_fail("argv index must be Int");
+            return;
         }
         i = args[0].i;
         if (i < 0 || i >= g_argc || g_argv == NULL) {
-            rg_die("argv index out of range");
+            rg_fail("argv index out of range");
+            return;
         }
         rg_set_string(dest, g_argv[i] != NULL ? g_argv[i] : "");
         return;
     }
-    rg_die("unknown function process");
+    rg_fail("unknown function process");
+    return;
 }
 
 static void rg_math_call(RGValue *dest, const char *name, RGValue *args, int32_t argc) {
@@ -3594,7 +3988,8 @@ static void rg_math_call(RGValue *dest, const char *name, RGValue *args, int32_t
         uint64_t b;
         uint64_t e;
         if (argc != 2) {
-            rg_die("__math.pow takes 2 arguments");
+            rg_fail("__math.pow takes 2 arguments");
+            return;
         }
         base = rg_arg_int(args, 0, argc, "__math.pow");
         exp = rg_arg_int(args, 1, argc, "__math.pow");
@@ -3620,11 +4015,13 @@ static void rg_math_call(RGValue *dest, const char *name, RGValue *args, int32_t
     if (strcmp(name, "rand_int") == 0) {
         int64_t n;
         if (argc != 1) {
-            rg_die("__math.rand_int takes 1 argument");
+            rg_fail("__math.rand_int takes 1 argument");
+            return;
         }
         n = rg_arg_int(args, 0, argc, "__math.rand_int");
         if (n <= 0) {
-            rg_die("__math.rand_int expects n > 0");
+            rg_fail("__math.rand_int expects n > 0");
+            return;
         }
         if (n > INT_MAX) {
             n = INT_MAX;
@@ -3634,14 +4031,16 @@ static void rg_math_call(RGValue *dest, const char *name, RGValue *args, int32_t
     }
     if (strcmp(name, "random") == 0) {
         if (argc != 0) {
-            rg_die("__math.random takes 0 arguments");
+            rg_fail("__math.random takes 0 arguments");
+            return;
         }
         rg_set_float(dest, (double) rg_rand32() / 4294967296.0);
         return;
     }
     if (strcmp(name, "to_float") == 0) {
         if (argc != 1) {
-            rg_die("__math.to_float takes 1 argument");
+            rg_fail("__math.to_float takes 1 argument");
+            return;
         }
         rg_set_float(dest, (double) rg_arg_int(args, 0, argc, "__math.to_float"));
         return;
@@ -3650,10 +4049,12 @@ static void rg_math_call(RGValue *dest, const char *name, RGValue *args, int32_t
             || strcmp(name, "floor") == 0 || strcmp(name, "ceil") == 0 || strcmp(name, "to_int") == 0) {
         double n;
         if (argc != 1) {
-            rg_die("__math expects 1 argument");
+            rg_fail("__math expects 1 argument");
+            return;
         }
         if (!rg_numeric(&args[0])) {
-            rg_die("__math expects Float");
+            rg_fail("__math expects Float");
+            return;
         }
         n = rg_f64(&args[0]);
         if (strcmp(name, "sin") == 0) {
@@ -3666,7 +4067,8 @@ static void rg_math_call(RGValue *dest, const char *name, RGValue *args, int32_t
         }
         if (strcmp(name, "sqrt") == 0) {
             if (n < 0.0) {
-                rg_die("__math.sqrt expects n >= 0");
+                rg_fail("__math.sqrt expects n >= 0");
+                return;
             }
             rg_set_float(dest, sqrt(n));
             return;
@@ -3686,10 +4088,12 @@ static void rg_math_call(RGValue *dest, const char *name, RGValue *args, int32_t
         double a;
         double b;
         if (argc != 2) {
-            rg_die("__math expects 2 arguments");
+            rg_fail("__math expects 2 arguments");
+            return;
         }
         if (!rg_numeric(&args[0]) || !rg_numeric(&args[1])) {
-            rg_die("__math expects Float");
+            rg_fail("__math expects Float");
+            return;
         }
         a = rg_f64(&args[0]);
         b = rg_f64(&args[1]);
@@ -3700,7 +4104,8 @@ static void rg_math_call(RGValue *dest, const char *name, RGValue *args, int32_t
         rg_set_float(dest, pow(a, b));
         return;
     }
-    rg_die("unknown function __math");
+    rg_fail("unknown function __math");
+    return;
 }
 
 static char *rg_str_replace(const char *s, const char *from, const char *to) {
@@ -3759,7 +4164,8 @@ static void rg_str_call(RGValue *dest, const char *name, RGValue *args, int32_t 
         const char *s;
         const char *sub;
         if (argc != 2) {
-            rg_die("str.contains takes 2 arguments");
+            rg_fail("str.contains takes 2 arguments");
+            return;
         }
         s = rg_arg_str(args, 0, argc, "__str.contains");
         sub = rg_arg_str(args, 1, argc, "__str.contains");
@@ -3771,7 +4177,8 @@ static void rg_str_call(RGValue *dest, const char *name, RGValue *args, int32_t 
         const char *prefix;
         size_t n;
         if (argc != 2) {
-            rg_die("str.starts_with takes 2 arguments");
+            rg_fail("str.starts_with takes 2 arguments");
+            return;
         }
         s = rg_arg_str(args, 0, argc, "__str.starts_with");
         prefix = rg_arg_str(args, 1, argc, "__str.starts_with");
@@ -3785,7 +4192,8 @@ static void rg_str_call(RGValue *dest, const char *name, RGValue *args, int32_t 
         size_t ns;
         size_t np;
         if (argc != 2) {
-            rg_die("str.ends_with takes 2 arguments");
+            rg_fail("str.ends_with takes 2 arguments");
+            return;
         }
         s = rg_arg_str(args, 0, argc, "__str.ends_with");
         suffix = rg_arg_str(args, 1, argc, "__str.ends_with");
@@ -3796,15 +4204,17 @@ static void rg_str_call(RGValue *dest, const char *name, RGValue *args, int32_t 
     }
     if (strcmp(name, "length") == 0) {
         if (argc != 1) {
-            rg_die("str.length takes 1 argument");
+            rg_fail("str.length takes 1 argument");
+            return;
         }
-        rg_set_int(dest, (int64_t) strlen(rg_arg_str(args, 0, argc, "__str.length")));
+        rg_set_int(dest, rg_utf16_len(rg_arg_str(args, 0, argc, "__str.length")));
         return;
     }
     if (strcmp(name, "is_empty") == 0) {
         const char *s;
         if (argc != 1) {
-            rg_die("str.is_empty takes 1 argument");
+            rg_fail("str.is_empty takes 1 argument");
+            return;
         }
         s = rg_arg_str(args, 0, argc, "__str.is_empty");
         rg_set_bool(dest, s[0] == '\0');
@@ -3818,7 +4228,8 @@ static void rg_str_call(RGValue *dest, const char *name, RGValue *args, int32_t 
         char *out;
         int64_t i;
         if (argc != 2) {
-            rg_die("str.repeat takes 2 arguments");
+            rg_fail("str.repeat takes 2 arguments");
+            return;
         }
         s = rg_arg_str(args, 0, argc, "__str.repeat");
         n = rg_arg_int(args, 1, argc, "__str.repeat");
@@ -3826,8 +4237,16 @@ static void rg_str_call(RGValue *dest, const char *name, RGValue *args, int32_t 
             n = 0;
         }
         slen = strlen(s);
+        if (n > 0 && s[0] != '\0') {
+            int64_t units = rg_utf16_len(s);
+            if (units > 0 && units > (16 * 1024 * 1024) / n) {
+                rg_fail("str.repeat result too large");
+                return;
+            }
+        }
         if (n > 0 && slen > 0 && (int64_t) slen > RG_MAX_REPEAT_BYTES / n) {
-            rg_die("str.repeat result too large");
+            rg_fail("str.repeat result too large");
+            return;
         }
         if (n > INT_MAX) {
             n = INT_MAX;
@@ -3851,7 +4270,8 @@ static void rg_str_call(RGValue *dest, const char *name, RGValue *args, int32_t 
         size_t i;
         int32_t up;
         if (argc != 1) {
-            rg_die("str.upper takes 1 argument");
+            rg_fail("str.upper takes 1 argument");
+            return;
         }
         s = rg_arg_str(args, 0, argc, "__str.upper");
         n = strlen(s);
@@ -3868,7 +4288,8 @@ static void rg_str_call(RGValue *dest, const char *name, RGValue *args, int32_t 
         const char *s;
         const char *end;
         if (argc != 1) {
-            rg_die("str.trim takes 1 argument");
+            rg_fail("str.trim takes 1 argument");
+            return;
         }
         s = rg_arg_str(args, 0, argc, "__str.trim");
         while (*s != '\0' && (unsigned char) *s <= ' ') {
@@ -3885,56 +4306,44 @@ static void rg_str_call(RGValue *dest, const char *name, RGValue *args, int32_t 
         const char *s;
         int64_t start;
         int64_t end;
-        int64_t len;
         if (argc != 3) {
-            rg_die("str.slice takes 3 arguments");
+            rg_fail("str.slice takes 3 arguments");
+            return;
         }
         s = rg_arg_str(args, 0, argc, "__str.slice");
         start = rg_arg_int(args, 1, argc, "__str.slice");
         end = rg_arg_int(args, 2, argc, "__str.slice");
-        len = (int64_t) strlen(s);
-        if (start < 0) {
-            start = 0;
-        }
-        if (start > len) {
-            start = len;
-        }
-        if (end < 0) {
-            end = 0;
-        }
-        if (end > len) {
-            end = len;
-        }
-        if (end < start) {
-            end = start;
-        }
-        rg_set_string(dest, rg_strndup(s + start, (size_t) (end - start)));
+        rg_set_string(dest, rg_utf16_slice(s, start, end));
         return;
     }
     if (strcmp(name, "split") == 0) {
         const char *s;
         const char *sep;
-        size_t ns;
         size_t nsep;
         int32_t nparts;
         int32_t i;
         RGArray *arr;
         if (argc != 2) {
-            rg_die("str.split takes 2 arguments");
+            rg_fail("str.split takes 2 arguments");
+            return;
         }
         s = rg_arg_str(args, 0, argc, "__str.split");
         sep = rg_arg_str(args, 1, argc, "__str.split");
-        ns = strlen(s);
         nsep = strlen(sep);
         if (nsep == 0) {
-            if (ns > (size_t) INT32_MAX) {
-                rg_die("str.split result too large");
+            size_t nunits = 0;
+            uint16_t *units = rg_utf16_units(s, &nunits);
+            if (nunits > (size_t) INT32_MAX) {
+                free(units);
+                rg_fail("str.split result too large");
+                return;
             }
-            nparts = (int32_t) ns;
+            nparts = (int32_t) nunits;
             arr = rg_alloc_array(nparts);
             for (i = 0; i < nparts; i++) {
-                rg_set_string(&arr->items[i], rg_strndup(s + i, 1));
+                rg_set_string(&arr->items[i], rg_utf16_from_units(&units[i], 1));
             }
+            free(units);
             rg_set_array(dest, arr);
             return;
         }
@@ -3965,7 +4374,8 @@ static void rg_str_call(RGValue *dest, const char *name, RGValue *args, int32_t 
     }
     if (strcmp(name, "replace") == 0) {
         if (argc != 3) {
-            rg_die("str.replace takes 3 arguments");
+            rg_fail("str.replace takes 3 arguments");
+            return;
         }
         rg_set_string(dest, rg_str_replace(
                 rg_arg_str(args, 0, argc, "__str.replace"),
@@ -3976,17 +4386,17 @@ static void rg_str_call(RGValue *dest, const char *name, RGValue *args, int32_t 
     if (strcmp(name, "find") == 0) {
         const char *s;
         const char *sub;
-        const char *hit;
         if (argc != 2) {
-            rg_die("str.find takes 2 arguments");
+            rg_fail("str.find takes 2 arguments");
+            return;
         }
         s = rg_arg_str(args, 0, argc, "__str.find");
         sub = rg_arg_str(args, 1, argc, "__str.find");
-        hit = strstr(s, sub);
-        rg_set_int(dest, hit == NULL ? -1 : (int64_t) (hit - s));
+        rg_set_int(dest, rg_utf16_find(s, sub));
         return;
     }
-    rg_die("unknown function __str");
+    rg_fail("unknown function __str");
+    return;
 }
 
 static void rg_uuid_call(RGValue *dest, const char *name, RGValue *args, int32_t argc) {
@@ -3995,7 +4405,8 @@ static void rg_uuid_call(RGValue *dest, const char *name, RGValue *args, int32_t
         char hex[33];
         int32_t i;
         if (argc != 0) {
-            rg_die("__uuid.v4 takes 0 arguments");
+            rg_fail("__uuid.v4 takes 0 arguments");
+            return;
         }
         for (i = 0; i < 32; i++) {
             int n = (int) (rg_rand32() & 15u);
@@ -4014,7 +4425,8 @@ static void rg_uuid_call(RGValue *dest, const char *name, RGValue *args, int32_t
         const char *s;
         char *hex;
         if (argc != 1) {
-            rg_die("__uuid expects 1 argument");
+            rg_fail("__uuid expects 1 argument");
+            return;
         }
         s = rg_arg_str(args, 0, argc, "__uuid");
         hex = rg_uuid_hex32(s);
@@ -4040,7 +4452,8 @@ static void rg_uuid_call(RGValue *dest, const char *name, RGValue *args, int32_t
         free(hex);
         return;
     }
-    rg_die("unknown function __uuid");
+    rg_fail("unknown function __uuid");
+    return;
 }
 
 static void rg_path_call(RGValue *dest, const char *name, RGValue *args, int32_t argc) {
@@ -4052,7 +4465,8 @@ static void rg_path_call(RGValue *dest, const char *name, RGValue *args, int32_t
         int32_t slash;
         char *out;
         if (argc != 2) {
-            rg_die("__path.join takes 2 arguments");
+            rg_fail("__path.join takes 2 arguments");
+            return;
         }
         a = rg_strdup(rg_arg_str(args, 0, argc, "__path.join"));
         b = rg_strdup(rg_arg_str(args, 1, argc, "__path.join"));
@@ -4090,7 +4504,8 @@ static void rg_path_call(RGValue *dest, const char *name, RGValue *args, int32_t
         size_t n;
         char *slash;
         if (argc != 1) {
-            rg_die("__path.parent takes 1 argument");
+            rg_fail("__path.parent takes 1 argument");
+            return;
         }
         p = rg_strdup(rg_arg_str(args, 0, argc, "__path.parent"));
         rg_slash(p);
@@ -4124,7 +4539,8 @@ static void rg_path_call(RGValue *dest, const char *name, RGValue *args, int32_t
         char *dot;
         size_t n;
         if (argc != 1) {
-            rg_die("__path.stem takes 1 argument");
+            rg_fail("__path.stem takes 1 argument");
+            return;
         }
         p = rg_strdup(rg_arg_str(args, 0, argc, "__path.stem"));
         rg_slash(p);
@@ -4142,7 +4558,8 @@ static void rg_path_call(RGValue *dest, const char *name, RGValue *args, int32_t
         free(p);
         return;
     }
-    rg_die("unknown function __path");
+    rg_fail("unknown function __path");
+    return;
 }
 
 #include "host_rest.c"
@@ -4167,12 +4584,14 @@ void rg_host_call(RGValue *dest, const char *module, const char *name, RGValue *
             rg_host_future_join(dest, args, argc, 1);
             return;
         }
-        rg_die("unknown function Future");
+        rg_fail("unknown function Future");
+        return;
     }
     if (strcmp(module, "__time") == 0) {
         if (strcmp(name, "now") == 0) {
             if (argc != 0) {
-                rg_die("__time.now takes 0 arguments");
+                rg_fail("__time.now takes 0 arguments");
+                return;
             }
             rg_set_int(dest, rg_now_ms());
             return;
@@ -4180,14 +4599,16 @@ void rg_host_call(RGValue *dest, const char *module, const char *name, RGValue *
         if (strcmp(name, "sleep") == 0 || strcmp(name, "delay") == 0) {
             int64_t ms;
             if (argc != 1 || args == NULL || args[0].kind != RG_INT) {
-                rg_die("__time expects Int");
+                rg_fail("__time expects Int");
+                return;
             }
             ms = args[0].i;
             if (ms < 0) {
                 ms = 0;
             }
             if (ms > RG_MAX_SLEEP_MS) {
-                rg_die("time duration too large");
+                rg_fail("time duration too large");
+                return;
             }
             if (strcmp(name, "delay") == 0) {
                 RGFuture *fut = rg_new_future();
@@ -4199,7 +4620,8 @@ void rg_host_call(RGValue *dest, const char *module, const char *name, RGValue *
             rg_set_void(dest);
             return;
         }
-        rg_die("unknown function __time");
+        rg_fail("unknown function __time");
+        return;
     }
     if (strcmp(module, "__ui") == 0) {
         rg_ui_call(dest, name, args, argc);
@@ -4266,8 +4688,11 @@ void rg_host_call(RGValue *dest, const char *module, const char *name, RGValue *
         rg_regex_call(dest, name, args, argc);
         return;
     }
-    fprintf(stderr, "unknown function %s.%s\n", module, name);
-    exit(1);
+    {
+        char msg[512];
+        snprintf(msg, sizeof(msg), "unknown function %s.%s", module, name);
+        rg_fail(msg);
+    }
 }
 
 static FILE *rg_out(void) {
