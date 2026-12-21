@@ -154,6 +154,12 @@ fn in_repo_pin(file_name: &str) -> Option<(&'static str, u32, u32)> {
         "format_type.rg" => ("type error", 4, 11),
         "from_dup.rg" => ("runtime error", 3, 1),
         "from_missing.rg" => ("runtime error", 2, 1),
+        "from_nested_cycle.rg" => ("runtime error", 1, 1),
+        "from_nested_local_missing.rg" => ("runtime error", 2, 1),
+        "from_nested_missing_module.rg" => ("runtime error", 2, 1),
+        "from_nested_missing_symbol.rg" => ("runtime error", 2, 1),
+        "from_nested_private.rg" => ("runtime error", 2, 1),
+        "from_nested_private_mod.rg" => ("runtime error", 2, 1),
         "from_private.rg" => ("runtime error", 2, 1),
         "future_all_not_future.rg" => ("type error", 3, 18),
         "future_bad_method.rg" => ("type error", 6, 7),
@@ -368,9 +374,7 @@ fn in_repo_fail_suite() {
             continue;
         }
         let Some((kind, line, col)) = in_repo_pin(&name) else {
-            failures.push(format!(
-                "{name}: fail file has no pinned kind/line/col"
-            ));
+            failures.push(format!("{name}: fail file has no pinned kind/line/col"));
             continue;
         };
         let span_ok = hits

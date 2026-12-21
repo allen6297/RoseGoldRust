@@ -409,6 +409,21 @@ fn unused_import_is_removed() {
 }
 
 #[test]
+fn unused_nested_from_import_is_removed() {
+    let source = "from std.math import clamp;\nfn main(): Int {\n    return 0;\n}\n";
+    let diag = assert_diag(source, "unused import 'clamp'");
+    assert_eq!(diag.kind, "unused");
+    let action = find_action(
+        &actions_at(source, "from std.math"),
+        "Remove unused import 'clamp'",
+    )
+    .clone();
+    let fixed = apply(source, &action);
+    assert_eq!(fixed, "fn main(): Int {\n    return 0;\n}\n");
+    assert_resolved(source, &fixed, "unused import 'clamp'");
+}
+
+#[test]
 fn unused_variable_is_not_diagnosed() {
     let source = "fn main(): Int {\n    var leftover: Int = 1;\n    return 0;\n}\n";
     assert!(

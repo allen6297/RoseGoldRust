@@ -928,6 +928,15 @@ fn add_from_import_names(out: &mut Vec<Item>, crate_name: &str, path: &str) {
         }
     }
     add_project_module_names(out, crate_name, path);
+    for file in files_for_crate(crate_name, path) {
+        let shown = file.display().to_string();
+        let Some(text) =
+            crate::buffers::read_text(&shown).or_else(|| std::fs::read_to_string(&file).ok())
+        else {
+            continue;
+        };
+        add_file_symbols(out, &parse_quiet(&text, &shown));
+    }
 }
 
 fn crate_equals(got: &str, crate_name: &str, want: &str) -> bool {

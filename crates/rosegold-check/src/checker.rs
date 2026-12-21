@@ -85,7 +85,13 @@ pub struct Checker {
     pub resolved_calls: RefCell<HashMap<(String, usize), FnRc>>,
 }
 
-pub fn check(mut program: Program, source: &str, file: &str, diags: &mut Vec<Diagnostic>, godot: bool) {
+pub fn check(
+    mut program: Program,
+    source: &str,
+    file: &str,
+    diags: &mut Vec<Diagnostic>,
+    godot: bool,
+) {
     diags.extend(crate::expand::expand(&mut program, file));
     let taken = std::mem::take(diags);
     let checker = Checker::new(program, file, taken);
@@ -134,10 +140,7 @@ pub fn check_interpreted_repl(
         let mut func = rosegold_syntax::FnDecl::new(REPL_FN, rosegold_syntax::Span::new(1, 1, 0));
         func.body = stmts.to_vec();
         func.file = file.to_string();
-        program.push(
-            rosegold_syntax::Decl::Fn(func),
-            Vec::new(),
-        );
+        program.push(rosegold_syntax::Decl::Fn(func), Vec::new());
     }
     let expanded = crate::expand::expand(&mut program, file);
     let checker = Checker::new(program, file, expanded);
@@ -1339,10 +1342,7 @@ impl Checker {
                 if taken {
                     self.load_fail(
                         at_file,
-                        &format!(
-                            "field accessor '{}' conflicts with a method",
-                            method.name
-                        ),
+                        &format!("field accessor '{}' conflicts with a method", method.name),
                         method.span.line,
                         method.span.col,
                     );
@@ -2192,18 +2192,18 @@ impl Checker {
         owner: Option<&ModRc>,
         from_file: &str,
     ) {
-        if im.path.len() != 2 {
+        if im.path.len() < 2 {
             self.load_fail(
                 from_file,
-                "nested from-imports longer than 2 segments are not supported",
+                "from import needs a module and a name",
                 im.span.line,
                 im.span.col,
             );
             return;
         }
-        let item = &im.path[1];
+        let item = im.imported_name();
         let alias = if im.alias.is_empty() {
-            item.clone()
+            item.to_string()
         } else {
             im.alias.clone()
         };
@@ -2293,7 +2293,7 @@ impl Checker {
         }
         self.load_fail(
             from_file,
-            &format!("module '{}' has no export '{item}'", im.path[0]),
+            &format!("module '{}' has no export '{item}'", im.from_module_path()),
             im.span.line,
             im.span.col,
         );
@@ -2337,8 +2337,32 @@ impl Checker {
             return;
         }
         if im.is_from {
-            let key = stdlib::canonical_stdlib_name(&im.path[0]);
-            self.load_module(&key, from_file, im.span.line, im.span.col, owner.is_none(), true);
+            if im.path.len() < 2 {
+                self.load_fail(
+                    from_file,
+                    "from import needs a module and a name",
+                    im.span.line,
+                    im.span.col,
+                );
+                return;
+            }
+            let module_path = im.from_module_path();
+            let key = stdlib::canonical_stdlib_name(&module_path);
+            self.load_module(
+                &key,
+                from_file,
+                im.span.line,
+                im.span.col,
+                owner.is_none(),
+                true,
+            );
+            if im.from_module_segments().len() >= 2 {
+                let mut module_im = im.clone();
+                module_im.is_from = false;
+                module_im.path = im.from_module_segments().to_vec();
+                module_im.alias.clear();
+                self.check_dotted_export(&module_im, from_file);
+            }
             let Some(it) = self.loaded.borrow().get(&key).cloned() else {
                 return;
             };
@@ -2351,7 +2375,14 @@ impl Checker {
             full.push_str(seg);
         }
         let key = stdlib::canonical_stdlib_name(&full);
-        self.load_module(&key, from_file, im.span.line, im.span.col, owner.is_none(), true);
+        self.load_module(
+            &key,
+            from_file,
+            im.span.line,
+            im.span.col,
+            owner.is_none(),
+            true,
+        );
         self.check_dotted_export(im, from_file);
         let bind = if im.alias.is_empty() {
             im.path.last().cloned().unwrap_or_default()
@@ -3268,9 +3299,18 @@ fn match_const_arm(arm: &rosegold_syntax::MatchArm, scrut: ConstVal) -> bool {
 
 fn fold_binary(op: &str, left: ConstVal, right: ConstVal) -> Option<ConstVal> {
     match op {
-        "+" => left.as_int()?.checked_add(right.as_int()?).map(ConstVal::Int),
-        "-" => left.as_int()?.checked_sub(right.as_int()?).map(ConstVal::Int),
-        "*" => left.as_int()?.checked_mul(right.as_int()?).map(ConstVal::Int),
+        "+" => left
+            .as_int()?
+            .checked_add(right.as_int()?)
+            .map(ConstVal::Int),
+        "-" => left
+            .as_int()?
+            .checked_sub(right.as_int()?)
+            .map(ConstVal::Int),
+        "*" => left
+            .as_int()?
+            .checked_mul(right.as_int()?)
+            .map(ConstVal::Int),
         "/" => {
             let r = right.as_int()?;
             if r == 0 {

@@ -25,24 +25,7 @@ pub fn check(source: &str, path: &str, program: &Program, diags: &mut Vec<Diagno
 }
 
 fn bind_name(im: &ImportDecl) -> String {
-    if im.path.is_empty() {
-        return String::new();
-    }
-    if im.is_from {
-        if im.path.len() < 2 {
-            return String::new();
-        }
-        return if im.alias.is_empty() {
-            im.path[1].clone()
-        } else {
-            im.alias.clone()
-        };
-    }
-    if im.alias.is_empty() {
-        im.path.last().cloned().unwrap_or_default()
-    } else {
-        im.alias.clone()
-    }
+    im.bind_name()
 }
 
 fn collect_program<'a>(

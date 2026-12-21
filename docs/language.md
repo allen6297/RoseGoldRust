@@ -700,10 +700,14 @@ import math;
 from vec import Vec2;
 from ui import Color;
 import std.math as m;
+from std.math import clamp;
+from std.str import length as slen;
 
 fn main(): Int {
     print(math.abs(-7));
     print(m.abs(-3));
+    print(clamp(12, 0, 10));
+    print(slen("hi"));
     var id = std.v4();
     print(std.valid(id.value));
     var p = Vec2 { x: 3.0, y: 4.0 };
@@ -715,7 +719,7 @@ fn main(): Int {
 
 The examples project maps `import calc` through `project.json` (`"calc": "calc"`).
 
-`import a.b` binds the module under the last segment, or under the `as` alias. `from a import name` binds one exported function or type. `from` imports accept only two path segments (`nested from-imports longer than 2 segments are not supported`). Unused imports are warnings.
+`import a.b` binds the module under the last segment, or under the `as` alias. `from a import name` binds one exported function or type. `from a.b import name` and longer dotted module paths such as `from a.b.c import foo as bar` load that nested module and bind the exported name. `from` imports take one name per statement. Unused imports are warnings.
 
 Lookup order:
 
@@ -726,7 +730,7 @@ Lookup order:
 
 Dotted names map to directories. A module directory is every `.rg` file in it. Cycles are `cyclic import of module 'name'`.
 
-Child crates of `std` load by short name (`import math`) or dotted name (`import std.math`). TerraLite crates live under `builtin/std/TerraLite/` and import as `ConfigAPI`, `GUIAPI`, `SettingsAPI`, `ModAPI`, and the rest.
+Child crates of `std` load by short name (`import math`) or dotted name (`import std.math`). `from std.math import clamp` binds the exported function directly. TerraLite crates live under `builtin/std/TerraLite/` and import as `ConfigAPI`, `GUIAPI`, `SettingsAPI`, `ModAPI`, and the rest.
 
 ```rg
 mod util {

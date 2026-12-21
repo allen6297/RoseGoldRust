@@ -333,15 +333,27 @@ impl Printer {
         self.pad();
         if im.is_from {
             self.write("from ");
-            if let Some(head) = im.path.first() {
-                self.write(head);
+            let module = im.from_module_segments();
+            if module.is_empty() {
+                if let Some(head) = im.path.first() {
+                    self.write(head);
+                }
+            } else {
+                for (i, part) in module.iter().enumerate() {
+                    if i > 0 {
+                        self.write(".");
+                    }
+                    self.write(part);
+                }
             }
             self.write(" import ");
-            for (i, part) in im.path.iter().enumerate().skip(1) {
-                if i > 1 {
-                    self.write(".");
+            let item = im.imported_name();
+            if item.is_empty() {
+                if let Some(last) = im.path.last() {
+                    self.write(last);
                 }
-                self.write(part);
+            } else {
+                self.write(item);
             }
         } else {
             self.write("import ");
@@ -1609,6 +1621,18 @@ mod tests {
         assert!(again.ok, "{}", again.message);
         assert_eq!(again.out, formatted.out);
     }
+
+    #[test]
+    fn formats_nested_from_imports() {
+        let source = "from std.math import clamp;\nfrom pkg.math import add as plus;\nfn main(): Int {\n    return plus(clamp(1, 0, 2), 3);\n}\n";
+        let formatted = format_source(source, "from_nested.rg", &Options::default());
+        assert!(formatted.ok, "{}", formatted.message);
+        assert!(formatted.out.contains("from std.math import clamp;"));
+        assert!(formatted.out.contains("from pkg.math import add as plus;"));
+        let again = format_source(&formatted.out, "from_nested.rg", &Options::default());
+        assert!(again.ok, "{}", again.message);
+        assert_eq!(again.out, formatted.out);
+    }
 }
 
 #[cfg(test)]
@@ -1620,7 +1644,9 @@ mod derive_tests {
         let source = "@derive(Debug, Clone, Eq)\nstruct Point { x: Int; y: Int; }\n@derive(Debug)\ndata Vec2 { x: Int; y: Int; }\n@derive(Debug)\nclass Flag {\n    var on: Bool = false;\n    var n: Int = 0;\n}\n@derive(Debug)\nenum Move {\n    Stay,\n    Go(x: Int, y: Int),\n    Note(String)\n}\n";
         let formatted = format_source(source, "derive.rg", &Options::default());
         assert!(formatted.ok, "{}", formatted.message);
-        assert!(formatted.out.contains("@derive(Debug, Clone, Eq)\nstruct Point"));
+        assert!(formatted
+            .out
+            .contains("@derive(Debug, Clone, Eq)\nstruct Point"));
         assert!(formatted.out.contains("@derive(Debug)\ndata Vec2"));
         assert!(formatted.out.contains("@derive(Debug)\nclass Flag"));
         assert!(formatted.out.contains("@derive(Debug)\nenum Move"));
