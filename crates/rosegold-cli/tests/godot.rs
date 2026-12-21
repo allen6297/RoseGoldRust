@@ -62,7 +62,10 @@ fn compile_host(out: &Path) -> (bool, String) {
         .arg(out)
         .arg(root.join("godot").join("src").join("rosegold_language.c"));
     if !cfg!(windows) {
-        cmd.arg("-fPIC").arg("-ldl");
+        cmd.arg("-fPIC");
+        if !cfg!(target_os = "macos") {
+            cmd.arg("-ldl");
+        }
     }
     let built = cmd.output().expect("spawn clang");
     let stderr = String::from_utf8_lossy(&built.stderr).to_string();

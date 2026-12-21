@@ -3239,7 +3239,7 @@ pub fn link_and_run(
             ]);
         } else {
             cmd.arg("-lm");
-            cmd.arg("-ldl");
+            add_unix_dl(&mut cmd);
         }
         let link = cmd.output();
         let _ = fs::remove_dir_all(&tmp);
@@ -3436,7 +3436,7 @@ pub fn link_godot(checker: &Checker, output: Option<&Path>, cwd: &Path) -> Nativ
             ]);
         } else {
             cmd.arg("-lm");
-            cmd.arg("-ldl");
+            add_unix_dl(&mut cmd);
         }
         cmd.current_dir(&cache);
         let link = cmd.output();
@@ -3518,19 +3518,38 @@ fn manifest_beside(library: &Path) -> PathBuf {
     library.with_file_name(format!("{stem}.json"))
 }
 
-fn with_shared(path: PathBuf) -> PathBuf {
-    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-    let suffix = if cfg!(windows) {
+fn shared_lib_suffix() -> &'static str {
+    if cfg!(windows) {
         ".dll"
     } else if cfg!(target_os = "macos") {
         ".dylib"
     } else {
         ".so"
-    };
-    if name.to_ascii_lowercase().ends_with(suffix) {
-        path
-    } else {
-        path.with_file_name(format!("{name}{suffix}"))
+    }
+}
+
+fn with_shared(path: PathBuf) -> PathBuf {
+    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    let suffix = shared_lib_suffix();
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(suffix) {
+        return path;
+    }
+    let stem = [".dll", ".so", ".dylib"]
+        .iter()
+        .find_map(|ext| {
+            lower
+                .strip_suffix(ext)
+                .map(|_| &name[..name.len() - ext.len()])
+        })
+        .unwrap_or(name);
+    path.with_file_name(format!("{stem}{suffix}"))
+}
+
+fn add_unix_dl(cmd: &mut Command) {
+    // Darwin's libSystem already exports dlopen; Linux needs libdl.
+    if !cfg!(target_os = "macos") {
+        cmd.arg("-ldl");
     }
 }
 
@@ -3867,7 +3886,8 @@ fn build_rose_host() -> Result<PathBuf, String> {
         .arg(&out)
         .arg(&src);
     if !cfg!(windows) {
-        cmd.arg("-fPIC").arg("-ldl");
+        cmd.arg("-fPIC");
+        add_unix_dl(&mut cmd);
     }
     let link = cmd.output().map_err(|err| err.to_string())?;
     if !link.status.success() {
