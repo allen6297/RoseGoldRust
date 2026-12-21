@@ -22,7 +22,7 @@ fn main(): Int {
         print("caught-ovf");
     }
     do {
-        var m = { "a": 1 };
+        var m = {"a": 1};
         print(m["missing"]);
         print("miss-key");
     } catch err {
