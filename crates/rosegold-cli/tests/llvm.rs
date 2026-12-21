@@ -531,6 +531,45 @@ fn llvm_symlink_escape_is_rejected() {
 }
 
 #[test]
+fn llvm_case_variant_sibling_is_rejected() {
+    if !clang_available() {
+        eprintln!("skipping llvm_case_variant_sibling_is_rejected: clang not on PATH");
+        return;
+    }
+    #[cfg(windows)]
+    {
+        eprintln!(
+            "skipping llvm_case_variant_sibling_is_rejected: Windows paths are case-insensitive"
+        );
+        return;
+    }
+    #[cfg(unix)]
+    {
+        let root = std::env::temp_dir().join(format!("rg-llvm-case-{}", std::process::id()));
+        let sandbox = root.join("proj");
+        let sibling = root.join("PROJ");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&sandbox).unwrap();
+        fs::create_dir_all(&sibling).unwrap();
+        fs::write(sibling.join("secret.txt"), "leaked").unwrap();
+        fs::write(
+            sandbox.join("escape.rg"),
+            "import io;\nfn main(): Int {\n    do {\n        print(try io.read_text(\"../PROJ/secret.txt\"));\n        print(\"leaked-read\");\n    } catch err {\n        print(\"blocked-read\");\n    }\n    do {\n        try io.write_text(\"../PROJ/pwned.txt\", \"nope\");\n        print(\"leaked-write\");\n    } catch err {\n        print(\"blocked-write\");\n    }\n    return 0;\n}\n",
+        )
+        .unwrap();
+        assert_parity_in(&sandbox, "escape.rg");
+        let (code, stdout, stderr) = rg_in(&sandbox, &["llvm", "--run", "escape.rg"]);
+        assert_eq!(code, 0, "stderr={stderr}");
+        assert_eq!(normalize_stdout(&stdout), "blocked-read\nblocked-write\n");
+        assert!(
+            !sibling.join("pwned.txt").exists(),
+            "write escaped the sandbox through a case-variant sibling"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+}
+
+#[test]
 fn llvm_uncaught_runtime_error_keeps_message() {
     if !clang_available() {
         eprintln!("skipping llvm_uncaught_runtime_error_keeps_message: clang not on PATH");

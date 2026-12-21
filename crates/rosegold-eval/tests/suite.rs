@@ -616,3 +616,37 @@ fn io_sandbox_rejects_symlink_escape() {
     );
     assert!(!wrote, "write escaped the sandbox");
 }
+
+#[test]
+fn io_sandbox_rejects_case_variant_sibling() {
+    #[cfg(windows)]
+    {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        let _cwd = cwd_mutex();
+        let root = std::env::temp_dir().join(format!("rg-eval-case-{}", std::process::id()));
+        let sandbox = root.join("proj");
+        let sibling = root.join("PROJ");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&sandbox).unwrap();
+        fs::create_dir_all(&sibling).unwrap();
+        fs::write(sibling.join("secret.txt"), "leaked").unwrap();
+        std::env::set_current_dir(&sandbox).unwrap();
+        let source = "import io;\nfn main(): Int {\n    do {\n        print(try io.read_text(\"../PROJ/secret.txt\"));\n        print(\"leaked-read\");\n    } catch err {\n        print(\"blocked-read\");\n    }\n    do {\n        try io.write_text(\"../PROJ/pwned.txt\", \"nope\");\n        print(\"leaked-write\");\n    } catch err {\n        print(\"blocked-write\");\n    }\n    return 0;\n}\n";
+        let result = run_source(source, "sandbox.rg", &["sandbox.rg".to_string()]);
+        let wrote = sibling.join("pwned.txt").exists();
+        let _ = std::env::set_current_dir(repo_root());
+        let _ = fs::remove_dir_all(&root);
+        assert!(result.ok, "{}", result.message);
+        assert_eq!(
+            result.out.replace("\r\n", "\n"),
+            "blocked-read\nblocked-write\n"
+        );
+        assert!(
+            !wrote,
+            "write escaped the sandbox through a case-variant sibling"
+        );
+    }
+}

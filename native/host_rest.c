@@ -11,7 +11,7 @@
 #define rg_cwd getcwd
 #define rg_mkdir_one(p) mkdir((p), 0777)
 #define rg_unlink_one unlink
-#define rg_path_ncmp strncasecmp
+#define rg_path_ncmp strncmp
 #endif
 
 typedef struct RGBuf {
