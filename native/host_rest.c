@@ -307,17 +307,22 @@ static int rg_resolve_existing_prefix(const char *canon, char *resolved, size_t 
             }
             nr = strlen(real);
             ns = strlen(suffix);
-            if (nr + ns + 1 > n) {
-                return 0;
-            }
-            memcpy(resolved, real, nr);
-            if (ns > 0) {
-                if (nr > 0 && resolved[nr - 1] != '/') {
+            {
+                size_t skip = (ns > 0 && suffix[0] == '/') ? 1 : 0;
+                size_t copy = ns - skip;
+                int need_slash = ns > 0 && nr > 0 && real[nr - 1] != '/' && skip == 0;
+                if (nr + (need_slash ? 1 : 0) + copy + 1 > n) {
+                    return 0;
+                }
+                memcpy(resolved, real, nr);
+                if (need_slash) {
                     resolved[nr++] = '/';
                 }
-                memcpy(resolved + nr, suffix[0] == '/' ? suffix + 1 : suffix, ns + 1);
-            } else {
-                resolved[nr] = '\0';
+                if (ns > 0) {
+                    memcpy(resolved + nr, suffix + skip, copy + 1);
+                } else {
+                    resolved[nr] = '\0';
+                }
             }
             rg_slash(resolved);
             return 1;
@@ -337,8 +342,11 @@ static int rg_resolve_existing_prefix(const char *canon, char *resolved, size_t 
                 memcpy(suffix, piece, strlen(piece) + 1);
             } else {
                 char joined[RG_PATH_MAX];
-                snprintf(joined, sizeof(joined), "%s/%s", piece, suffix);
-                memcpy(suffix, joined, strlen(joined) + 1);
+                int wrote = snprintf(joined, sizeof(joined), "%s/%s", piece, suffix);
+                if (wrote < 0 || (size_t) wrote >= sizeof(joined)) {
+                    return 0;
+                }
+                memcpy(suffix, joined, (size_t) wrote + 1);
             }
             if (slash == probe) {
                 probe[1] = '\0';

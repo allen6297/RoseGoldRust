@@ -605,6 +605,75 @@ fn llvm_windows_trailing_space_dotdot_is_rejected() {
 }
 
 #[test]
+fn llvm_unix_backslash_sibling_name_stays_outside_sandbox() {
+    if !clang_available() {
+        eprintln!(
+            "skipping llvm_unix_backslash_sibling_name_stays_outside_sandbox: clang not on PATH"
+        );
+        return;
+    }
+    #[cfg(windows)]
+    {
+        eprintln!(
+            "skipping llvm_unix_backslash_sibling_name_stays_outside_sandbox: Windows treats backslash as a separator"
+        );
+        return;
+    }
+    #[cfg(unix)]
+    {
+        let root = std::env::temp_dir().join(format!("rg-llvm-backslash-{}", std::process::id()));
+        let sandbox = root.join("proj");
+        let outside = root.join("proj\\secret.txt");
+        let pwned = root.join("proj\\pwned.txt");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&sandbox).unwrap();
+        fs::write(&outside, "leaked").unwrap();
+        fs::write(
+            sandbox.join("escape.rg"),
+            "import io;\nfn main(): Int {\n    do {\n        print(try io.read_text(\"../proj\\\\secret.txt\"));\n        print(\"leaked-read\");\n    } catch err {\n        print(\"blocked-read\");\n    }\n    do {\n        try io.write_text(\"../proj\\\\pwned.txt\", \"nope\");\n        print(\"leaked-write\");\n    } catch err {\n        print(\"blocked-write\");\n    }\n    return 0;\n}\n",
+        )
+        .unwrap();
+        let (icode, istdout, istderr) = rg_in(&sandbox, &["run", "escape.rg"]);
+        assert_eq!(icode, 0, "stderr={istderr}");
+        assert_eq!(normalize_stdout(&istdout), "blocked-read\nblocked-write\n");
+        let (lcode, _lstdout, lstderr) = rg_in(&sandbox, &["llvm", "--run", "escape.rg"]);
+        assert_eq!(lcode, 0, "stderr={lstderr}");
+        assert!(
+            !pwned.exists(),
+            "write escaped the sandbox through a Unix backslash sibling name"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+}
+
+#[test]
+fn llvm_long_sandbox_path_does_not_crash() {
+    if !clang_available() {
+        eprintln!("skipping llvm_long_sandbox_path_does_not_crash: clang not on PATH");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("rg-llvm-longpath-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let long_name = "a".repeat(4000);
+    fs::write(
+        root.join("long.rg"),
+        format!(
+            "import io;\nfn main(): Int {{\n    do {{\n        try io.write_text(\"{long_name}\", \"x\");\n        print(\"wrote\");\n    }} catch err {{\n        print(\"blocked\");\n    }}\n    return 0;\n}}\n"
+        ),
+    )
+    .unwrap();
+    let (code, stdout, stderr) = rg_in(&root, &["llvm", "--run", "long.rg"]);
+    assert_eq!(code, 0, "long sandbox path failed: stderr={stderr}");
+    let out = normalize_stdout(&stdout);
+    assert!(
+        out == "wrote\n" || out == "blocked\n",
+        "long sandbox path produced unexpected output: stdout={stdout} stderr={stderr}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn llvm_uncaught_runtime_error_keeps_message() {
     if !clang_available() {
         eprintln!("skipping llvm_uncaught_runtime_error_keeps_message: clang not on PATH");

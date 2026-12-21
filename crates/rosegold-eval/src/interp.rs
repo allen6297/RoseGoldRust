@@ -6545,17 +6545,27 @@ fn resolve_sandbox_target(path: &Path) -> Option<PathBuf> {
 }
 
 fn within(root: &Path, canon: &Path) -> bool {
-    let r = path_key(&strip_verbatim(root));
-    let c = path_key(&strip_verbatim(canon));
-    if c == r {
-        return true;
+    let root = strip_verbatim(root);
+    let canon = strip_verbatim(canon);
+    #[cfg(windows)]
+    {
+        let r = path_key(&root);
+        let c = path_key(&canon);
+        if c == r {
+            return true;
+        }
+        let with_sep = if r.ends_with('\\') {
+            r.clone()
+        } else {
+            format!("{r}\\")
+        };
+        c.starts_with(&with_sep)
     }
-    let with_sep = if r.ends_with('\\') {
-        r.clone()
-    } else {
-        format!("{r}\\")
-    };
-    c.starts_with(&with_sep)
+    #[cfg(not(windows))]
+    {
+        // Component-aware: '\\' is a filename byte on Unix, not a separator.
+        canon.starts_with(&root)
+    }
 }
 
 impl Interp {
@@ -6773,13 +6783,9 @@ pub fn dump_ir(source: &str, path: &str) -> Result<String, String> {
     Ok(compile::dump_entry(&checker))
 }
 
+#[cfg(windows)]
 fn path_key(path: &Path) -> String {
-    let s = path.to_string_lossy().replace('/', "\\");
-    if cfg!(windows) {
-        s.to_lowercase()
-    } else {
-        s
-    }
+    path.to_string_lossy().replace('/', "\\").to_lowercase()
 }
 
 #[cfg(test)]
@@ -6840,6 +6846,16 @@ mod tests {
         assert_eq!(path, PathBuf::from(r"\\server\share\proj"));
         let drive = strip_verbatim(Path::new(r"\\?\D:\a\proj"));
         assert_eq!(drive, PathBuf::from(r"D:\a\proj"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn within_does_not_treat_backslash_as_separator() {
+        let root = Path::new("/tmp/proj");
+        assert!(within(root, Path::new("/tmp/proj")));
+        assert!(within(root, Path::new("/tmp/proj/file.txt")));
+        assert!(!within(root, Path::new("/tmp/proj\\pwned.txt")));
+        assert!(!within(root, Path::new("/tmp/proj2/file.txt")));
     }
 
     #[cfg(windows)]
