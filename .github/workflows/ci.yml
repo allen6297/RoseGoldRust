@@ -35,7 +35,7 @@ jobs:
               "/c/Program Files/LLVM/bin/clang.exe" --version
               exit 0
             fi
-            echo "clang is required for the Godot GDExtension build" >&2
+            echo "clang is required for LLVM linking and the Godot GDExtension build" >&2
             exit 1
           fi
           sudo apt-get update
@@ -74,15 +74,26 @@ jobs:
           "$RG" test tests
 
       - name: LLVM conformance
-        if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
-          if ! command -v clang >/dev/null 2>&1; then
+          RG=./target/debug/rg
+          OBJ=/tmp/runtime.o
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            RG=./target/debug/rg.exe
+            OBJ="${RUNNER_TEMP}/runtime.o"
+            if ! command -v clang >/dev/null 2>&1 && [ -x "/c/Program Files/LLVM/bin/clang.exe" ]; then
+              export PATH="/c/Program Files/LLVM/bin:$PATH"
+            fi
+          elif ! command -v clang >/dev/null 2>&1; then
             sudo apt-get update
             sudo apt-get install -y clang
           fi
-          RG=./target/debug/rg
+          if ! command -v clang >/dev/null 2>&1; then
+            echo "clang is required for LLVM conformance" >&2
+            exit 1
+          fi
+          clang --version
           "$RG" llvm --run examples/hello.rg
           "$RG" llvm --run examples/macros/main.rg
           "$RG" llvm --run examples/macros/derive.rg
@@ -90,7 +101,7 @@ jobs:
           for f in tests/pass/*.rg; do
             "$RG" llvm --run "$f"
           done
-          clang -std=c11 -c native/runtime.c -I native -o /tmp/runtime.o
+          clang -std=c11 -c native/runtime.c -I native -o "$OBJ"
 
       - name: Godot GDExtension demo
         shell: bash
