@@ -77,6 +77,7 @@ static void rg_throw_str(const char *msg) {
 }
 
 static int rg_canonicalize_path(const char *in, char *out, size_t n);
+static char *rg_norm_abs(const char *in);
 
 static void rg_strip_win_prefix(char *path) {
     if (path == NULL) {
@@ -85,8 +86,8 @@ static void rg_strip_win_prefix(char *path) {
     if (strncmp(path, "//?/", 4) == 0) {
         if ((path[4] == 'U' || path[4] == 'u') && (path[5] == 'N' || path[5] == 'n')
                 && (path[6] == 'C' || path[6] == 'c') && path[7] == '/') {
-            memmove(path, path + 7, strlen(path + 7) + 1);
-            path[0] = '/';
+            /* //?/UNC/server/share -> //server/share */
+            memmove(path + 1, path + 7, strlen(path + 7) + 1);
         } else {
             memmove(path, path + 4, strlen(path + 4) + 1);
         }
@@ -160,6 +161,14 @@ static char *rg_sandbox_root(void) {
             memcpy(root, cwd, strlen(cwd) + 1);
         }
         rg_slash(root);
+        {
+            char *normed = rg_norm_abs(root);
+            if (strlen(normed) >= sizeof(root)) {
+                rg_die("path too long");
+            }
+            memcpy(root, normed, strlen(normed) + 1);
+            free(normed);
+        }
         ready = 1;
     }
     return root;
@@ -184,6 +193,7 @@ static char *rg_norm_abs(const char *in) {
     RGBuf out = {0};
     int32_t i;
     int drive = 0;
+    int unc = 0;
     work = rg_strdup(in);
     rg_slash(work);
     if (((work[0] >= 'A' && work[0] <= 'Z') || (work[0] >= 'a' && work[0] <= 'z')) && work[1] == ':') {
@@ -195,6 +205,13 @@ static char *rg_norm_abs(const char *in) {
             rg_buf_ch(&out, '/');
             save++;
         }
+#if defined(_WIN32)
+    } else if (work[0] == '/' && work[1] == '/') {
+        rg_buf_ch(&out, '/');
+        rg_buf_ch(&out, '/');
+        unc = 1;
+        save = work + 2;
+#endif
     } else if (work[0] == '/') {
         rg_buf_ch(&out, '/');
         save = work + 1;
@@ -211,9 +228,18 @@ static char *rg_norm_abs(const char *in) {
         memcpy(piece, tok, n);
         piece[n] = '\0';
 #if defined(_WIN32)
-        /* CreateFile strips trailing spaces and dots from each component. */
-        while (n > 0 && (piece[n - 1] == ' ' || piece[n - 1] == '.')) {
+        /* Trailing spaces are ignored, including on "." and "..". */
+        while (n > 0 && piece[n - 1] == ' ') {
             piece[--n] = '\0';
+        }
+        if (!((n == 1 && piece[0] == '.') || (n == 2 && piece[0] == '.' && piece[1] == '.'))) {
+            /* CreateFile also strips trailing dots from ordinary names. */
+            while (n > 0 && piece[n - 1] == '.') {
+                piece[--n] = '\0';
+            }
+            while (n > 0 && piece[n - 1] == ' ') {
+                piece[--n] = '\0';
+            }
         }
 #endif
         if (n == 0 || (n == 1 && piece[0] == '.')) {
@@ -242,6 +268,8 @@ static char *rg_norm_abs(const char *in) {
     }
     if (out.n == 0) {
         rg_buf_str(&out, drive ? "" : ".");
+    } else if (unc && out.n == 2) {
+        rg_buf_ch(&out, '/');
     }
     free(work);
     return rg_buf_take(&out);
@@ -314,6 +342,11 @@ static int rg_resolve_existing_prefix(const char *canon, char *resolved, size_t 
             }
             if (slash == probe) {
                 probe[1] = '\0';
+#if defined(_WIN32)
+            } else if (probe[0] == '/' && probe[1] == '/' && slash == probe + 1) {
+                /* Keep the UNC prefix //server instead of collapsing to /. */
+                probe[2] = '\0';
+#endif
             } else {
                 *slash = '\0';
             }

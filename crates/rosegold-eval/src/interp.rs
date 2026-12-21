@@ -6474,7 +6474,17 @@ fn windows_component(name: &std::ffi::OsStr) -> WindowsComponent {
     #[cfg(windows)]
     {
         let mut trimmed = name.to_string_lossy().into_owned();
-        // CreateFile strips trailing spaces and dots from each component.
+        // Trailing spaces are ignored, including on "." and "..".
+        while trimmed.ends_with(' ') {
+            trimmed.pop();
+        }
+        if trimmed.is_empty() || trimmed == "." {
+            return WindowsComponent::Skip;
+        }
+        if trimmed == ".." {
+            return WindowsComponent::Parent;
+        }
+        // CreateFile also strips trailing dots from ordinary names.
         while trimmed.ends_with(' ') || trimmed.ends_with('.') {
             trimmed.pop();
         }
@@ -6822,5 +6832,34 @@ mod tests {
             "{}",
             outcome.message
         );
+    }
+
+    #[test]
+    fn strip_verbatim_keeps_unc_share() {
+        let path = strip_verbatim(Path::new(r"\\?\UNC\server\share\proj"));
+        assert_eq!(path, PathBuf::from(r"\\server\share\proj"));
+        let drive = strip_verbatim(Path::new(r"\\?\D:\a\proj"));
+        assert_eq!(drive, PathBuf::from(r"D:\a\proj"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_component_keeps_parent_after_trailing_space() {
+        assert!(matches!(
+            windows_component(std::ffi::OsStr::new("..")),
+            WindowsComponent::Parent
+        ));
+        assert!(matches!(
+            windows_component(std::ffi::OsStr::new(".. ")),
+            WindowsComponent::Parent
+        ));
+        assert!(matches!(
+            windows_component(std::ffi::OsStr::new(".")),
+            WindowsComponent::Skip
+        ));
+        assert!(matches!(
+            windows_component(std::ffi::OsStr::new("foo.")),
+            WindowsComponent::Name(_)
+        ));
     }
 }
