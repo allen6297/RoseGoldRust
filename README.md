@@ -21,7 +21,7 @@ RoseGold is a small statically checked language in `.rg` files. This repository 
 
 ## Installing / Releases
 
-Tagged `v*` builds publish Linux and Windows archives on the GitHub Releases page. Each archive contains `rg` or `rg.exe`, `builtin/`, `native/`, and this README. `SHA256SUMS.txt` lists the SHA-256 checksums.
+Tagged `v*` builds publish Linux, Windows, and macOS archives on the GitHub Releases page. Each archive contains `rg` or `rg.exe`, `builtin/`, `native/`, and this README. `SHA256SUMS.txt` lists the SHA-256 checksums.
 
 Linux (`x86_64-unknown-linux-gnu`):
 
@@ -33,6 +33,15 @@ cd rosegold-rg-<version>-x86_64-unknown-linux-gnu
 ```
 
 Windows (`x86_64-pc-windows-msvc`): unzip `rosegold-rg-<version>-x86_64-pc-windows-msvc.zip`, then run `rg.exe version` from the extracted folder.
+
+macOS (`aarch64-apple-darwin` on Apple Silicon, `x86_64-apple-darwin` on Intel):
+
+```bash
+tar -xzf rosegold-rg-<version>-aarch64-apple-darwin.tar.gz
+cd rosegold-rg-<version>-aarch64-apple-darwin
+./rg version
+./rg run path/to/program.rg
+```
 
 Keep `builtin/` and `native/` next to the binary. `rg` looks for those directories next to its own executable (and walking up from that folder), so adding the extracted folder to `PATH` works from any working directory. You can also set `ROSEGOLD_HOME` to the directory that contains `builtin/` and `native/`. `import std` still walks from the script and the current directory first, then `ROSEGOLD_HOME`, then the executable. `rg llvm --run` looks for `native/runtime.c` the same way and needs `clang` on `PATH`.
 

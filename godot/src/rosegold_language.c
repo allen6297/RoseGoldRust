@@ -3164,19 +3164,40 @@ static int cache_paths(const char *global_rg, char **dll_out, char **json_out) {
     const unsigned char *p;
     size_t stem_n;
     size_t dir_n;
+    const char *suffix;
+#if defined(_WIN32)
     root = getenv("LOCALAPPDATA");
     if (root == NULL || root[0] == 0) {
         root = getenv("TEMP");
     }
+#else
+    root = getenv("TMPDIR");
+    if (root == NULL || root[0] == 0) {
+        root = getenv("HOME");
+    }
+    if (root == NULL || root[0] == 0) {
+        root = "/tmp";
+    }
+#endif
     if (root == NULL || root[0] == 0 || global_rg == NULL) {
         return 0;
     }
+#if defined(_WIN32)
+    suffix = ".dll";
     snprintf(parent, sizeof(parent), "%s\\RoseGold", root);
     snprintf(dir, sizeof(dir), "%s\\RoseGold\\godot", root);
-#if defined(_WIN32)
     CreateDirectoryA(parent, NULL);
     CreateDirectoryA(dir, NULL);
+#elif defined(__APPLE__)
+    suffix = ".dylib";
+    snprintf(parent, sizeof(parent), "%s/RoseGold", root);
+    snprintf(dir, sizeof(dir), "%s/RoseGold/godot", root);
+    mkdir(parent, 0755);
+    mkdir(dir, 0755);
 #else
+    suffix = ".so";
+    snprintf(parent, sizeof(parent), "%s/RoseGold", root);
+    snprintf(dir, sizeof(dir), "%s/RoseGold/godot", root);
     mkdir(parent, 0755);
     mkdir(dir, 0755);
 #endif
@@ -3206,22 +3227,12 @@ static int cache_paths(const char *global_rg, char **dll_out, char **json_out) {
         *json_out = NULL;
         return 0;
     }
-    snprintf(*dll_out, dir_n + stem_n + 24, "%s\\%08x_%s.dll", dir, hash, stem);
+#if defined(_WIN32)
+    snprintf(*dll_out, dir_n + stem_n + 24, "%s\\%08x_%s%s", dir, hash, stem, suffix);
     snprintf(*json_out, dir_n + stem_n + 24, "%s\\%08x_%s.json", dir, hash, stem);
-#if !defined(_WIN32)
-    {
-        char *s;
-        for (s = *dll_out; *s != 0; s++) {
-            if (*s == '\\') {
-                *s = '/';
-            }
-        }
-        for (s = *json_out; *s != 0; s++) {
-            if (*s == '\\') {
-                *s = '/';
-            }
-        }
-    }
+#else
+    snprintf(*dll_out, dir_n + stem_n + 24, "%s/%08x_%s%s", dir, hash, stem, suffix);
+    snprintf(*json_out, dir_n + stem_n + 24, "%s/%08x_%s.json", dir, hash, stem);
 #endif
     return 1;
 }

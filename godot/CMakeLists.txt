@@ -4,7 +4,7 @@ project(rosegold_godot C)
 add_library(rosegold_godot SHARED src/rosegold_language.c)
 target_include_directories(rosegold_godot PRIVATE include)
 
-if(NOT WIN32)
+if(UNIX AND NOT APPLE)
     target_link_libraries(rosegold_godot PRIVATE dl)
 endif()
 

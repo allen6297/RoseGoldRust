@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import platform
 import shutil
 import stat
 import subprocess
@@ -45,6 +46,14 @@ SMOKE_EXPECT = "7\n00000000-0000-0000-0000-000000000000\n"
 
 LINUX_TARGET = "x86_64-unknown-linux-gnu"
 WINDOWS_TARGET = "x86_64-pc-windows-msvc"
+MACOS_ARM_TARGET = "aarch64-apple-darwin"
+MACOS_X86_TARGET = "x86_64-apple-darwin"
+KNOWN_TARGETS = (
+    LINUX_TARGET,
+    WINDOWS_TARGET,
+    MACOS_ARM_TARGET,
+    MACOS_X86_TARGET,
+)
 
 
 def die(message: str, code: int = 1) -> None:
@@ -63,6 +72,11 @@ def sha256_file(path: Path) -> str:
 def default_target() -> str:
     if os.name == "nt":
         return WINDOWS_TARGET
+    if sys.platform == "darwin":
+        machine = platform.machine().lower()
+        if machine in {"arm64", "aarch64"}:
+            return MACOS_ARM_TARGET
+        return MACOS_X86_TARGET
     return LINUX_TARGET
 
 
@@ -72,6 +86,16 @@ def binary_name(target: str) -> str:
 
 def archive_suffix(target: str) -> str:
     return ".zip" if "windows" in target else ".tar.gz"
+
+
+def infer_target_from_archive(archive: Path) -> str:
+    name = archive.name
+    for target in KNOWN_TARGETS:
+        if target in name:
+            return target
+    if archive.suffix == ".zip" or name.endswith(".zip"):
+        return WINDOWS_TARGET
+    return LINUX_TARGET
 
 
 def cargo_version() -> str:
@@ -199,6 +223,8 @@ def smoke_extracted(root: Path, target: str) -> None:
     binary = root / binary_name(target)
     if not binary.is_file():
         die(f"extracted archive is missing {binary.name}")
+    if os.name != "nt" and not os.access(binary, os.X_OK):
+        die(f"extracted archive binary is not executable: {binary.name}")
     for rel in (
         Path("builtin") / "std" / "lib.rg",
         Path("native") / "runtime.c",
@@ -242,7 +268,7 @@ def smoke_extracted(root: Path, target: str) -> None:
 
 def smoke_archive(archive: Path, target: str | None = None) -> None:
     if target is None:
-        target = WINDOWS_TARGET if archive.suffix == ".zip" else LINUX_TARGET
+        target = infer_target_from_archive(archive)
     with tempfile.TemporaryDirectory(prefix="rg-release-smoke-") as tmp:
         root = extract_archive(archive, Path(tmp))
         smoke_extracted(root, target)
@@ -277,7 +303,10 @@ def package(args: argparse.Namespace) -> Path:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", help="Rust target triple (default: host Linux or Windows)")
+    parser.add_argument(
+        "--target",
+        help="Rust target triple (default: host Linux, Windows, or macOS)",
+    )
     parser.add_argument("--version", help="Archive version (default: crates/rosegold-cli version)")
     parser.add_argument("--binary", help="Path to the built rg / rg.exe")
     parser.add_argument("--out", default="dist", help="Output directory (default: dist)")
