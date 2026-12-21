@@ -257,17 +257,13 @@ fn from_import(program: &Program, name: &str, path: &str) -> Option<Sig> {
         if !im.is_from || im.path.len() < 2 {
             continue;
         }
-        let crate_name = &im.path[0];
-        let imported = &im.path[1];
-        let local = if im.alias.is_empty() {
-            imported.as_str()
-        } else {
-            im.alias.as_str()
-        };
+        let crate_name = im.from_module_path();
+        let imported = im.imported_name();
+        let local = im.bind_name();
         if local != name {
             continue;
         }
-        if let Some(hit) = from_crate(crate_name, imported, path) {
+        if let Some(hit) = from_crate(&crate_name, imported, path) {
             return Some(hit);
         }
     }

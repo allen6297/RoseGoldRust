@@ -470,6 +470,41 @@ pub struct ImportDecl {
     pub span: Span,
 }
 
+impl ImportDecl {
+    /// Module path of a `from` import: every segment except the imported name.
+    pub fn from_module_segments(&self) -> &[String] {
+        if !self.is_from || self.path.len() < 2 {
+            return &[];
+        }
+        &self.path[..self.path.len() - 1]
+    }
+
+    pub fn from_module_path(&self) -> String {
+        self.from_module_segments().join(".")
+    }
+
+    /// Imported symbol of a `from` import (the last path segment).
+    pub fn imported_name(&self) -> &str {
+        if !self.is_from || self.path.len() < 2 {
+            return "";
+        }
+        self.path.last().map(String::as_str).unwrap_or("")
+    }
+
+    pub fn bind_name(&self) -> String {
+        if self.path.is_empty() {
+            return String::new();
+        }
+        if !self.alias.is_empty() {
+            return self.alias.clone();
+        }
+        if self.is_from {
+            return self.imported_name().to_string();
+        }
+        self.path.last().cloned().unwrap_or_default()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct OrderedItem {
     pub kind: ItemKind,

@@ -142,15 +142,11 @@ pub(super) fn entry_fns(checker: &Checker) -> Vec<FnRc> {
         }
     }
     for im in &checker.program.imports {
-        if im.path.len() != 2 {
+        if !im.is_from || im.path.len() < 2 {
             continue;
         }
-        let alias = if im.alias.is_empty() {
-            &im.path[1]
-        } else {
-            &im.alias
-        };
-        let Some(rc) = fns.get(alias) else {
+        let alias = im.bind_name();
+        let Some(rc) = fns.get(&alias) else {
             continue;
         };
         if seen.insert(fn_key(rc)) {
@@ -1503,7 +1499,10 @@ impl<'a> Compiler<'a> {
             .is_some_and(|ty| self.checker.lookup_method(ty, &e.text).1.is_some());
         let builtin_method = match recv_ty.as_deref() {
             Some("Array") => matches!(e.text.as_str(), "len" | "push" | "pop"),
-            Some("Map") => matches!(e.text.as_str(), "len" | "has" | "keys" | "remove" | "insert"),
+            Some("Map") => matches!(
+                e.text.as_str(),
+                "len" | "has" | "keys" | "remove" | "insert"
+            ),
             Some("String") => e.text == "len",
             None => method_op_id(&e.text) >= 0,
             _ => false,

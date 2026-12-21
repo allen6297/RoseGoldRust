@@ -158,7 +158,8 @@ pub fn repl_incomplete(source: &str) -> bool {
     let mut errors = Vec::new();
     let tokens = tokenize(source, "repl.rg", &mut errors);
     if errors.iter().any(|d| {
-        d.message.contains("unterminated string") || d.message.contains("unterminated block comment")
+        d.message.contains("unterminated string")
+            || d.message.contains("unterminated block comment")
     }) {
         return true;
     }
@@ -2880,17 +2881,17 @@ impl Parser {
         };
         if self.match_tok(Tok::From) {
             decl.is_from = true;
-            let module = self.expect(Tok::Identifier, "expected module name")?;
-            self.expect(Tok::Import, "expected 'import' after module name")?;
-            let item = self.expect(Tok::Identifier, "expected imported name")?;
-            decl.path.push(module.text);
-            decl.path.push(item.text);
+            decl.path
+                .push(self.expect(Tok::Identifier, "expected module name")?.text);
             while self.match_tok(Tok::Dot) {
                 decl.path.push(
-                    self.expect(Tok::Identifier, "expected name after '.'")?
+                    self.expect(Tok::Identifier, "expected module name after '.'")?
                         .text,
                 );
             }
+            self.expect(Tok::Import, "expected 'import' after module name")?;
+            decl.path
+                .push(self.expect(Tok::Identifier, "expected imported name")?.text);
             if self.match_tok(Tok::As) {
                 decl.alias = self.expect(Tok::Identifier, "expected alias")?.text;
             }

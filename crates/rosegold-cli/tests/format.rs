@@ -325,3 +325,13 @@ fn fmt_check_accepts_crlf_when_content_is_formatted() {
     assert!(kept.contains("\r\n"), "{kept:?}");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn formats_nested_from_imports() {
+    let out = round_trip(
+        "from std.math import clamp;\nfrom pkg.math import add as plus;\nfn main():Int{\nreturn plus(clamp(1,0,2),3);\n}\n",
+        "fmt_from_nested.rg",
+    );
+    assert!(out.contains("from std.math import clamp;"), "{out}");
+    assert!(out.contains("from pkg.math import add as plus;"), "{out}");
+}

@@ -20,11 +20,7 @@ fn repo_root() -> PathBuf {
 
 fn godot_file(name: &str) -> String {
     let path = repo_root().join("godot").join("demo").join(name);
-    assert!(
-        path.is_file(),
-        "missing Godot demo file {}",
-        path.display()
-    );
+    assert!(path.is_file(), "missing Godot demo file {}", path.display());
     path.display().to_string()
 }
 
@@ -319,6 +315,36 @@ fn main(): Int {
     assert_eq!(info.kind, "enum");
     assert_eq!(info.signature, "enum Color");
     assert_eq!(info.crate_name, "ui");
+}
+
+#[test]
+fn nested_from_import_hover() {
+    let (text, at) = caret(
+        "\
+from std.math import clamp;
+fn main(): Int {
+    return clam|p(5, 1, 3);
+}
+",
+    );
+    let info = hover_at(&text, &script_path(), at).unwrap();
+    assert_eq!(info.signature, "fn clamp(v: Int, lo: Int, hi: Int): Int");
+    assert_eq!(info.crate_name, "std.math");
+}
+
+#[test]
+fn nested_from_import_alias_hover() {
+    let (text, at) = caret(
+        "\
+from std.math import clamp as clip;
+fn main(): Int {
+    return cl|ip(5, 1, 3);
+}
+",
+    );
+    let info = hover_at(&text, &script_path(), at).unwrap();
+    assert_eq!(info.signature, "fn clamp(v: Int, lo: Int, hi: Int): Int");
+    assert_eq!(info.crate_name, "std.math");
 }
 
 #[test]
@@ -876,6 +902,21 @@ fn main(): Int {
 }
 
 #[test]
+fn names_after_nested_from_import() {
+    let labels = labels_at(
+        "\
+from std.math import |
+fn main(): Int {
+    return 0;
+}
+",
+        &script_path(),
+    );
+    assert!(has(&labels, "clamp"), "{labels:?}");
+    assert!(!has(&labels, "fn"));
+}
+
+#[test]
 fn project_module_after_import() {
     let dir = project("comp-mod");
     let path = dir.join("main.rg").display().to_string();
@@ -1106,6 +1147,46 @@ fn main(): Int {
         loc.path
             .replace('\\', "/")
             .contains("builtin/std/ui/color.rg"),
+        "{}",
+        loc.path
+    );
+}
+
+#[test]
+fn jumps_to_nested_from_import_name() {
+    let loc = go_at(
+        "\
+from std.math import clam|p;
+fn main(): Int {
+    return 0;
+}
+",
+        &script_path(),
+    )
+    .unwrap();
+    assert_eq!(loc.name, "clamp");
+    assert!(
+        loc.path.replace('\\', "/").contains("builtin/std/math/"),
+        "{}",
+        loc.path
+    );
+}
+
+#[test]
+fn jumps_to_nested_from_import_use() {
+    let loc = go_at(
+        "\
+from std.math import clamp as clip;
+fn main(): Int {
+    return cl|ip(1, 0, 2);
+}
+",
+        &script_path(),
+    )
+    .unwrap();
+    assert_eq!(loc.name, "clamp");
+    assert!(
+        loc.path.replace('\\', "/").contains("builtin/std/math/"),
         "{}",
         loc.path
     );
@@ -1592,6 +1673,26 @@ fn main(): Int {
 }
 
 #[test]
+fn nested_from_import_includes_crate_def() {
+    let (text, at) = caret(
+        "\
+from std.math import clam|p;
+fn main(): Int {
+    return 0;
+}
+",
+    );
+    let path = script_path();
+    let hits = including_crates(&text, &path, at);
+    assert!(
+        hits.iter().any(|h| h.write
+            && h.name == "clamp"
+            && h.path.replace('\\', "/").contains("builtin/std/math/")),
+        "{hits:?}"
+    );
+}
+
+#[test]
 fn project_module_includes_lib() {
     let dir = project("usages-mod");
     let (text, at) = caret(
@@ -1865,6 +1966,28 @@ fn main(): Int {
         rewrite.iter().all(|h| !is_stdlib_file(&h.path)),
         "{rewrite:?}"
     );
+}
+
+#[test]
+fn nested_from_import_rename_skips_stdlib() {
+    let (text, at) = caret(
+        "\
+from std.math import clamp as clip;
+fn main(): Int {
+    return cl|ip(1, 0, 2);
+}
+",
+    );
+    let path = script_path();
+    let rewrite = rewrite_hits(&text, &path, at);
+    assert!(rewrite.iter().any(|h| h.name == "clip"), "{rewrite:?}");
+    assert!(
+        rewrite.iter().all(|h| !is_stdlib_file(&h.path)),
+        "{rewrite:?}"
+    );
+    let renamed = rename_apply(&text, &rewrite, "bound");
+    assert!(renamed.contains("clamp as bound"), "{renamed}");
+    assert!(renamed.contains("return bound(1, 0, 2);"), "{renamed}");
 }
 
 #[test]
@@ -2224,6 +2347,21 @@ fn main(): Int {
     assert_eq!(info.name, "hi");
     assert_eq!(info.label, "hi(): Int");
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn nested_from_import_call() {
+    let (text, at) = caret(
+        "\
+from std.math import clamp;
+fn main(): Int {
+    return clamp(|);
+}
+",
+    );
+    let info = signature_at(&text, &script_path(), at).unwrap();
+    assert_eq!(info.name, "clamp");
+    assert_eq!(info.label, "clamp(v: Int, lo: Int, hi: Int): Int");
 }
 
 #[test]

@@ -8,8 +8,8 @@ mod types;
 mod unused;
 
 pub use checker::{
-    check_interpreted, check_interpreted_repl, check_owned, godot_project, infer_repl_expr, Checker,
-    EnumRc, FieldHit, FnRc, LoadedMod, ModRc, StructRc, TraitRc, REPL_FN,
+    check_interpreted, check_interpreted_repl, check_owned, godot_project, infer_repl_expr,
+    Checker, EnumRc, FieldHit, FnRc, LoadedMod, ModRc, StructRc, TraitRc, REPL_FN,
 };
 pub use json::{parse as parse_json, stringify as stringify_json, Value as JsonValue};
 pub use project::{Project, PROJECT_FILE};
@@ -258,6 +258,30 @@ mod tests {
         );
         assert!(
             !diags.iter().any(|d| d.message.contains("duplicate export")),
+            "{diags:?}"
+        );
+    }
+
+    #[test]
+    fn nested_from_import_binds_stdlib_name() {
+        let diags = check_source(
+            "from std.math import clamp;\nfn main(): Int {\n    return clamp(5, 1, 3);\n}\n",
+            "from_nested.rg",
+        );
+        let errors: Vec<_> = diags.iter().filter(|d| d.severity == "error").collect();
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn unused_nested_from_import_warns_with_bind_name() {
+        let diags = check_source(
+            "from std.math import clamp as clip;\nfn main(): Int {\n    return 0;\n}\n",
+            "from_nested_unused.rg",
+        );
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.kind == "unused" && d.message.contains("unused import 'clip'")),
             "{diags:?}"
         );
     }

@@ -127,7 +127,9 @@ fn collect_nested(block: &NestedImpl, params: &mut HashMap<String, Vec<String>>,
 fn collect_crates(program: &Program, path: &str, params: &mut HashMap<String, Vec<String>>) {
     let mut crates = Vec::new();
     for import in &program.imports {
-        if let Some(name) = import.path.first() {
+        if import.is_from {
+            push_crate(&mut crates, &import.from_module_path());
+        } else if let Some(name) = import.path.first() {
             push_crate(&mut crates, name);
         }
     }
@@ -148,7 +150,7 @@ fn collect_crates(program: &Program, path: &str, params: &mut HashMap<String, Ve
         if !import.is_from || import.path.len() < 2 || import.alias.is_empty() {
             continue;
         }
-        let Some(found) = params.get(&import.path[1]).cloned() else {
+        let Some(found) = params.get(import.imported_name()).cloned() else {
             continue;
         };
         put_params(params, &import.alias, &found, false);
@@ -270,7 +272,12 @@ fn collect_crate_mod(module: &ModDecl, params: &mut HashMap<String, Vec<String>>
     }
 }
 
-fn put_params(params: &mut HashMap<String, Vec<String>>, name: &str, raw: &[String], overwrite: bool) {
+fn put_params(
+    params: &mut HashMap<String, Vec<String>>,
+    name: &str,
+    raw: &[String],
+    overwrite: bool,
+) {
     if name.is_empty() {
         return;
     }

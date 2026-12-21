@@ -223,10 +223,17 @@ pub fn external_type_source(
         }
     }
     for im in &program.imports {
-        if im.is_from || im.path.is_empty() {
+        if im.path.is_empty() {
             continue;
         }
-        let name = im.path.join(".");
+        let name = if im.is_from {
+            im.from_module_path()
+        } else {
+            im.path.join(".")
+        };
+        if name.is_empty() {
+            continue;
+        }
         if let Some(hit) = crate_defines(&name, &head, from_file) {
             return Some(hit);
         }

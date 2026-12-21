@@ -656,9 +656,14 @@ fn find_trait(program: &Program, path: &str, name: &str) -> Option<TraitDecl> {
     for im in all_imports(program) {
         let crate_name = if im.path.is_empty() {
             continue;
+        } else if im.is_from {
+            im.from_module_path()
         } else {
-            im.path[0].clone()
+            im.path.join(".")
         };
+        if crate_name.is_empty() {
+            continue;
+        }
         for file in files_for_crate(&crate_name, path) {
             let Some(src) = buffers::read_text(&file.display().to_string())
                 .or_else(|| std::fs::read_to_string(&file).ok())
@@ -731,7 +736,7 @@ fn in_scope_names(
         for im in all_imports(program) {
             names.push(bind_name(im));
             if im.is_from && im.path.len() >= 2 {
-                names.push(im.path[1].clone());
+                names.push(im.imported_name().to_string());
             }
         }
     }
@@ -1168,9 +1173,11 @@ fn import_insert_text(source: &str, insert: (u32, u32), line: &str) -> String {
 fn already_imported(program: &Program, crate_name: &str, name: &str) -> bool {
     for im in all_imports(program) {
         if im.is_from {
-            if im.path.first().map(String::as_str) == Some(crate_name)
-                && im.path.get(1).map(String::as_str) == Some(name)
-            {
+            let module = im.from_module_path();
+            let same_crate = module == crate_name
+                || module.rsplit('.').next() == Some(crate_name)
+                || crate_name.rsplit('.').next() == module.rsplit('.').next();
+            if same_crate && im.imported_name() == name {
                 return true;
             }
         } else if im.path.join(".") == crate_name
@@ -1209,24 +1216,7 @@ fn collect_mod_imports<'a>(mods: &'a [ModDecl], out: &mut Vec<&'a ImportDecl>) {
 }
 
 fn bind_name(im: &ImportDecl) -> String {
-    if im.path.is_empty() {
-        return String::new();
-    }
-    if im.is_from {
-        if im.path.len() < 2 {
-            return String::new();
-        }
-        return if im.alias.is_empty() {
-            im.path[1].clone()
-        } else {
-            im.alias.clone()
-        };
-    }
-    if im.alias.is_empty() {
-        im.path.last().cloned().unwrap_or_default()
-    } else {
-        im.alias.clone()
-    }
+    im.bind_name()
 }
 
 fn unresolved_name(message: &str) -> Option<String> {

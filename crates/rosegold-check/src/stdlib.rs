@@ -1,7 +1,7 @@
 use crate::project::Project;
 use crate::types::is_host_module;
 use rosegold_syntax::{tokenize, ImportDecl, Program, Tok};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
@@ -591,7 +591,7 @@ pub fn files_for_crate(crate_name: &str, from_file: &str) -> Vec<PathBuf> {
         Some(dir) => dir,
         None => match project_module(crate_name, from_file) {
             Some(dir) => dir,
-            None => return files,
+            None => return local_module_files(crate_name, from_file),
         },
     };
     if dir.is_file() {
@@ -602,6 +602,77 @@ pub fn files_for_crate(crate_name: &str, from_file: &str) -> Vec<PathBuf> {
         files.push(normalize_abs(&file));
     }
     files
+}
+
+fn local_module_files(name: &str, from_file: &str) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    if name.is_empty() {
+        return files;
+    }
+    let mut seen = HashSet::new();
+    let mut bases = Vec::new();
+    if !from_file.is_empty() {
+        let parent = Path::new(from_file)
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| PathBuf::from("."));
+        bases.push(parent);
+    } else {
+        bases.push(std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    }
+    let dotted = name.replace('.', std::path::MAIN_SEPARATOR_STR);
+    let first = name.split('.').next().unwrap_or(name);
+    for base in &bases {
+        let before = files.len();
+        push_local_dir(&base.join(name), &mut files, &mut seen);
+        if dotted != name {
+            push_local_dir(&base.join(&dotted), &mut files, &mut seen);
+        }
+        if base.is_dir() {
+            for path in list_rg_files(base) {
+                if let Ok(text) = std::fs::read_to_string(&path) {
+                    if file_has_mod_named(&text, first) || file_has_mod_named(&text, name) {
+                        push_local_file(&path, &mut files, &mut seen);
+                    }
+                }
+            }
+        }
+        if files.len() > before {
+            return files;
+        }
+    }
+    files
+}
+
+fn push_local_dir(dir: &Path, files: &mut Vec<PathBuf>, seen: &mut HashSet<String>) {
+    for path in list_rg_files(dir) {
+        push_local_file(&path, files, seen);
+    }
+}
+
+fn push_local_file(path: &Path, files: &mut Vec<PathBuf>, seen: &mut HashSet<String>) {
+    if !path.is_file() {
+        return;
+    }
+    let abs = normalize_abs(path);
+    let id = generic(&abs);
+    if seen.insert(id) {
+        files.push(abs);
+    }
+}
+
+fn file_has_mod_named(source: &str, name: &str) -> bool {
+    let mut junk = Vec::new();
+    let tokens = tokenize(source, "", &mut junk);
+    for i in 0..tokens.len().saturating_sub(1) {
+        if tokens[i].kind == Tok::Module
+            && tokens[i + 1].kind == Tok::Identifier
+            && tokens[i + 1].text == name
+        {
+            return true;
+        }
+    }
+    false
 }
 
 pub fn crate_from_imports(program: &Program, local: &str) -> String {
@@ -646,12 +717,7 @@ fn from_bind<'a>(program: &'a Program, local: &str) -> Option<&'a ImportDecl> {
         if !im.is_from || im.path.len() < 2 {
             continue;
         }
-        let exported = im.path[1].as_str();
-        let bind = if im.alias.is_empty() {
-            exported
-        } else {
-            im.alias.as_str()
-        };
+        let bind = im.bind_name();
         if local == bind {
             return Some(im);
         }
@@ -661,13 +727,13 @@ fn from_bind<'a>(program: &'a Program, local: &str) -> Option<&'a ImportDecl> {
 
 pub fn from_bind_crate(program: &Program, local: &str) -> String {
     from_bind(program, local)
-        .map(|im| im.path[0].clone())
+        .map(|im| im.from_module_path())
         .unwrap_or_default()
 }
 
 pub fn from_bind_exported(program: &Program, local: &str) -> String {
     from_bind(program, local)
-        .map(|im| im.path[1].clone())
+        .map(|im| im.imported_name().to_string())
         .unwrap_or_default()
 }
 
@@ -779,8 +845,8 @@ mod tests {
     fn mod_api_loads_from_terralite_not_the_old_tlmodapi_folder() {
         let from = "/missing/TerraLite/mods/guide/src/mod.rg";
         let file = crate_dir("ModAPI", from).expect("ModAPI");
-        let bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../builtin/std/TerraLite/ModAPI.rg");
+        let bundled =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../builtin/std/TerraLite/ModAPI.rg");
         assert!(same_file(&file, &bundled), "{}", file.display());
         assert!(file.is_file());
         let shown = generic(&weakly_canonical(&file)).to_lowercase();
@@ -819,7 +885,9 @@ mod tests {
     #[test]
     fn ember_mod_typechecks() {
         let Some(root) = checkout("TERRALITE_ROOT", "TerraLite") else {
-            eprintln!("skipping ember_mod_typechecks: TerraLite checkout not found (set TERRALITE_ROOT)");
+            eprintln!(
+                "skipping ember_mod_typechecks: TerraLite checkout not found (set TERRALITE_ROOT)"
+            );
             return;
         };
         let path = root.join("mods").join("ember.rg");
