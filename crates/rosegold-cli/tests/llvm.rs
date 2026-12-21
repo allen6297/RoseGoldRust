@@ -28,6 +28,20 @@ fn rg(args: &[&str]) -> (i32, String, String) {
     )
 }
 
+fn walk_top_rg(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<_> = rd.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) == Some("rg") {
+            out.push(path);
+        }
+    }
+}
+
 fn walk_rg(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = fs::read_dir(dir) else {
         return;
@@ -83,7 +97,7 @@ fn llvm_pass_suite_matches_interpreter() {
     }
     let root = repo_root().join("tests/pass");
     let mut files = Vec::new();
-    walk_rg(&root, &mut files);
+    walk_top_rg(&root, &mut files);
     assert!(!files.is_empty(), "no pass files under {}", root.display());
     for path in files {
         assert_llvm_parity(&path);

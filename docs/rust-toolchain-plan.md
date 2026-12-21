@@ -1,6 +1,6 @@
 # RoseGold Rust toolchain
 
-This repository is the RoseGold toolchain: parser, checker, interpreter, bytecode VM, LLVM backend, language service, Godot 4 host, and `rg` CLI. Language syntax is documented in [`language.md`](language.md). The standard library is documented in [`stdlib.md`](stdlib.md). Current build, test, and release commands are in the root `README.md`. RoseGoldJava remains an optional language oracle when `ROSEGOLD_JAVA` (or a sibling `RoseGoldJava` checkout) is present.
+This repository is the RoseGold toolchain: parser, checker, interpreter, bytecode VM, LLVM backend, language service, Godot 4 host, and `rg` CLI. Language syntax is documented in [`language.md`](language.md). The standard library is documented in [`stdlib.md`](stdlib.md). Current build, test, and release commands are in the root `README.md`.
 
 ## Status on `master`
 
@@ -166,7 +166,7 @@ scripts
 
 `cargo test --workspace` runs crate tests and the in-repo suite under `tests/pass` and `tests/fail`. `rg test tests` runs the same files. `rg test examples` runs the example project's `@test` entry. VM parity tests compare bytecode execution with the tree walk. LLVM tests compare `rg llvm --run` with `rg run` when `clang` is on `PATH`.
 
-When `ROSEGOLD_JAVA` points at a RoseGoldJava checkout, the optional Java pass/fail suite also runs. Those tests skip when the checkout is absent. `TERRALITE_ROOT` similarly enables the optional TerraLite `ember.rg` typecheck.
+`TERRALITE_ROOT` enables the optional TerraLite `ember.rg` typecheck.
 
 ## TerraLite
 
@@ -180,5 +180,4 @@ These items are still open. They are not required for the current `rg run` / `rg
 - **LLVM CI on Windows.** GitHub Actions runs `rg llvm --run` over the pass suite and examples on Linux. Windows CI builds the Godot host with clang and does not run the LLVM parity loop.
 - **Tree-walk fallback.** A function with no bytecode path still walks the AST. The pass suite and examples currently lower, including FFI; a new construct can still miss an opcode until compile/VM/LLVM catch up.
 - **Godot editor product.** The GDExtension host loads a compiled script library and the demo runs. A full editor plugin, debugger, and packaged Asset Library addon are not in this repository.
-- **Java oracle coverage.** The in-repo `tests/pass` and `tests/fail` directories are the Rust suite. The larger RoseGoldJava pass/fail set still runs only when `ROSEGOLD_JAVA` is set.
 - **`from` import depth.** `from a import name` is two segments. Nested `from a.b import name` is rejected.

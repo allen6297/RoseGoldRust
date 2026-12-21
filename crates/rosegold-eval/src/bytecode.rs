@@ -1,4 +1,4 @@
-//! Register bytecode. The dump text matches `Bytecode.Fn.dump` in the Java compiler.
+//! Register bytecode and its textual dump.
 
 use std::rc::Rc;
 
@@ -55,12 +55,12 @@ pub enum Const {
 }
 
 impl Const {
-    pub fn java_dump(&self) -> String {
+    pub fn dump(&self) -> String {
         match self {
             Const::Void => "Void".to_string(),
             Const::Bool(b) => format!("Bool {b}"),
             Const::Int(n) => format!("Int {n}"),
-            Const::Float(n) => format!("Float {}", java_double(*n)),
+            Const::Float(n) => format!("Float {}", format_float(*n)),
             Const::Str(s) => format!("String {s}"),
         }
     }
@@ -171,7 +171,7 @@ impl Fn {
             ss.push_str("  const ");
             ss.push_str(&i.to_string());
             ss.push_str("  ");
-            ss.push_str(&c.java_dump());
+            ss.push_str(&c.dump());
             ss.push('\n');
         }
         ss
@@ -247,7 +247,7 @@ fn format_inst(inst: &Inst) -> String {
     }
 }
 
-fn java_double(n: f64) -> String {
+fn format_float(n: f64) -> String {
     if n.is_nan() {
         return "NaN".to_string();
     }

@@ -1,4 +1,4 @@
-//! Lowers functions the way `Compile.java` does. A function that cannot be
+//! Lowers functions to register bytecode. A function that cannot be
 //! lowered stays on the tree-walk interpreter.
 
 use std::collections::{HashMap, HashSet};
@@ -1501,7 +1501,14 @@ impl<'a> Compiler<'a> {
         let type_method = recv_ty
             .as_ref()
             .is_some_and(|ty| self.checker.lookup_method(ty, &e.text).1.is_some());
-        let mut use_ufcs = ufcs.is_some() && method_op_id(&e.text) < 0 && !type_method;
+        let builtin_method = match recv_ty.as_deref() {
+            Some("Array") => matches!(e.text.as_str(), "len" | "push" | "pop"),
+            Some("Map") => matches!(e.text.as_str(), "len" | "has" | "keys" | "remove" | "insert"),
+            Some("String") => e.text == "len",
+            None => method_op_id(&e.text) >= 0,
+            _ => false,
+        };
+        let mut use_ufcs = ufcs.is_some() && !builtin_method && !type_method;
         if use_ufcs && recv.kind == ExprKind::Var {
             use_ufcs = !self.is_type_method_name(&e.text);
         }
@@ -1984,6 +1991,21 @@ impl<'a> Compiler<'a> {
     }
 
     fn recv_type_hint(&self, recv: &Expr) -> Option<String> {
+        if recv.kind == ExprKind::Int {
+            return Some("Int".to_string());
+        }
+        if recv.kind == ExprKind::Float {
+            return Some("Float".to_string());
+        }
+        if recv.kind == ExprKind::String {
+            return Some("String".to_string());
+        }
+        if recv.kind == ExprKind::Bool {
+            return Some("Bool".to_string());
+        }
+        if recv.kind == ExprKind::Array {
+            return Some("Array".to_string());
+        }
         if recv.kind == ExprKind::StructLit {
             return Some(recv.text.clone());
         }

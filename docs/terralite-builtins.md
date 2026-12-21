@@ -1,8 +1,8 @@
 # TerraLite builtins for RoseGold mods
 
-Read-only look at what a `.rg` mod can call inside TerraLite, and how that surface compares with the Java language host and the Rust interpreter. No code was changed.
+Read-only look at what a `.rg` mod can call inside TerraLite, and how that surface compares with the Rust interpreter. No code was changed.
 
-TerraLite is a sibling game checkout (`TERRALITE_ROOT`). The language the game actually runs is the Rust interpreter in this repository (`rosegold-eval::Session`), loaded by TerraLite's `crates/rosegold`. A RoseGoldJava checkout (`ROSEGOLD_JAVA`) is the language oracle. It has no game world, no hooks, and no `ModAPI`.
+TerraLite is a sibling game checkout (`TERRALITE_ROOT`). The language the game actually runs is the Rust interpreter in this repository (`rosegold-eval::Session`), loaded by TerraLite's `crates/rosegold`. That interpreter has no game world, no hooks, and no `ModAPI` until TerraLite loads a mod.
 
 `Pack::builtin()` in TerraLite is the block and item pack, not a RoseGold module. A mod does not import it.
 
@@ -144,11 +144,9 @@ Of those stored entries, the game uses two:
 
 TerraLite does not ship its own std. `Session::load` uses the Rust tree.
 
-Language hosts, same names as Java: `checks` (`eq`, `neq`, `eq_string`, `that`, `truthy`), `process` (`argv`, `argc`), `__math`, `__str`, `__io`, `__uuid`, `__time`, `__path`, `__json`, `__regex`, `__ui`. Top-level `print`, `len`, `assert`, `argv`, and `argv_len` are the interpreter, not TerraLite.
+Language hosts: `checks` (`eq`, `neq`, `eq_string`, `that`, `truthy`), `process` (`argv`, `argc`), `__math`, `__str`, `__io`, `__uuid`, `__time`, `__path`, `__json`, `__regex`, `__ui`. Top-level `print`, `len`, `assert`, `argv`, and `argv_len` are the interpreter, not TerraLite.
 
-Std children Java also has: `std.math`, `std.str`, `std.io`, `std.vec`, `std.time`, `std.path`, `std.json`, `std.regex`, `std.ui`.
-
-Std children only the Rust tree has: `std.collections`, `std.helpers`, `std.ModAPI`, `std.Blocks`, `std.Items`, `std.Entities`, `std.BlockEntities`, `std.GUIAPI`, `std.SettingsAPI`.
+Std children: `std.math`, `std.str`, `std.io`, `std.vec`, `std.time`, `std.path`, `std.json`, `std.regex`, `std.ui`, `std.collections`, `std.helpers`, `std.ModAPI`, `std.Blocks`, `std.Items`, `std.Entities`, `std.BlockEntities`, `std.GUIAPI`, `std.SettingsAPI`.
 
 `std.helpers` is the small mod helper (`id`, `same_id`, `holding`, `block_at`, `air`, `replace_block`, `stack_at_least`). It calls `player.held`, `world.get_block`, `world.is_air`, `world.set_block`, and `player.count`, so it only works inside a hook. `rose-kit.rg` imports it.
 
@@ -169,17 +167,15 @@ Live demos under TerraLite `mods/`:
 
 Hook-probe scripts (keep-stone, log-*, red-wool, use-wand, etc.) live under TerraLite `crates/world/testdata/hook_mods` for unit tests and are not loaded at runtime.
 
-## Compared with Java
+## Language hosts and game modules
 
-Java `Types.isHostModule` is `checks`, `process`, `__math`, `__str`, `__io`, `__uuid`, `__time`, `__path`, `__json`, `__regex`, `__ui`. Java `Stdlib.CHILDREN` is `math`, `str`, `io`, `vec`, `time`, `path`, `json`, `regex`, `ui`.
+The interpreter host modules are `checks`, `process`, `__math`, `__str`, `__io`, `__uuid`, `__time`, `__path`, `__json`, `__regex`, and `__ui`. Std children include `math`, `str`, `io`, `vec`, `time`, `path`, `json`, `regex`, `ui`, `collections`, and `helpers`.
 
-Java has no `hooks`, `events`, `world`, `player`, `item`, `block`, `recipe`, or `modapi`. `import ModAPI` and `import helpers` do not resolve. `builtin/std` in the Java tree has no `TerraLite/ModAPI.rg`, `helpers`, or `collections`. A TerraLite mod does not run on the Java interpreter.
+The interpreter itself has no `hooks`, `events`, `world`, `player`, `item`, `block`, `recipe`, or `modapi` until TerraLite loads a mod. `import ModAPI` and `import helpers` resolve from this repository's `builtin/std`.
 
-The Rust interpreter implements those Java host names. TerraLite therefore has the language hosts Java has, plus the game modules Java does not.
+`builtin/godot` holds Godot stubs. TerraLite does not load them.
 
-Java also has a Godot stub under `builtin/godot`. TerraLite does not load it. That is outside this host.
-
-`std.ui` sources now live in the Rust tree. The Java checkout no longer finds `std.ui`. TerraLite uses the Rust copy. That desktop UI is still not a game screen.
+`std.ui` sources live in this tree. That desktop UI is still not a game screen.
 
 ## Compared with the Rust interpreter
 
@@ -207,4 +203,4 @@ What the game does that a bare `rg run` does not:
 5. `item.hardness`, `item.light`, and `item.replaces` read the block table at metadata 0. An item that is not a block looks missing. Script `block.hardness` / `block.light` feed that table for registered blocks.
 6. The Fabric-style registries in `k's-guide` mostly record names. Entities, item groups, events, config, resources, and the `TEXTURE` registry do not create game objects. Block entities are a list of ids. Screens are a list of ids. Commands are labels. Particles are a color.
 7. The hotbar a hook sees is the last synced client hotbar, five slots in the current client, indexed from 1. There is no armor, offhand, or full inventory.
-8. Java cannot load these mods. The game hosts and `ModAPI` / `helpers` exist only in the Rust interpreter.
+8. The game hosts and `ModAPI` / `helpers` exist in this Rust interpreter and in TerraLite's loader.

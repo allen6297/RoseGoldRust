@@ -5,7 +5,7 @@ use std::time::SystemTime;
 
 use rosegold_check::{
     crate_from_imports, crate_of, files_for_crate, from_bind_crate, from_bind_exported,
-    godot_project, godot_stub_dir, java_abs, lookup, type_head,
+    godot_project, godot_stub_dir, lookup, normalize_abs, type_head,
 };
 use rosegold_syntax::*;
 
@@ -155,7 +155,7 @@ fn name_in_crate(crate_name: &str, name: &str, from_file: &str) -> Option<Loc> {
 
 fn file_loc(file: &Path, name: &str) -> Option<Loc> {
     let src = crate::buffers::read_text(&file.display().to_string())?;
-    let path = java_abs(file).display().to_string();
+    let path = normalize_abs(file).display().to_string();
     if let Some(t) = idents::name_token(&src, 1, name) {
         return Some(loc_at(&path, name, &src, 1, t.col()));
     }
@@ -531,7 +531,7 @@ fn with_engine<T>(from_file: &str, f: impl FnOnce(&Engine) -> T) -> Option<T> {
         return None;
     }
     let dir = godot_stub_dir(from_file)?;
-    let lib = java_abs(&dir.join("lib.rg"));
+    let lib = normalize_abs(&dir.join("lib.rg"));
     if !lib.is_file() {
         return None;
     }

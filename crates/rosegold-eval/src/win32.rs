@@ -1,4 +1,4 @@
-//! Win32 window for `__ui`, matching the Swing host in `HostUi` when a desktop exists.
+//! Win32 window for `__ui` when a desktop exists.
 //! Hidden windows stay invisible. `run` pumps until every native window is closed.
 
 #![cfg(windows)]

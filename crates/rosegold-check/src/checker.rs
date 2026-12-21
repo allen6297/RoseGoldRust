@@ -77,12 +77,11 @@ pub struct Checker {
     pub current_module: RefCell<String>,
     project: RefCell<Option<Project>>,
     project_loaded: Cell<bool>,
-    /// Other scripts in the Godot project. Inherited fields are copied from these,
-    /// the same way Java keeps `Checker.extras`.
+    /// Other scripts in the Godot project. Inherited fields are copied from these.
     pub extras: RefCell<Vec<Program>>,
     /// Method the checker resolved for a call, keyed by file and span offset.
     /// The compiler uses it to fill default arguments when the receiver is not
-    /// `self` or a field, the same way Java keeps `Expr.callee`.
+    /// `self` or a field.
     pub resolved_calls: RefCell<HashMap<(String, usize), FnRc>>,
 }
 
@@ -112,7 +111,7 @@ pub fn check_owned(
 }
 
 /// Checker pass used by the tree-walk interpreter.
-/// Matches Java `Checker.check` (no unused-import pass, not a Godot project load).
+/// No unused-import pass, and not a Godot project load.
 pub fn check_interpreted(mut program: Program, file: &str) -> (Checker, Vec<Diagnostic>) {
     let expanded = crate::expand::expand(&mut program, file);
     let checker = Checker::new(program, file, expanded);

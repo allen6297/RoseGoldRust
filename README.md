@@ -57,12 +57,11 @@ cargo test --workspace
 
 GitHub Actions runs the same check, test, and CLI commands on Ubuntu and Windows, including `rg fmt --check` over `builtin/`, `tests/pass/`, `examples/`, and `godot/demo/`. See `.github/workflows/ci.yml`.
 
-Optional sibling checkouts:
+Optional sibling checkout:
 
-- `ROSEGOLD_JAVA` — RoseGoldJava tree used by the optional Java pass/fail suite
 - `TERRALITE_ROOT` — TerraLite tree used by `ember.rg` typecheck
 
-If those directories are absent, the matching tests skip. The Windows sibling paths `C:\CODE\RoseGoldJava` and `C:\CODE\TerraLite` are still used when they exist.
+If that directory is absent, the matching test skips. The Windows sibling path `C:\CODE\TerraLite` is still used when it exists.
 
 `rg llvm --run` and `rg godot` need `clang` on `PATH`. The LLVM backend lowers the in-repo `tests/pass` suite and the `examples/` programs, including `examples/ffi`, control flow, closures, f-strings, collections, structs/classes/enums, `match`/`switch`, `try`/`throw`/`catch`, macros (`print!`, `assert!`, `vec!`, `@derive`), the standard library, and `extern` FFI. `extern` FFI lowers on both the bytecode VM and LLVM backends. Native library names in a script may use `.dll`, `.so`, or `.dylib`; the loader opens the platform file next to the script.
 

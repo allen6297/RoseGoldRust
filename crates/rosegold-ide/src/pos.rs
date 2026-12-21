@@ -1,5 +1,4 @@
-/// Java `SourcePos`. Offsets are Unicode scalar indexes, which match Java
-/// `String` indexes for the ASCII sources the language service is given.
+/// Source positions. Offsets are Unicode scalar indexes.
 
 pub fn char_len(text: &str) -> usize {
     text.chars().count()

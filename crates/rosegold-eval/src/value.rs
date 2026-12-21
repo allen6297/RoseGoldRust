@@ -451,10 +451,10 @@ pub fn format_float_print(real: f64) -> String {
     if real.is_finite() {
         let r = real.round_ties_even();
         if real == r {
-            return java_long_cast(real).to_string();
+            return trunc_i64(real).to_string();
         }
     }
-    let mut s = java_double_to_string(real);
+    let mut s = format_float(real);
     if let Some(stripped) = s.strip_suffix(".0") {
         s = stripped.to_string();
     }
@@ -469,7 +469,7 @@ pub fn json_float(n: f64) -> String {
             "0".to_string()
         };
     }
-    let s = java_double_to_string(n);
+    let s = format_float(n);
     if !s.contains('.') && !s.contains('e') && !s.contains('E') {
         format!("{s}.0")
     } else {
@@ -477,7 +477,7 @@ pub fn json_float(n: f64) -> String {
     }
 }
 
-fn java_long_cast(real: f64) -> i64 {
+fn trunc_i64(real: f64) -> i64 {
     if real.is_nan() {
         return 0;
     }
@@ -490,7 +490,7 @@ fn java_long_cast(real: f64) -> i64 {
     real as i64
 }
 
-pub fn java_double_to_string(n: f64) -> String {
+pub fn format_float(n: f64) -> String {
     if n.is_nan() {
         return "NaN".to_string();
     }
@@ -558,19 +558,19 @@ pub fn utf16_find(hay: &str, needle: &str) -> i64 {
     }
 }
 
-pub fn java_trim(s: &str) -> String {
+pub fn trim_text(s: &str) -> String {
     s.trim_matches(|c: char| (c as u32) <= 0x20).to_string()
 }
 
-pub fn java_upper(s: &str) -> String {
-    java_case(s, true)
+pub fn upper_text(s: &str) -> String {
+    change_case(s, true)
 }
 
-pub fn java_lower(s: &str) -> String {
-    java_case(s, false)
+pub fn lower_text(s: &str) -> String {
+    change_case(s, false)
 }
 
-fn java_case(s: &str, upper: bool) -> String {
+fn change_case(s: &str, upper: bool) -> String {
     let mut out = String::new();
     for c in s.chars() {
         let mapped: String = if upper {

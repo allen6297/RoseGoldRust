@@ -121,6 +121,7 @@ void rg_member_raw(RGValue *dest, const RGValue *obj, const char *name);
 void rg_field_set(RGValue *obj, const char *name, const RGValue *val);
 void rg_field_set_raw(RGValue *obj, const char *name, const RGValue *val);
 void rg_register_method(const char *type, const char *method, void (*fn)(RGValue *, RGValue *, int32_t));
+void rg_register_async_method(const char *type, const char *method, void (*fn)(RGValue *, RGValue *, int32_t));
 void rg_register_parent(const char *child, const char *parent);
 void rg_call_method(RGValue *dest, RGValue *base, int32_t argc, const char *name);
 void rg_enum_type(RGValue *dest, const char *name);

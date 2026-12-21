@@ -77,6 +77,7 @@ typedef struct RGMethodReg {
     const char *type;
     const char *method;
     RGFn fn;
+    int is_async;
 } RGMethodReg;
 
 typedef struct RGParentReg {
@@ -1939,7 +1940,7 @@ void rg_field_set_raw(RGValue *obj, const char *name, const RGValue *val) {
     g_field_raw = prev;
 }
 
-void rg_register_method(const char *type, const char *method, void (*fn)(RGValue *, RGValue *, int32_t)) {
+static void rg_register_method_flag(const char *type, const char *method, void (*fn)(RGValue *, RGValue *, int32_t), int is_async) {
     if (fn == NULL) {
         return;
     }
@@ -1955,7 +1956,16 @@ void rg_register_method(const char *type, const char *method, void (*fn)(RGValue
     g_methods[g_nmethods].type = type != NULL ? type : "";
     g_methods[g_nmethods].method = method != NULL ? method : "";
     g_methods[g_nmethods].fn = fn;
+    g_methods[g_nmethods].is_async = is_async;
     g_nmethods++;
+}
+
+void rg_register_method(const char *type, const char *method, void (*fn)(RGValue *, RGValue *, int32_t)) {
+    rg_register_method_flag(type, method, fn, 0);
+}
+
+void rg_register_async_method(const char *type, const char *method, void (*fn)(RGValue *, RGValue *, int32_t)) {
+    rg_register_method_flag(type, method, fn, 1);
 }
 
 void rg_register_parent(const char *child, const char *parent) {
@@ -1989,7 +1999,7 @@ static const char *rg_parent_of(const char *type) {
     return NULL;
 }
 
-static RGFn rg_lookup_method_on(const char *type, const char *method) {
+static RGMethodReg *rg_lookup_method_reg_on(const char *type, const char *method) {
     if (type == NULL) {
         type = "";
     }
@@ -2000,23 +2010,44 @@ static RGFn rg_lookup_method_on(const char *type, const char *method) {
         const char *t = g_methods[i].type != NULL ? g_methods[i].type : "";
         const char *m = g_methods[i].method != NULL ? g_methods[i].method : "";
         if (strcmp(t, type) == 0 && strcmp(m, method) == 0) {
-            return g_methods[i].fn;
+            return &g_methods[i];
         }
     }
     return NULL;
 }
 
-static RGFn rg_lookup_method(const char *type, const char *method) {
+static RGMethodReg *rg_lookup_method_reg(const char *type, const char *method) {
     int32_t n = 0;
     while (type != NULL && type[0] != '\0' && n < 64) {
-        RGFn fn = rg_lookup_method_on(type, method);
-        if (fn != NULL) {
-            return fn;
+        RGMethodReg *hit = rg_lookup_method_reg_on(type, method);
+        if (hit != NULL) {
+            return hit;
         }
         type = rg_parent_of(type);
         n++;
     }
     return NULL;
+}
+
+static RGFn rg_lookup_method_on(const char *type, const char *method) {
+    RGMethodReg *hit = rg_lookup_method_reg_on(type, method);
+    return hit != NULL ? hit->fn : NULL;
+}
+
+static RGFn rg_lookup_method(const char *type, const char *method) {
+    RGMethodReg *hit = rg_lookup_method_reg(type, method);
+    return hit != NULL ? hit->fn : NULL;
+}
+
+static void rg_invoke_method(RGValue *dest, RGValue *base, int32_t argc, RGMethodReg *hit) {
+    if (hit == NULL || hit->fn == NULL) {
+        rg_die("cannot call method on value");
+    }
+    if (hit->is_async) {
+        rg_spawn(dest, hit->fn, base, argc);
+        return;
+    }
+    hit->fn(dest, base, argc);
 }
 
 static int32_t rg_engine_signal(RGValue *dest, RGValue *base, int32_t argc, const char *name) {
@@ -2133,8 +2164,8 @@ void rg_call_method(RGValue *dest, RGValue *base, int32_t argc, const char *name
         if (g_godot_value != NULL && g_godot_value(type, recv, name, argc > 1 ? &base[1] : NULL, argc > 1 ? argc - 1 : 0, dest)) {
             return;
         }
-        RGFn fn = rg_lookup_method(type, name);
-        if (fn == NULL) {
+        RGMethodReg *hit = rg_lookup_method_reg(type, name);
+        if (hit == NULL) {
             if (g_godot_call != NULL && s->object_id != 0) {
                 g_godot_call(s->object_id, name, argc > 1 ? &base[1] : NULL, argc > 1 ? argc - 1 : 0, dest);
                 return;
@@ -2142,7 +2173,7 @@ void rg_call_method(RGValue *dest, RGValue *base, int32_t argc, const char *name
             fprintf(stderr, "struct %s has no method '%s'\n", type, name);
             exit(1);
         }
-        fn(dest, base, argc);
+        rg_invoke_method(dest, base, argc, hit);
         return;
     }
     if (recv->kind == RG_ARRAY || recv->kind == RG_MAP || recv->kind == RG_STRING) {
@@ -2170,12 +2201,12 @@ void rg_call_method(RGValue *dest, RGValue *base, int32_t argc, const char *name
     if (recv->kind == RG_ENUM) {
         RGEnum *en = rg_as_enum(recv);
         const char *type = en != NULL && en->type != NULL ? en->type : "";
-        RGFn fn = rg_lookup_method(type, name);
-        if (fn == NULL) {
+        RGMethodReg *hit = rg_lookup_method_reg(type, name);
+        if (hit == NULL) {
             fprintf(stderr, "enum %s has no method '%s'\n", type, name);
             exit(1);
         }
-        fn(dest, base, argc);
+        rg_invoke_method(dest, base, argc, hit);
         return;
     }
     if (recv->kind == RG_ENUM_TYPE) {

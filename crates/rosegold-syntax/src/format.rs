@@ -421,7 +421,9 @@ impl Printer {
         if func.is_async {
             self.write("async ");
         }
-        self.write("fn (");
+        self.write("fn ");
+        self.type_params(&func.type_params);
+        self.write("(");
         self.write_params(func);
         self.write(")");
         if func.throws_ex {
