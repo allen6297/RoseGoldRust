@@ -145,11 +145,7 @@ fn llvm_assert_bang_failure_keeps_message() {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let path = dir.join("assert_fail.rg");
-    fs::write(
-        &path,
-        "@test\nfn fails() {\n    assert!(1 > 2);\n}\n",
-    )
-    .unwrap();
+    fs::write(&path, "@test\nfn fails() {\n    assert!(1 > 2);\n}\n").unwrap();
     let shown = path.to_string_lossy().to_string();
     let exe = env!("CARGO_BIN_EXE_rg");
     let out = Command::new(exe)
@@ -160,7 +156,11 @@ fn llvm_assert_bang_failure_keeps_message() {
     let stdout = normalize_stdout(&String::from_utf8_lossy(&out.stdout));
     let stderr = String::from_utf8_lossy(&out.stderr);
     let _ = fs::remove_dir_all(&dir);
-    assert_eq!(out.status.code(), Some(1), "stdout={stdout} stderr={stderr}");
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "stdout={stdout} stderr={stderr}"
+    );
     assert!(
         stdout.contains("assertion failed: 1 > 2"),
         "stdout={stdout} stderr={stderr}"
@@ -291,7 +291,11 @@ fn prepare_ffi_dir(dir: &Path) {
     for name in ["main.rg", "add.lua", "c_add.c", "cpp_add.cpp"] {
         fs::copy(example.join(name), dir.join(name)).unwrap();
     }
-    compile_shared(&dir.join("c_add.c"), &dir.join(format!("c_add{}", native_suffix())), false);
+    compile_shared(
+        &dir.join("c_add.c"),
+        &dir.join(format!("c_add{}", native_suffix())),
+        false,
+    );
     compile_shared(
         &dir.join("cpp_add.cpp"),
         &dir.join(format!("cpp_add{}", native_suffix())),
@@ -379,4 +383,303 @@ fn llvm_ffi_example_matches_interpreter() {
         llvm_out,
         "6\n7\n8\n9\nrust hi\n0.5\nvoid\n4\n6\n11\n5\n6\n10\ntrue\n8\nfalse\n9\n6\n4\n2\n4\n8\n9\n5\n15\n7\n0\n2\ntrue\n"
     );
+}
+
+fn rg_in(cwd: &Path, args: &[&str]) -> (i32, String, String) {
+    let exe = env!("CARGO_BIN_EXE_rg");
+    let out = Command::new(exe)
+        .args(args)
+        .current_dir(cwd)
+        .output()
+        .expect("spawn rg");
+    (
+        out.status.code().unwrap_or(1),
+        String::from_utf8_lossy(&out.stdout).to_string(),
+        String::from_utf8_lossy(&out.stderr).to_string(),
+    )
+}
+
+fn assert_parity_in(cwd: &Path, file: &str) {
+    let (ic, interp, ierr) = rg_in(cwd, &["run", file]);
+    let (lc, llvm, lerr) = rg_in(cwd, &["llvm", "--run", file]);
+    let interp = normalize_stdout(&interp);
+    let llvm = normalize_stdout(&llvm);
+    assert_eq!(
+        ic, 0,
+        "{file}: interpreter failed\nstdout:\n{interp}\nstderr:\n{ierr}"
+    );
+    assert_eq!(
+        lc, 0,
+        "{file}: llvm --run failed\nstdout:\n{llvm}\nstderr:\n{lerr}"
+    );
+    assert_eq!(
+        interp, llvm,
+        "{file}: llvm output differed from interpreter\ninterp:\n{interp}\nllvm:\n{llvm}\nstderr:\n{lerr}"
+    );
+}
+
+#[test]
+fn llvm_wave1_pass_files_match_interpreter() {
+    if !clang_available() {
+        eprintln!("skipping llvm_wave1_pass_files_match_interpreter: clang not on PATH");
+        return;
+    }
+    for rel in [
+        "tests/pass/utf16_strings.rg",
+        "tests/pass/catch_runtime.rg",
+        "tests/pass/json_surrogate.rg",
+        "tests/pass/mangle_mod_collision.rg",
+    ] {
+        assert_llvm_parity(&repo_root().join(rel));
+    }
+}
+
+#[test]
+fn llvm_imported_module_extern_matches_interpreter() {
+    if !clang_available() {
+        eprintln!("skipping llvm_imported_module_extern_matches_interpreter: clang not on PATH");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("rg-llvm-mod-extern-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::create_dir_all(dir.join("helper")).unwrap();
+    let lua = "function add(a, b)\n    return a + b\nend\n";
+    fs::write(dir.join("add.lua"), lua).unwrap();
+    fs::write(dir.join("helper").join("add.lua"), lua).unwrap();
+    fs::write(
+        dir.join("helper").join("lib.rg"),
+        "pub extern lua \"add.lua\" \"add\" fn mod_add(a: Int, b: Int): Int;\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.rg"),
+        "import helper;\nfn main(): Int {\n    print(helper.mod_add(2, 3));\n    return 0;\n}\n",
+    )
+    .unwrap();
+    let ir = rg_in(&dir, &["llvm", "main.rg"]);
+    assert_eq!(ir.0, 0, "llvm emit failed\n{}", ir.2);
+    assert!(
+        !ir.1.contains("undefined value"),
+        "module extern IR referenced a missing string\n{}",
+        ir.1
+    );
+    assert_parity_in(&dir, "main.rg");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn make_escape_link(link: &Path, target: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link).is_ok()
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::symlink_dir(target, link).is_ok()
+            || Command::new("cmd")
+                .args([
+                    "/C",
+                    "mklink",
+                    "/J",
+                    &link.to_string_lossy(),
+                    &target.to_string_lossy(),
+                ])
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
+    }
+}
+
+#[test]
+fn llvm_symlink_escape_is_rejected() {
+    if !clang_available() {
+        eprintln!("skipping llvm_symlink_escape_is_rejected: clang not on PATH");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("rg-llvm-symlink-{}", std::process::id()));
+    let sandbox = root.join("sandbox");
+    let outside = root.join("outside");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&sandbox).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("secret.txt"), "leaked").unwrap();
+    if !make_escape_link(&sandbox.join("escape"), &outside) {
+        eprintln!("skipping llvm_symlink_escape_is_rejected: cannot create symlink");
+        let _ = fs::remove_dir_all(&root);
+        return;
+    }
+    fs::write(
+        sandbox.join("read_escape.rg"),
+        "import io;\nfn main(): Int {\n    do {\n        print(try io.read_text(\"escape/secret.txt\"));\n        print(\"leaked-read\");\n    } catch err {\n        print(\"blocked-read\");\n    }\n    return 0;\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        sandbox.join("write_escape.rg"),
+        "import io;\nfn main(): Int {\n    do {\n        try io.write_text(\"escape/pwned.txt\", \"nope\");\n        print(\"leaked-write\");\n    } catch err {\n        print(\"blocked-write\");\n    }\n    return 0;\n}\n",
+    )
+    .unwrap();
+    assert_parity_in(&sandbox, "read_escape.rg");
+    assert_parity_in(&sandbox, "write_escape.rg");
+    let (code, stdout, stderr) = rg_in(&sandbox, &["run", "read_escape.rg"]);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(normalize_stdout(&stdout), "blocked-read\n");
+    assert!(
+        !outside.join("pwned.txt").exists(),
+        "write escaped the sandbox"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn llvm_case_variant_sibling_is_rejected() {
+    if !clang_available() {
+        eprintln!("skipping llvm_case_variant_sibling_is_rejected: clang not on PATH");
+        return;
+    }
+    #[cfg(windows)]
+    {
+        eprintln!(
+            "skipping llvm_case_variant_sibling_is_rejected: Windows paths are case-insensitive"
+        );
+        return;
+    }
+    #[cfg(unix)]
+    {
+        let root = std::env::temp_dir().join(format!("rg-llvm-case-{}", std::process::id()));
+        let sandbox = root.join("proj");
+        let sibling = root.join("PROJ");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&sandbox).unwrap();
+        fs::create_dir_all(&sibling).unwrap();
+        fs::write(sibling.join("secret.txt"), "leaked").unwrap();
+        fs::write(
+            sandbox.join("escape.rg"),
+            "import io;\nfn main(): Int {\n    do {\n        print(try io.read_text(\"../PROJ/secret.txt\"));\n        print(\"leaked-read\");\n    } catch err {\n        print(\"blocked-read\");\n    }\n    do {\n        try io.write_text(\"../PROJ/pwned.txt\", \"nope\");\n        print(\"leaked-write\");\n    } catch err {\n        print(\"blocked-write\");\n    }\n    return 0;\n}\n",
+        )
+        .unwrap();
+        assert_parity_in(&sandbox, "escape.rg");
+        let (code, stdout, stderr) = rg_in(&sandbox, &["llvm", "--run", "escape.rg"]);
+        assert_eq!(code, 0, "stderr={stderr}");
+        assert_eq!(normalize_stdout(&stdout), "blocked-read\nblocked-write\n");
+        assert!(
+            !sibling.join("pwned.txt").exists(),
+            "write escaped the sandbox through a case-variant sibling"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+}
+
+#[test]
+fn llvm_windows_trailing_space_dotdot_is_rejected() {
+    if !clang_available() {
+        eprintln!("skipping llvm_windows_trailing_space_dotdot_is_rejected: clang not on PATH");
+        return;
+    }
+    #[cfg(not(windows))]
+    {
+        eprintln!("skipping llvm_windows_trailing_space_dotdot_is_rejected: Unix keeps trailing spaces");
+        return;
+    }
+    #[cfg(windows)]
+    {
+        let root = std::env::temp_dir().join(format!("rg-llvm-win-dotdot-{}", std::process::id()));
+        let sandbox = root.join("sandbox");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&sandbox).unwrap();
+        fs::write(root.join("secret.txt"), "leaked").unwrap();
+        fs::write(
+            sandbox.join("escape.rg"),
+            "import io;\nfn main(): Int {\n    do {\n        print(try io.read_text(\".. /secret.txt\"));\n        print(\"leaked-read\");\n    } catch err {\n        print(\"blocked-read\");\n    }\n    do {\n        try io.write_text(\".. /pwned.txt\", \"nope\");\n        print(\"leaked-write\");\n    } catch err {\n        print(\"blocked-write\");\n    }\n    return 0;\n}\n",
+        )
+        .unwrap();
+        assert_parity_in(&sandbox, "escape.rg");
+        let (code, stdout, stderr) = rg_in(&sandbox, &["llvm", "--run", "escape.rg"]);
+        assert_eq!(code, 0, "stderr={stderr}");
+        assert_eq!(normalize_stdout(&stdout), "blocked-read\nblocked-write\n");
+        assert!(
+            !root.join("pwned.txt").exists(),
+            "write escaped the sandbox through a trailing-space parent component"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+}
+
+#[test]
+fn llvm_unix_backslash_sibling_name_stays_outside_sandbox() {
+    if !clang_available() {
+        eprintln!(
+            "skipping llvm_unix_backslash_sibling_name_stays_outside_sandbox: clang not on PATH"
+        );
+        return;
+    }
+    #[cfg(windows)]
+    {
+        eprintln!(
+            "skipping llvm_unix_backslash_sibling_name_stays_outside_sandbox: Windows treats backslash as a separator"
+        );
+        return;
+    }
+    #[cfg(unix)]
+    {
+        let root = std::env::temp_dir().join(format!("rg-llvm-backslash-{}", std::process::id()));
+        let sandbox = root.join("proj");
+        let outside = root.join("proj\\secret.txt");
+        let pwned = root.join("proj\\pwned.txt");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&sandbox).unwrap();
+        fs::write(&outside, "leaked").unwrap();
+        fs::write(
+            sandbox.join("escape.rg"),
+            "import io;\nfn main(): Int {\n    do {\n        print(try io.read_text(\"../proj\\\\secret.txt\"));\n        print(\"leaked-read\");\n    } catch err {\n        print(\"blocked-read\");\n    }\n    do {\n        try io.write_text(\"../proj\\\\pwned.txt\", \"nope\");\n        print(\"leaked-write\");\n    } catch err {\n        print(\"blocked-write\");\n    }\n    return 0;\n}\n",
+        )
+        .unwrap();
+        let (icode, istdout, istderr) = rg_in(&sandbox, &["run", "escape.rg"]);
+        assert_eq!(icode, 0, "stderr={istderr}");
+        assert_eq!(normalize_stdout(&istdout), "blocked-read\nblocked-write\n");
+        let (lcode, _lstdout, lstderr) = rg_in(&sandbox, &["llvm", "--run", "escape.rg"]);
+        assert_eq!(lcode, 0, "stderr={lstderr}");
+        assert!(
+            !pwned.exists(),
+            "write escaped the sandbox through a Unix backslash sibling name"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+}
+
+#[test]
+fn llvm_long_sandbox_path_does_not_crash() {
+    if !clang_available() {
+        eprintln!("skipping llvm_long_sandbox_path_does_not_crash: clang not on PATH");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("rg-llvm-longpath-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let long_name = "a".repeat(4000);
+    fs::write(
+        root.join("long.rg"),
+        format!(
+            "import io;\nfn main(): Int {{\n    do {{\n        try io.write_text(\"{long_name}\", \"x\");\n        print(\"wrote\");\n    }} catch err {{\n        print(\"blocked\");\n    }}\n    return 0;\n}}\n"
+        ),
+    )
+    .unwrap();
+    let (code, stdout, stderr) = rg_in(&root, &["llvm", "--run", "long.rg"]);
+    assert_eq!(code, 0, "long sandbox path failed: stderr={stderr}");
+    let out = normalize_stdout(&stdout);
+    assert!(
+        out == "wrote\n" || out == "blocked\n",
+        "long sandbox path produced unexpected output: stdout={stdout} stderr={stderr}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn llvm_uncaught_runtime_error_keeps_message() {
+    if !clang_available() {
+        eprintln!("skipping llvm_uncaught_runtime_error_keeps_message: clang not on PATH");
+        return;
+    }
+    let (code, _stdout, stderr) = rg(&["llvm", "--run", "tests/fail/div_zero.rg"]);
+    assert_ne!(code, 0, "uncaught division by zero should fail");
+    assert!(stderr.contains("division by zero"), "stderr={stderr}");
 }

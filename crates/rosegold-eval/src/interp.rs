@@ -5193,7 +5193,13 @@ impl Interp {
         if !within(&root, &canon) {
             return Err(self.runtime(&format!("path outside sandbox '{raw}'"), line, col));
         }
-        Ok(canon)
+        let root_real = canonicalize_existing(&root).unwrap_or_else(|| root.clone());
+        let resolved = resolve_sandbox_target(&canon)
+            .ok_or_else(|| self.runtime(&format!("path outside sandbox '{raw}'"), line, col))?;
+        if !within(&root_real, &resolved) {
+            return Err(self.runtime(&format!("path outside sandbox '{raw}'"), line, col));
+        }
+        Ok(resolved)
     }
 
     fn io_throw(&self, msg: &str, line: u32, col: u32) -> Halt {
@@ -6444,24 +6450,122 @@ fn normalize_abs(path: &Path) -> PathBuf {
             Component::ParentDir => {
                 out.pop();
             }
+            Component::Normal(name) => match windows_component(name) {
+                WindowsComponent::Skip => {}
+                WindowsComponent::Parent => {
+                    out.pop();
+                }
+                WindowsComponent::Name(part) => out.push(part),
+            },
             other => out.push(other.as_os_str()),
         }
     }
     out
 }
 
-fn within(root: &Path, canon: &Path) -> bool {
-    let r = path_key(root);
-    let c = path_key(canon);
-    if c == r {
-        return true;
+#[cfg_attr(not(windows), allow(dead_code))]
+enum WindowsComponent {
+    Skip,
+    Parent,
+    Name(std::ffi::OsString),
+}
+
+fn windows_component(name: &std::ffi::OsStr) -> WindowsComponent {
+    #[cfg(windows)]
+    {
+        let mut trimmed = name.to_string_lossy().into_owned();
+        // Trailing spaces are ignored, including on "." and "..".
+        while trimmed.ends_with(' ') {
+            trimmed.pop();
+        }
+        if trimmed.is_empty() || trimmed == "." {
+            return WindowsComponent::Skip;
+        }
+        if trimmed == ".." {
+            return WindowsComponent::Parent;
+        }
+        // CreateFile also strips trailing dots from ordinary names.
+        while trimmed.ends_with(' ') || trimmed.ends_with('.') {
+            trimmed.pop();
+        }
+        if trimmed.is_empty() || trimmed == "." {
+            WindowsComponent::Skip
+        } else if trimmed == ".." {
+            WindowsComponent::Parent
+        } else {
+            WindowsComponent::Name(trimmed.into())
+        }
     }
-    let with_sep = if r.ends_with('\\') {
-        r.clone()
-    } else {
-        format!("{r}\\")
-    };
-    c.starts_with(&with_sep)
+    #[cfg(not(windows))]
+    {
+        WindowsComponent::Name(name.to_os_string())
+    }
+}
+
+fn strip_verbatim(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        if let Some(unc) = rest.strip_prefix(r"UNC\") {
+            return PathBuf::from(format!(r"\\{unc}"));
+        }
+        return PathBuf::from(rest);
+    }
+    path.to_path_buf()
+}
+
+fn canonicalize_existing(path: &Path) -> Option<PathBuf> {
+    fs::canonicalize(path)
+        .ok()
+        .map(|p| normalize_abs(&strip_verbatim(&p)))
+}
+
+fn resolve_sandbox_target(path: &Path) -> Option<PathBuf> {
+    if path.symlink_metadata().is_ok() {
+        return canonicalize_existing(path);
+    }
+    let mut ancestor = path.to_path_buf();
+    let mut rest = Vec::new();
+    loop {
+        let name = ancestor.file_name()?.to_os_string();
+        rest.push(name);
+        if !ancestor.pop() {
+            return None;
+        }
+        if ancestor.symlink_metadata().is_ok() {
+            let mut resolved = canonicalize_existing(&ancestor)?;
+            for part in rest.iter().rev() {
+                resolved.push(part);
+            }
+            return Some(normalize_abs(&resolved));
+        }
+        if ancestor.as_os_str().is_empty() {
+            return None;
+        }
+    }
+}
+
+fn within(root: &Path, canon: &Path) -> bool {
+    let root = strip_verbatim(root);
+    let canon = strip_verbatim(canon);
+    #[cfg(windows)]
+    {
+        let r = path_key(&root);
+        let c = path_key(&canon);
+        if c == r {
+            return true;
+        }
+        let with_sep = if r.ends_with('\\') {
+            r.clone()
+        } else {
+            format!("{r}\\")
+        };
+        c.starts_with(&with_sep)
+    }
+    #[cfg(not(windows))]
+    {
+        // Component-aware: '\\' is a filename byte on Unix, not a separator.
+        canon.starts_with(&root)
+    }
 }
 
 impl Interp {
@@ -6679,13 +6783,9 @@ pub fn dump_ir(source: &str, path: &str) -> Result<String, String> {
     Ok(compile::dump_entry(&checker))
 }
 
+#[cfg(windows)]
 fn path_key(path: &Path) -> String {
-    let s = path.to_string_lossy().replace('/', "\\");
-    if cfg!(windows) {
-        s.to_lowercase()
-    } else {
-        s
-    }
+    path.to_string_lossy().replace('/', "\\").to_lowercase()
 }
 
 #[cfg(test)]
@@ -6738,5 +6838,44 @@ mod tests {
             "{}",
             outcome.message
         );
+    }
+
+    #[test]
+    fn strip_verbatim_keeps_unc_share() {
+        let path = strip_verbatim(Path::new(r"\\?\UNC\server\share\proj"));
+        assert_eq!(path, PathBuf::from(r"\\server\share\proj"));
+        let drive = strip_verbatim(Path::new(r"\\?\D:\a\proj"));
+        assert_eq!(drive, PathBuf::from(r"D:\a\proj"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn within_does_not_treat_backslash_as_separator() {
+        let root = Path::new("/tmp/proj");
+        assert!(within(root, Path::new("/tmp/proj")));
+        assert!(within(root, Path::new("/tmp/proj/file.txt")));
+        assert!(!within(root, Path::new("/tmp/proj\\pwned.txt")));
+        assert!(!within(root, Path::new("/tmp/proj2/file.txt")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_component_keeps_parent_after_trailing_space() {
+        assert!(matches!(
+            windows_component(std::ffi::OsStr::new("..")),
+            WindowsComponent::Parent
+        ));
+        assert!(matches!(
+            windows_component(std::ffi::OsStr::new(".. ")),
+            WindowsComponent::Parent
+        ));
+        assert!(matches!(
+            windows_component(std::ffi::OsStr::new(".")),
+            WindowsComponent::Skip
+        ));
+        assert!(matches!(
+            windows_component(std::ffi::OsStr::new("foo.")),
+            WindowsComponent::Name(_)
+        ));
     }
 }

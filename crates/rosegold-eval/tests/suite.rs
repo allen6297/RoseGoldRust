@@ -578,3 +578,141 @@ fn main(): Int {
         show(Path::new("visible.rg"), &result)
     );
 }
+
+#[test]
+fn io_sandbox_rejects_symlink_escape() {
+    let _cwd = cwd_mutex();
+    let root = std::env::temp_dir().join(format!("rg-eval-symlink-{}", std::process::id()));
+    let sandbox = root.join("sandbox");
+    let outside = root.join("outside");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&sandbox).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("secret.txt"), "leaked").unwrap();
+    let linked = {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, sandbox.join("escape")).is_ok()
+        }
+        #[cfg(windows)]
+        {
+            std::os::windows::fs::symlink_dir(&outside, sandbox.join("escape")).is_ok()
+        }
+    };
+    if !linked {
+        let _ = fs::remove_dir_all(&root);
+        return;
+    }
+    std::env::set_current_dir(&sandbox).unwrap();
+    let source = "import io;\nfn main(): Int {\n    do {\n        print(try io.read_text(\"escape/secret.txt\"));\n        print(\"leaked-read\");\n    } catch err {\n        print(\"blocked-read\");\n    }\n    do {\n        try io.write_text(\"escape/pwned.txt\", \"nope\");\n        print(\"leaked-write\");\n    } catch err {\n        print(\"blocked-write\");\n    }\n    return 0;\n}\n";
+    let result = run_source(source, "sandbox.rg", &["sandbox.rg".to_string()]);
+    let wrote = outside.join("pwned.txt").exists();
+    let _ = std::env::set_current_dir(repo_root());
+    let _ = fs::remove_dir_all(&root);
+    assert!(result.ok, "{}", result.message);
+    assert_eq!(
+        result.out.replace("\r\n", "\n"),
+        "blocked-read\nblocked-write\n"
+    );
+    assert!(!wrote, "write escaped the sandbox");
+}
+
+#[test]
+fn io_sandbox_rejects_case_variant_sibling() {
+    #[cfg(windows)]
+    {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        let _cwd = cwd_mutex();
+        let root = std::env::temp_dir().join(format!("rg-eval-case-{}", std::process::id()));
+        let sandbox = root.join("proj");
+        let sibling = root.join("PROJ");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&sandbox).unwrap();
+        fs::create_dir_all(&sibling).unwrap();
+        fs::write(sibling.join("secret.txt"), "leaked").unwrap();
+        std::env::set_current_dir(&sandbox).unwrap();
+        let source = "import io;\nfn main(): Int {\n    do {\n        print(try io.read_text(\"../PROJ/secret.txt\"));\n        print(\"leaked-read\");\n    } catch err {\n        print(\"blocked-read\");\n    }\n    do {\n        try io.write_text(\"../PROJ/pwned.txt\", \"nope\");\n        print(\"leaked-write\");\n    } catch err {\n        print(\"blocked-write\");\n    }\n    return 0;\n}\n";
+        let result = run_source(source, "sandbox.rg", &["sandbox.rg".to_string()]);
+        let wrote = sibling.join("pwned.txt").exists();
+        let _ = std::env::set_current_dir(repo_root());
+        let _ = fs::remove_dir_all(&root);
+        assert!(result.ok, "{}", result.message);
+        assert_eq!(
+            result.out.replace("\r\n", "\n"),
+            "blocked-read\nblocked-write\n"
+        );
+        assert!(
+            !wrote,
+            "write escaped the sandbox through a case-variant sibling"
+        );
+    }
+}
+
+#[test]
+fn io_sandbox_rejects_unix_backslash_sibling_name() {
+    #[cfg(windows)]
+    {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        let _cwd = cwd_mutex();
+        let root = std::env::temp_dir().join(format!("rg-eval-backslash-{}", std::process::id()));
+        let sandbox = root.join("proj");
+        let outside = root.join("proj\\secret.txt");
+        let pwned = root.join("proj\\pwned.txt");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&sandbox).unwrap();
+        fs::write(&outside, "leaked").unwrap();
+        std::env::set_current_dir(&sandbox).unwrap();
+        let source = "import io;\nfn main(): Int {\n    do {\n        print(try io.read_text(\"../proj\\\\secret.txt\"));\n        print(\"leaked-read\");\n    } catch err {\n        print(\"blocked-read\");\n    }\n    do {\n        try io.write_text(\"../proj\\\\pwned.txt\", \"nope\");\n        print(\"leaked-write\");\n    } catch err {\n        print(\"blocked-write\");\n    }\n    return 0;\n}\n";
+        let result = run_source(source, "sandbox.rg", &["sandbox.rg".to_string()]);
+        let wrote = pwned.exists();
+        let _ = std::env::set_current_dir(repo_root());
+        let _ = fs::remove_dir_all(&root);
+        assert!(result.ok, "{}", result.message);
+        assert_eq!(
+            result.out.replace("\r\n", "\n"),
+            "blocked-read\nblocked-write\n"
+        );
+        assert!(
+            !wrote,
+            "write escaped the sandbox through a Unix backslash sibling name"
+        );
+    }
+}
+
+#[test]
+fn io_sandbox_rejects_windows_trailing_space_dotdot() {
+    #[cfg(not(windows))]
+    {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        let _cwd = cwd_mutex();
+        let root = std::env::temp_dir().join(format!("rg-eval-win-dotdot-{}", std::process::id()));
+        let sandbox = root.join("sandbox");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&sandbox).unwrap();
+        fs::write(root.join("secret.txt"), "leaked").unwrap();
+        std::env::set_current_dir(&sandbox).unwrap();
+        let source = "import io;\nfn main(): Int {\n    do {\n        print(try io.read_text(\".. /secret.txt\"));\n        print(\"leaked-read\");\n    } catch err {\n        print(\"blocked-read\");\n    }\n    do {\n        try io.write_text(\".. /pwned.txt\", \"nope\");\n        print(\"leaked-write\");\n    } catch err {\n        print(\"blocked-write\");\n    }\n    return 0;\n}\n";
+        let result = run_source(source, "sandbox.rg", &["sandbox.rg".to_string()]);
+        let wrote = root.join("pwned.txt").exists();
+        let _ = std::env::set_current_dir(repo_root());
+        let _ = fs::remove_dir_all(&root);
+        assert!(result.ok, "{}", result.message);
+        assert_eq!(
+            result.out.replace("\r\n", "\n"),
+            "blocked-read\nblocked-write\n"
+        );
+        assert!(
+            !wrote,
+            "write escaped the sandbox through a trailing-space parent component"
+        );
+    }
+}

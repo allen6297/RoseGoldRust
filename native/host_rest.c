@@ -11,7 +11,7 @@
 #define rg_cwd getcwd
 #define rg_mkdir_one(p) mkdir((p), 0777)
 #define rg_unlink_one unlink
-#define rg_path_ncmp strncasecmp
+#define rg_path_ncmp strncmp
 #endif
 
 typedef struct RGBuf {
@@ -76,14 +76,99 @@ static void rg_throw_str(const char *msg) {
     rg_throw(&err);
 }
 
+static int rg_canonicalize_path(const char *in, char *out, size_t n);
+static char *rg_norm_abs(const char *in);
+
+static void rg_strip_win_prefix(char *path) {
+    if (path == NULL) {
+        return;
+    }
+    if (strncmp(path, "//?/", 4) == 0) {
+        if ((path[4] == 'U' || path[4] == 'u') && (path[5] == 'N' || path[5] == 'n')
+                && (path[6] == 'C' || path[6] == 'c') && path[7] == '/') {
+            /* //?/UNC/server/share -> //server/share */
+            memmove(path + 1, path + 7, strlen(path + 7) + 1);
+        } else {
+            memmove(path, path + 4, strlen(path + 4) + 1);
+        }
+    }
+}
+
+static int rg_canonicalize_path(const char *in, char *out, size_t n) {
+    if (in == NULL || out == NULL || n == 0) {
+        return 0;
+    }
+#if defined(_WIN32)
+    {
+        HANDLE h;
+        DWORD got;
+        char resolved[RG_PATH_MAX];
+        h = CreateFileA(in, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        if (h == INVALID_HANDLE_VALUE) {
+            return 0;
+        }
+        got = GetFinalPathNameByHandleA(h, resolved, (DWORD) sizeof(resolved), FILE_NAME_NORMALIZED);
+        CloseHandle(h);
+        if (got == 0 || got >= sizeof(resolved)) {
+            return 0;
+        }
+        rg_slash(resolved);
+        rg_strip_win_prefix(resolved);
+        if (strlen(resolved) + 1 > n) {
+            return 0;
+        }
+        memcpy(out, resolved, strlen(resolved) + 1);
+        return 1;
+    }
+#else
+    {
+        char resolved[RG_PATH_MAX];
+        if (realpath(in, resolved) == NULL) {
+            return 0;
+        }
+        rg_slash(resolved);
+        rg_strip_win_prefix(resolved);
+        if (strlen(resolved) + 1 > n) {
+            return 0;
+        }
+        memcpy(out, resolved, strlen(resolved) + 1);
+        return 1;
+    }
+#endif
+}
+
+static int rg_path_exists_or_link(const char *path) {
+#if defined(_WIN32)
+    DWORD attr = GetFileAttributesA(path);
+    return attr != INVALID_FILE_ATTRIBUTES;
+#else
+    struct stat st;
+    return lstat(path, &st) == 0;
+#endif
+}
+
 static char *rg_sandbox_root(void) {
     static char root[RG_PATH_MAX];
     static int ready;
     if (!ready) {
-        if (rg_cwd(root, (int) sizeof(root)) == NULL) {
+        char cwd[RG_PATH_MAX];
+        if (rg_cwd(cwd, (int) sizeof(cwd)) == NULL) {
             rg_die("cannot read working directory");
         }
+        rg_slash(cwd);
+        if (!rg_canonicalize_path(cwd, root, sizeof(root))) {
+            memcpy(root, cwd, strlen(cwd) + 1);
+        }
         rg_slash(root);
+        {
+            char *normed = rg_norm_abs(root);
+            if (strlen(normed) >= sizeof(root)) {
+                rg_die("path too long");
+            }
+            memcpy(root, normed, strlen(normed) + 1);
+            free(normed);
+        }
         ready = 1;
     }
     return root;
@@ -108,6 +193,7 @@ static char *rg_norm_abs(const char *in) {
     RGBuf out = {0};
     int32_t i;
     int drive = 0;
+    int unc = 0;
     work = rg_strdup(in);
     rg_slash(work);
     if (((work[0] >= 'A' && work[0] <= 'Z') || (work[0] >= 'a' && work[0] <= 'z')) && work[1] == ':') {
@@ -119,6 +205,13 @@ static char *rg_norm_abs(const char *in) {
             rg_buf_ch(&out, '/');
             save++;
         }
+#if defined(_WIN32)
+    } else if (work[0] == '/' && work[1] == '/') {
+        rg_buf_ch(&out, '/');
+        rg_buf_ch(&out, '/');
+        unc = 1;
+        save = work + 2;
+#endif
     } else if (work[0] == '/') {
         rg_buf_ch(&out, '/');
         save = work + 1;
@@ -128,22 +221,43 @@ static char *rg_norm_abs(const char *in) {
     for (tok = save; *tok != '\0';) {
         char *slash = strchr(tok, '/');
         size_t n = slash == NULL ? strlen(tok) : (size_t) (slash - tok);
-        if (n == 0 || (n == 1 && tok[0] == '.')) {
-            tok = slash == NULL ? tok + n : slash + 1;
+        char piece[RG_PATH_MAX];
+        if (n >= sizeof(piece)) {
+            rg_die("path too long");
+        }
+        memcpy(piece, tok, n);
+        piece[n] = '\0';
+#if defined(_WIN32)
+        /* Trailing spaces are ignored, including on "." and "..". */
+        while (n > 0 && piece[n - 1] == ' ') {
+            piece[--n] = '\0';
+        }
+        if (!((n == 1 && piece[0] == '.') || (n == 2 && piece[0] == '.' && piece[1] == '.'))) {
+            /* CreateFile also strips trailing dots from ordinary names. */
+            while (n > 0 && piece[n - 1] == '.') {
+                piece[--n] = '\0';
+            }
+            while (n > 0 && piece[n - 1] == ' ') {
+                piece[--n] = '\0';
+            }
+        }
+#endif
+        if (n == 0 || (n == 1 && piece[0] == '.')) {
+            tok = slash == NULL ? tok + strlen(tok) : slash + 1;
             continue;
         }
-        if (n == 2 && tok[0] == '.' && tok[1] == '.') {
+        if (n == 2 && piece[0] == '.' && piece[1] == '.') {
             if (nparts > 0) {
                 nparts--;
             }
-            tok = slash == NULL ? tok + n : slash + 1;
+            tok = slash == NULL ? tok + strlen(tok) : slash + 1;
             continue;
         }
         if (nparts >= 256) {
             rg_die("path too long");
         }
-        parts[nparts++] = rg_strndup(tok, n);
-        tok = slash == NULL ? tok + n : slash + 1;
+        parts[nparts++] = rg_strndup(piece, n);
+        tok = slash == NULL ? tok + strlen(tok) : slash + 1;
     }
     for (i = 0; i < nparts; i++) {
         if (out.n > 0 && out.s[out.n - 1] != '/') {
@@ -154,18 +268,112 @@ static char *rg_norm_abs(const char *in) {
     }
     if (out.n == 0) {
         rg_buf_str(&out, drive ? "" : ".");
+    } else if (unc && out.n == 2) {
+        rg_buf_ch(&out, '/');
     }
     free(work);
     return rg_buf_take(&out);
+}
+
+static int rg_within_root(const char *root, const char *canon) {
+    size_t nr;
+    if (root == NULL || canon == NULL) {
+        return 0;
+    }
+    nr = strlen(root);
+    return rg_path_ncmp(canon, root, (int) nr) == 0
+            && (canon[nr] == '\0' || canon[nr] == '/');
+}
+
+static int rg_resolve_existing_prefix(const char *canon, char *resolved, size_t n) {
+    char probe[RG_PATH_MAX];
+    char real[RG_PATH_MAX];
+    char suffix[RG_PATH_MAX];
+    size_t plen;
+    if (canon == NULL || resolved == NULL || n == 0) {
+        return 0;
+    }
+    if (strlen(canon) >= sizeof(probe)) {
+        return 0;
+    }
+    memcpy(probe, canon, strlen(canon) + 1);
+    suffix[0] = '\0';
+    while (1) {
+        if (rg_path_exists_or_link(probe)) {
+            size_t ns;
+            size_t nr;
+            if (!rg_canonicalize_path(probe, real, sizeof(real))) {
+                return 0;
+            }
+            nr = strlen(real);
+            ns = strlen(suffix);
+            {
+                size_t skip = (ns > 0 && suffix[0] == '/') ? 1 : 0;
+                size_t copy = ns - skip;
+                int need_slash = ns > 0 && nr > 0 && real[nr - 1] != '/' && skip == 0;
+                if (nr + (need_slash ? 1 : 0) + copy + 1 > n) {
+                    return 0;
+                }
+                memcpy(resolved, real, nr);
+                if (need_slash) {
+                    resolved[nr++] = '/';
+                }
+                if (ns > 0) {
+                    memcpy(resolved + nr, suffix + skip, copy + 1);
+                } else {
+                    resolved[nr] = '\0';
+                }
+            }
+            rg_slash(resolved);
+            return 1;
+        }
+        plen = strlen(probe);
+        while (plen > 0 && probe[plen - 1] == '/') {
+            probe[--plen] = '\0';
+        }
+        {
+            char *slash = strrchr(probe, '/');
+            char piece[RG_PATH_MAX];
+            if (slash == NULL) {
+                return 0;
+            }
+            memcpy(piece, slash + 1, strlen(slash + 1) + 1);
+            if (suffix[0] == '\0') {
+                memcpy(suffix, piece, strlen(piece) + 1);
+            } else {
+                char joined[RG_PATH_MAX];
+                int wrote = snprintf(joined, sizeof(joined), "%s/%s", piece, suffix);
+                if (wrote < 0 || (size_t) wrote >= sizeof(joined)) {
+                    return 0;
+                }
+                memcpy(suffix, joined, (size_t) wrote + 1);
+            }
+            if (slash == probe) {
+                probe[1] = '\0';
+#if defined(_WIN32)
+            } else if (probe[0] == '/' && probe[1] == '/' && slash == probe + 1) {
+                /* Keep the UNC prefix //server instead of collapsing to /. */
+                probe[2] = '\0';
+#endif
+            } else {
+                *slash = '\0';
+            }
+        }
+        if (probe[0] == '\0') {
+            return 0;
+        }
+    }
 }
 
 static char *rg_sandbox_path(const char *raw) {
     const char *root;
     char *joined;
     char *canon;
-    size_t nr;
+    char resolved[RG_PATH_MAX];
+    char msg[RG_PATH_MAX + 40];
     if (raw == NULL || raw[0] == '\0') {
-        rg_die("invalid path ''");
+        rg_fail("invalid path ''");
+        return NULL;
     }
     root = rg_sandbox_root();
     if (rg_path_is_abs_raw(raw)) {
@@ -185,14 +393,21 @@ static char *rg_sandbox_path(const char *raw) {
     }
     canon = rg_norm_abs(joined);
     free(joined);
-    nr = strlen(root);
-    if (rg_path_ncmp(canon, root, (int) nr) != 0
-            || (canon[nr] != '\0' && canon[nr] != '/')) {
-        char msg[RG_PATH_MAX + 40];
+    if (!rg_within_root(root, canon)) {
         snprintf(msg, sizeof(msg), "path outside sandbox '%s'", raw);
-        rg_die(msg);
+        free(canon);
+        rg_fail(msg);
+        return NULL;
     }
-    return canon;
+    if (!rg_resolve_existing_prefix(canon, resolved, sizeof(resolved))
+            || !rg_within_root(root, resolved)) {
+        snprintf(msg, sizeof(msg), "path outside sandbox '%s'", raw);
+        free(canon);
+        rg_fail(msg);
+        return NULL;
+    }
+    free(canon);
+    return rg_strdup(resolved);
 }
 
 static int rg_file_exists(const char *path) {
@@ -286,9 +501,14 @@ static void rg_io_call(RGValue *dest, const char *name, RGValue *args, int32_t a
     if (strcmp(name, "exists") == 0) {
         char *path;
         if (argc != 1) {
-            rg_die("io.exists takes 1 argument");
+            rg_fail("io.exists takes 1 argument");
+            return;
         }
         path = rg_sandbox_path(rg_arg_str(args, 0, argc, "__io.exists"));
+        if (path == NULL) {
+            rg_set_bool(dest, 0);
+            return;
+        }
         rg_set_bool(dest, rg_file_exists(path));
         free(path);
         return;
@@ -297,9 +517,14 @@ static void rg_io_call(RGValue *dest, const char *name, RGValue *args, int32_t a
         char *path;
         int ok;
         if (argc != 1) {
-            rg_die("io.remove takes 1 argument");
+            rg_fail("io.remove takes 1 argument");
+            return;
         }
         path = rg_sandbox_path(rg_arg_str(args, 0, argc, "__io.remove"));
+        if (path == NULL) {
+            rg_set_bool(dest, 0);
+            return;
+        }
         ok = rg_unlink_one(path) == 0;
         rg_set_bool(dest, ok);
         free(path);
@@ -309,9 +534,14 @@ static void rg_io_call(RGValue *dest, const char *name, RGValue *args, int32_t a
         char *path;
         char *text;
         if (argc != 1) {
-            rg_die("io.read_text takes 1 argument");
+            rg_fail("io.read_text takes 1 argument");
+            return;
         }
         path = rg_sandbox_path(rg_arg_str(args, 0, argc, "__io.read_text"));
+        if (path == NULL) {
+            rg_set_void(dest);
+            return;
+        }
         text = rg_read_file(path, 1);
         if (text == NULL) {
             rg_set_void(dest);
@@ -328,9 +558,14 @@ static void rg_io_call(RGValue *dest, const char *name, RGValue *args, int32_t a
         const char *p;
         RGArray *arr;
         if (argc != 1) {
-            rg_die("io.read_lines takes 1 argument");
+            rg_fail("io.read_lines takes 1 argument");
+            return;
         }
         path = rg_sandbox_path(rg_arg_str(args, 0, argc, "__io.read_lines"));
+        if (path == NULL) {
+            rg_set_void(dest);
+            return;
+        }
         text = rg_read_file(path, 1);
         free(path);
         if (text == NULL) {
@@ -369,12 +604,18 @@ static void rg_io_call(RGValue *dest, const char *name, RGValue *args, int32_t a
         FILE *f;
         size_t n;
         if (argc != 2) {
-            rg_die("io.write_text takes 2 arguments");
+            rg_fail("io.write_text takes 2 arguments");
+            return;
         }
         if (args[1].kind != RG_STRING) {
-            rg_die("io.write_text expects String");
+            rg_fail("io.write_text expects String");
+            return;
         }
         path = rg_sandbox_path(rg_arg_str(args, 0, argc, "__io.write_text"));
+        if (path == NULL) {
+            rg_set_void(dest);
+            return;
+        }
         content = args[1].p != NULL ? args[1].p : "";
         rg_mkdirs_parent(path);
         f = fopen(path, "wb");
@@ -401,7 +642,7 @@ static void rg_io_call(RGValue *dest, const char *name, RGValue *args, int32_t a
         free(path);
         return;
     }
-    rg_die("unknown function __io");
+    rg_fail("unknown function __io");
 }
 
 typedef struct JsonP {
@@ -527,9 +768,27 @@ static char *json_string(JsonP *p) {
                 case 't':
                     rg_buf_ch(&b, '\t');
                     break;
-                case 'u':
-                    json_utf8(&b, (unsigned int) json_hex4(p));
+                case 'u': {
+                    unsigned int cp = (unsigned int) json_hex4(p);
+                    if (cp >= 0xD800 && cp <= 0xDBFF) {
+                        size_t save = p->i;
+                        if (json_getc(p) == '\\' && json_getc(p) == 'u') {
+                            unsigned int low = (unsigned int) json_hex4(p);
+                            if (low >= 0xDC00 && low <= 0xDFFF) {
+                                cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
+                                json_utf8(&b, cp);
+                                break;
+                            }
+                        }
+                        p->i = save;
+                        json_utf8(&b, 0xFFFD);
+                    } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
+                        json_utf8(&b, 0xFFFD);
+                    } else {
+                        json_utf8(&b, cp);
+                    }
                     break;
+                }
                 default:
                     json_fail(p, "invalid JSON");
                     break;
@@ -932,7 +1191,8 @@ static void rg_json_call(RGValue *dest, const char *name, RGValue *args, int32_t
     if (strcmp(name, "parse") == 0) {
         const char *s;
         if (argc != 1) {
-            rg_die("__json.parse takes 1 argument");
+            rg_fail("__json.parse takes 1 argument");
+            return;
         }
         s = rg_arg_str(args, 0, argc, "__json.parse");
         if (!json_parse_wrap(s, dest)) {
@@ -945,7 +1205,8 @@ static void rg_json_call(RGValue *dest, const char *name, RGValue *args, int32_t
         RGValue tmp;
         const char *s;
         if (argc != 1) {
-            rg_die("__json.valid takes 1 argument");
+            rg_fail("__json.valid takes 1 argument");
+            return;
         }
         s = rg_arg_str(args, 0, argc, "__json.valid");
         rg_set_void(&tmp);
@@ -956,17 +1217,19 @@ static void rg_json_call(RGValue *dest, const char *name, RGValue *args, int32_t
         RGBuf b = {0};
         const char *err;
         if (argc != 1) {
-            rg_die("__json.stringify takes 1 argument");
+            rg_fail("__json.stringify takes 1 argument");
+            return;
         }
         err = json_stringify(&args[0], &b, 0);
         if (err != NULL) {
             free(b.s);
-            rg_die(err);
+            rg_fail(err);
+            return;
         }
         rg_set_string(dest, rg_buf_take(&b));
         return;
     }
-    rg_die("unknown function __json");
+    rg_fail("unknown function __json");
 }
 
 enum {
