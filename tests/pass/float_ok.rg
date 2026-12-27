@@ -25,7 +25,7 @@ fn main(): Int {
             checks.eq(1, 0);
         }
     }
-    checks.eq(math.abs(-3.0), 3);
+    checks.eq(math.fabs(-3.0), 3.0);
     if (0.0) {
         checks.eq(1, 0);
     }

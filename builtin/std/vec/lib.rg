@@ -39,7 +39,9 @@ class Vec2 {
     }
 }
 
-class Vec3 extends Vec2 {
+class Vec3 {
+    var x: Float = 0.0;
+    var y: Float = 0.0;
     var z: Float = 0.0;
 
     fn length(self): Float {

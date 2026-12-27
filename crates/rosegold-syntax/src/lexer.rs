@@ -391,205 +391,206 @@ impl<'a> Lexer<'a> {
     }
 
     fn next(&mut self) -> Result<Token, ()> {
-        self.skip();
-        let start_line = self.line;
-        let start_col = self.col;
-        let start_off = self.offset;
-        let c = self.peek();
-        if c == '\0' {
-            return Ok(Token::eof(self.span_at(start_line, start_col, start_off)));
-        }
-        if c == '/' && self.peek_at(1) == '/' {
-            return Ok(self.line_comment(start_line, start_col, start_off));
-        }
-        if c == '#' {
-            return Ok(self.hash_line_comment(start_line, start_col, start_off));
-        }
-        if c == '/' && self.peek_at(1) == '#' {
-            return self.block_comment(start_line, start_col, start_off);
-        }
-        if c == 'f' && self.peek_at(1) == '"' {
-            return self.f_string(start_line, start_col, start_off);
-        }
-        if is_alpha(c) || c == '_' {
-            return Ok(self.ident_or_kw(start_line, start_col, start_off));
-        }
-        if is_digit(c) {
-            let mut digits = String::new();
-            let mut overflowed = false;
-            overflowed = self.take_digits(&mut digits, overflowed);
-            if self.peek() == '.' && is_digit(self.peek_at(1)) {
-                digits.push(self.advance());
+        loop {
+            self.skip();
+            let start_line = self.line;
+            let start_col = self.col;
+            let start_off = self.offset;
+            let c = self.peek();
+            if c == '\0' {
+                return Ok(Token::eof(self.span_at(start_line, start_col, start_off)));
+            }
+            if c == '/' && self.peek_at(1) == '/' {
+                return Ok(self.line_comment(start_line, start_col, start_off));
+            }
+            if c == '#' {
+                return Ok(self.hash_line_comment(start_line, start_col, start_off));
+            }
+            if c == '/' && self.peek_at(1) == '#' {
+                return self.block_comment(start_line, start_col, start_off);
+            }
+            if c == 'f' && self.peek_at(1) == '"' {
+                return self.f_string(start_line, start_col, start_off);
+            }
+            if is_alpha(c) || c == '_' {
+                return Ok(self.ident_or_kw(start_line, start_col, start_off));
+            }
+            if is_digit(c) {
+                let mut digits = String::new();
+                let mut overflowed = false;
                 overflowed = self.take_digits(&mut digits, overflowed);
+                if self.peek() == '.' && is_digit(self.peek_at(1)) {
+                    digits.push(self.advance());
+                    overflowed = self.take_digits(&mut digits, overflowed);
+                    let mut token = Token::new(
+                        Tok::Float,
+                        digits.clone(),
+                        self.span_at(start_line, start_col, start_off),
+                    );
+                    if overflowed {
+                        self.record("float literal too large", start_line, start_col);
+                    } else {
+                        match digits.parse::<f64>() {
+                            Ok(real) if real.is_finite() => token.real = real,
+                            _ => self.record("float literal too large", start_line, start_col),
+                        }
+                    }
+                    return Ok(token);
+                }
                 let mut token = Token::new(
-                    Tok::Float,
+                    Tok::Integer,
                     digits.clone(),
                     self.span_at(start_line, start_col, start_off),
                 );
-                if overflowed {
-                    self.record("float literal too large", start_line, start_col);
+                if overflowed || digits.len() > 19 {
+                    self.record("integer literal too large", start_line, start_col);
                 } else {
-                    match digits.parse::<f64>() {
-                        Ok(real) if real.is_finite() => token.real = real,
-                        _ => self.record("float literal too large", start_line, start_col),
+                    match digits.parse::<i64>() {
+                        Ok(n) => token.number = n,
+                        Err(_) => self.record("integer literal too large", start_line, start_col),
                     }
                 }
                 return Ok(token);
             }
-            let mut token = Token::new(
-                Tok::Integer,
-                digits.clone(),
-                self.span_at(start_line, start_col, start_off),
-            );
-            if overflowed || digits.len() > 19 {
-                self.record("integer literal too large", start_line, start_col);
-            } else {
-                match digits.parse::<i64>() {
-                    Ok(n) => token.number = n,
-                    Err(_) => self.record("integer literal too large", start_line, start_col),
+            if c == '"' {
+                return self.string_lit(start_line, start_col, start_off);
+            }
+            self.advance();
+            let n = self.peek();
+            if c == '=' && n == '=' {
+                self.advance();
+                return Ok(self.make(Tok::EqEq, "==", start_line, start_col, start_off));
+            }
+            if c == '!' && n == '=' {
+                self.advance();
+                return Ok(self.make(Tok::NotEq, "!=", start_line, start_col, start_off));
+            }
+            if c == '<' && n == '<' && self.peek_at(1) == '=' {
+                self.advance();
+                self.advance();
+                return Ok(self.make(Tok::ShlEq, "<<=", start_line, start_col, start_off));
+            }
+            if c == '<' && n == '<' {
+                self.advance();
+                return Ok(self.make(Tok::Shl, "<<", start_line, start_col, start_off));
+            }
+            if c == '<' && n == '=' {
+                self.advance();
+                return Ok(self.make(Tok::LtEq, "<=", start_line, start_col, start_off));
+            }
+            if c == '>' && n == '>' && self.peek_at(1) == '=' {
+                self.advance();
+                self.advance();
+                return Ok(self.make(Tok::ShrEq, ">>=", start_line, start_col, start_off));
+            }
+            if c == '>' && n == '>' {
+                self.advance();
+                return Ok(self.make(Tok::Shr, ">>", start_line, start_col, start_off));
+            }
+            if c == '>' && n == '=' {
+                self.advance();
+                return Ok(self.make(Tok::GtEq, ">=", start_line, start_col, start_off));
+            }
+            if c == '&' && n == '&' {
+                self.advance();
+                return Ok(self.make(Tok::AndAnd, "&&", start_line, start_col, start_off));
+            }
+            if c == '&' && n == '=' {
+                self.advance();
+                return Ok(self.make(Tok::AmpEq, "&=", start_line, start_col, start_off));
+            }
+            if c == '&' {
+                return Ok(self.make(Tok::Amp, "&", start_line, start_col, start_off));
+            }
+            if c == '|' && n == '|' {
+                self.advance();
+                return Ok(self.make(Tok::OrOr, "||", start_line, start_col, start_off));
+            }
+            if c == '|' && n == '=' {
+                self.advance();
+                return Ok(self.make(Tok::PipeEq, "|=", start_line, start_col, start_off));
+            }
+            if c == '|' {
+                return Ok(self.make(Tok::Pipe, "|", start_line, start_col, start_off));
+            }
+            if c == '^' && n == '=' {
+                self.advance();
+                return Ok(self.make(Tok::CaretEq, "^=", start_line, start_col, start_off));
+            }
+            if c == '^' {
+                return Ok(self.make(Tok::Caret, "^", start_line, start_col, start_off));
+            }
+            if c == '~' {
+                return Ok(self.make(Tok::Tilde, "~", start_line, start_col, start_off));
+            }
+            if c == '+' && n == '=' {
+                self.advance();
+                return Ok(self.make(Tok::PlusEq, "+=", start_line, start_col, start_off));
+            }
+            if c == '-' && n == '=' {
+                self.advance();
+                return Ok(self.make(Tok::MinusEq, "-=", start_line, start_col, start_off));
+            }
+            if c == '*' && n == '=' {
+                self.advance();
+                return Ok(self.make(Tok::StarEq, "*=", start_line, start_col, start_off));
+            }
+            if c == '/' && n == '=' {
+                self.advance();
+                return Ok(self.make(Tok::SlashEq, "/=", start_line, start_col, start_off));
+            }
+            if c == '%' && n == '=' {
+                self.advance();
+                return Ok(self.make(Tok::PercentEq, "%=", start_line, start_col, start_off));
+            }
+            if c == '.' && n == '.' {
+                self.advance();
+                if self.peek() == '=' {
+                    self.advance();
+                    return Ok(self.make(Tok::DotDotEq, "..=", start_line, start_col, start_off));
                 }
+                if self.peek() == '.' {
+                    self.advance();
+                    return Ok(self.make(Tok::Ellipsis, "...", start_line, start_col, start_off));
+                }
+                return Ok(self.make(Tok::DotDot, "..", start_line, start_col, start_off));
             }
-            return Ok(token);
-        }
-        if c == '"' {
-            return self.string_lit(start_line, start_col, start_off);
-        }
-        self.advance();
-        let n = self.peek();
-        if c == '=' && n == '=' {
-            self.advance();
-            return Ok(self.make(Tok::EqEq, "==", start_line, start_col, start_off));
-        }
-        if c == '!' && n == '=' {
-            self.advance();
-            return Ok(self.make(Tok::NotEq, "!=", start_line, start_col, start_off));
-        }
-        if c == '<' && n == '<' && self.peek_at(1) == '=' {
-            self.advance();
-            self.advance();
-            return Ok(self.make(Tok::ShlEq, "<<=", start_line, start_col, start_off));
-        }
-        if c == '<' && n == '<' {
-            self.advance();
-            return Ok(self.make(Tok::Shl, "<<", start_line, start_col, start_off));
-        }
-        if c == '<' && n == '=' {
-            self.advance();
-            return Ok(self.make(Tok::LtEq, "<=", start_line, start_col, start_off));
-        }
-        if c == '>' && n == '>' && self.peek_at(1) == '=' {
-            self.advance();
-            self.advance();
-            return Ok(self.make(Tok::ShrEq, ">>=", start_line, start_col, start_off));
-        }
-        if c == '>' && n == '>' {
-            self.advance();
-            return Ok(self.make(Tok::Shr, ">>", start_line, start_col, start_off));
-        }
-        if c == '>' && n == '=' {
-            self.advance();
-            return Ok(self.make(Tok::GtEq, ">=", start_line, start_col, start_off));
-        }
-        if c == '&' && n == '&' {
-            self.advance();
-            return Ok(self.make(Tok::AndAnd, "&&", start_line, start_col, start_off));
-        }
-        if c == '&' && n == '=' {
-            self.advance();
-            return Ok(self.make(Tok::AmpEq, "&=", start_line, start_col, start_off));
-        }
-        if c == '&' {
-            return Ok(self.make(Tok::Amp, "&", start_line, start_col, start_off));
-        }
-        if c == '|' && n == '|' {
-            self.advance();
-            return Ok(self.make(Tok::OrOr, "||", start_line, start_col, start_off));
-        }
-        if c == '|' && n == '=' {
-            self.advance();
-            return Ok(self.make(Tok::PipeEq, "|=", start_line, start_col, start_off));
-        }
-        if c == '|' {
-            return Ok(self.make(Tok::Pipe, "|", start_line, start_col, start_off));
-        }
-        if c == '^' && n == '=' {
-            self.advance();
-            return Ok(self.make(Tok::CaretEq, "^=", start_line, start_col, start_off));
-        }
-        if c == '^' {
-            return Ok(self.make(Tok::Caret, "^", start_line, start_col, start_off));
-        }
-        if c == '~' {
-            return Ok(self.make(Tok::Tilde, "~", start_line, start_col, start_off));
-        }
-        if c == '+' && n == '=' {
-            self.advance();
-            return Ok(self.make(Tok::PlusEq, "+=", start_line, start_col, start_off));
-        }
-        if c == '-' && n == '=' {
-            self.advance();
-            return Ok(self.make(Tok::MinusEq, "-=", start_line, start_col, start_off));
-        }
-        if c == '*' && n == '=' {
-            self.advance();
-            return Ok(self.make(Tok::StarEq, "*=", start_line, start_col, start_off));
-        }
-        if c == '/' && n == '=' {
-            self.advance();
-            return Ok(self.make(Tok::SlashEq, "/=", start_line, start_col, start_off));
-        }
-        if c == '%' && n == '=' {
-            self.advance();
-            return Ok(self.make(Tok::PercentEq, "%=", start_line, start_col, start_off));
-        }
-        if c == '.' && n == '.' {
-            self.advance();
-            if self.peek() == '=' {
-                self.advance();
-                return Ok(self.make(Tok::DotDotEq, "..=", start_line, start_col, start_off));
+            let made = match c {
+                '@' => Some(self.make(Tok::At, "@", start_line, start_col, start_off)),
+                '$' => Some(self.make(Tok::Dollar, "$", start_line, start_col, start_off)),
+                ':' => Some(self.make(Tok::Colon, ":", start_line, start_col, start_off)),
+                '.' => Some(self.make(Tok::Dot, ".", start_line, start_col, start_off)),
+                ',' => Some(self.make(Tok::Comma, ",", start_line, start_col, start_off)),
+                ';' => Some(self.make(Tok::Semi, ";", start_line, start_col, start_off)),
+                '(' => Some(self.make(Tok::LParen, "(", start_line, start_col, start_off)),
+                ')' => Some(self.make(Tok::RParen, ")", start_line, start_col, start_off)),
+                '{' => Some(self.make(Tok::LBrace, "{", start_line, start_col, start_off)),
+                '}' => Some(self.make(Tok::RBrace, "}", start_line, start_col, start_off)),
+                '[' => Some(self.make(Tok::LBracket, "[", start_line, start_col, start_off)),
+                ']' => Some(self.make(Tok::RBracket, "]", start_line, start_col, start_off)),
+                '+' => Some(self.make(Tok::Plus, "+", start_line, start_col, start_off)),
+                '-' => Some(self.make(Tok::Minus, "-", start_line, start_col, start_off)),
+                '*' => Some(self.make(Tok::Star, "*", start_line, start_col, start_off)),
+                '/' => Some(self.make(Tok::Slash, "/", start_line, start_col, start_off)),
+                '%' => Some(self.make(Tok::Percent, "%", start_line, start_col, start_off)),
+                '=' => Some(self.make(Tok::Eq, "=", start_line, start_col, start_off)),
+                '<' => Some(self.make(Tok::LArrow, "<", start_line, start_col, start_off)),
+                '>' => Some(self.make(Tok::RArrow, ">", start_line, start_col, start_off)),
+                '!' => Some(self.make(Tok::Bang, "!", start_line, start_col, start_off)),
+                _ => None,
+            };
+            if let Some(token) = made {
+                return Ok(token);
             }
-            if self.peek() == '.' {
-                self.advance();
-                return Ok(self.make(Tok::Ellipsis, "...", start_line, start_col, start_off));
-            }
-            return Ok(self.make(Tok::DotDot, "..", start_line, start_col, start_off));
+            self.record(
+                &format!("unexpected character '{c}'"),
+                start_line,
+                start_col,
+            );
+            // The unexpected character was already consumed above. Keep the
+            // following character and continue lexing without recursive recovery.
+            continue;
         }
-        let made = match c {
-            '@' => Some(self.make(Tok::At, "@", start_line, start_col, start_off)),
-            '$' => Some(self.make(Tok::Dollar, "$", start_line, start_col, start_off)),
-            ':' => Some(self.make(Tok::Colon, ":", start_line, start_col, start_off)),
-            '.' => Some(self.make(Tok::Dot, ".", start_line, start_col, start_off)),
-            ',' => Some(self.make(Tok::Comma, ",", start_line, start_col, start_off)),
-            ';' => Some(self.make(Tok::Semi, ";", start_line, start_col, start_off)),
-            '(' => Some(self.make(Tok::LParen, "(", start_line, start_col, start_off)),
-            ')' => Some(self.make(Tok::RParen, ")", start_line, start_col, start_off)),
-            '{' => Some(self.make(Tok::LBrace, "{", start_line, start_col, start_off)),
-            '}' => Some(self.make(Tok::RBrace, "}", start_line, start_col, start_off)),
-            '[' => Some(self.make(Tok::LBracket, "[", start_line, start_col, start_off)),
-            ']' => Some(self.make(Tok::RBracket, "]", start_line, start_col, start_off)),
-            '+' => Some(self.make(Tok::Plus, "+", start_line, start_col, start_off)),
-            '-' => Some(self.make(Tok::Minus, "-", start_line, start_col, start_off)),
-            '*' => Some(self.make(Tok::Star, "*", start_line, start_col, start_off)),
-            '/' => Some(self.make(Tok::Slash, "/", start_line, start_col, start_off)),
-            '%' => Some(self.make(Tok::Percent, "%", start_line, start_col, start_off)),
-            '=' => Some(self.make(Tok::Eq, "=", start_line, start_col, start_off)),
-            '<' => Some(self.make(Tok::LArrow, "<", start_line, start_col, start_off)),
-            '>' => Some(self.make(Tok::RArrow, ">", start_line, start_col, start_off)),
-            '!' => Some(self.make(Tok::Bang, "!", start_line, start_col, start_off)),
-            _ => None,
-        };
-        if let Some(token) = made {
-            return Ok(token);
-        }
-        self.record(
-            &format!("unexpected character '{c}'"),
-            start_line,
-            start_col,
-        );
-        if self.i < self.chars.len() {
-            self.advance();
-        }
-        self.next()
     }
 
     fn take_digits(&mut self, digits: &mut String, mut overflowed: bool) -> bool {

@@ -309,7 +309,7 @@ fn main(): Int {
 | Type | Members |
 | --- | --- |
 | `Vec2` | `x`, `y`, `length`, `add`, `sub`, `scale`, `dot`, `dist`, `negate`, `normalized` |
-| `Vec3 extends Vec2` | Adds `z`. Overrides `length`, `add`, `sub`, `scale`, `dot`, `dist`, `negate`, `normalized` |
+| `Vec3` | 3D vector with `x`, `y`, and `z`. Same methods as `Vec2` |
 
 `normalized` of a zero vector returns the zero vector.
 

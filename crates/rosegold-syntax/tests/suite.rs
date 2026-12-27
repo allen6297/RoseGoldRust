@@ -153,10 +153,8 @@ fn comments_after_if_stay_on_next_stmt() {
     assert!(diags.is_empty(), "{diags:?}");
     let body = &program.fns[0].body;
     assert!(
-        body.iter().any(|s| s
-            .leading_comments
-            .iter()
-            .any(|c| c.contains("after if"))),
+        body.iter()
+            .any(|s| s.leading_comments.iter().any(|c| c.contains("after if"))),
         "{body:?}"
     );
 }
@@ -290,6 +288,35 @@ fn lexer_unexpected_character() {
             .any(|d| d.message.contains("expected expression")),
         "{diags:?}"
     );
+    let mut errors = Vec::new();
+    let tokens = tokenize("print(?x);", "t.rg", &mut errors);
+    assert!(errors
+        .iter()
+        .any(|d| d.message.contains("unexpected character '?'")));
+    assert!(
+        tokens
+            .iter()
+            .any(|t| t.kind == Tok::Identifier && t.text == "x"),
+        "{tokens:?}"
+    );
+    let (program, diags) = parse_source(
+        "fn main(): Int {\n    print(?x);\n    return 0;\n}\n",
+        "t.rg",
+    );
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.message.contains("unexpected character")),
+        "{diags:?}"
+    );
+    let kept_x = program.fns.iter().any(|f| {
+        f.body.iter().any(|stmt| {
+            stmt.expr
+                .as_ref()
+                .is_some_and(|e| e.kids.iter().any(|kid| kid.text == "x") || e.text == "x")
+        })
+    });
+    assert!(kept_x, "lexer recovery dropped 'x': {program:?}");
 }
 
 #[test]
