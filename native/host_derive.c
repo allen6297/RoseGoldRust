@@ -175,6 +175,7 @@ static void rg_plain_text(RGBuf *b, const RGValue *v, RGSeen *seen) {
                 rg_plain_text(b, &arr->items[i], seen);
             }
             rg_buf_ch(b, ']');
+            rg_seen_remove(seen, arr);
             break;
         }
         case RG_MAP: {
@@ -195,6 +196,7 @@ static void rg_plain_text(RGBuf *b, const RGValue *v, RGSeen *seen) {
                 rg_plain_text(b, &m->entries[i].value, seen);
             }
             rg_buf_ch(b, '}');
+            rg_seen_remove(seen, m);
             break;
         }
         case RG_STRUCT: {
@@ -216,6 +218,7 @@ static void rg_plain_text(RGBuf *b, const RGValue *v, RGSeen *seen) {
                 rg_plain_text(b, &s->values[i], seen);
             }
             rg_buf_str(b, " }");
+            rg_seen_remove(seen, s);
             break;
         }
         case RG_ENUM_TYPE:

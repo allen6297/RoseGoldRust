@@ -30,8 +30,8 @@ pub fn exec(
     }
     let mut pc = 0usize;
     while pc < func.insts.len() {
-        let inst = func.insts[pc].clone();
-        let stepped = step(ip, func, &inst, &mut regs, pc);
+        let inst = &func.insts[pc];
+        let stepped = step(ip, func, inst, &mut regs, pc);
         match stepped {
             Ok(Step::Next(next)) => pc = next,
             Ok(Step::Done(value)) => return Ok(value),

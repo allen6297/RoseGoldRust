@@ -176,15 +176,18 @@ impl Value {
     }
 
     pub fn equals_value(&self, other: &Value) -> bool {
-        self.equals_rec(other, &mut HashSet::new(), &mut HashSet::new())
+        self.equals_rec(other, &mut HashSet::new())
     }
 
-    fn equals_rec(
-        &self,
-        other: &Value,
-        seen_a: &mut HashSet<usize>,
-        seen_b: &mut HashSet<usize>,
-    ) -> bool {
+    fn eq_pair(a: usize, b: usize) -> (usize, usize) {
+        if a <= b {
+            (a, b)
+        } else {
+            (b, a)
+        }
+    }
+
+    fn equals_rec(&self, other: &Value, seen: &mut HashSet<(usize, usize)>) -> bool {
         if std::mem::discriminant(self) != std::mem::discriminant(other) {
             if self.is_numeric() && other.is_numeric() {
                 return numeric_eq(self.as_f64(), other.as_f64());
@@ -232,11 +235,11 @@ impl Value {
                 }
                 let pa = Rc::as_ptr(a) as usize;
                 let pb = Rc::as_ptr(b) as usize;
-                if !seen_a.insert(pa) || !seen_b.insert(pb) {
-                    return false;
+                if !seen.insert(Self::eq_pair(pa, pb)) {
+                    return true;
                 }
                 for (x, y) in av.iter().zip(bv.iter()) {
-                    if !x.equals_rec(y, seen_a, seen_b) {
+                    if !x.equals_rec(y, seen) {
                         return false;
                     }
                 }
@@ -252,12 +255,12 @@ impl Value {
                 }
                 let pa = Rc::as_ptr(a) as usize;
                 let pb = Rc::as_ptr(b) as usize;
-                if !seen_a.insert(pa) || !seen_b.insert(pb) {
-                    return false;
+                if !seen.insert(Self::eq_pair(pa, pb)) {
+                    return true;
                 }
                 for (k, v) in &av.fields {
                     match bv.fields.get(k) {
-                        Some(rhs) if v.equals_rec(rhs, seen_a, seen_b) => {}
+                        Some(rhs) if v.equals_rec(rhs, seen) => {}
                         _ => return false,
                     }
                 }
@@ -273,12 +276,12 @@ impl Value {
                 }
                 let pa = Rc::as_ptr(a) as usize;
                 let pb = Rc::as_ptr(b) as usize;
-                if !seen_a.insert(pa) || !seen_b.insert(pb) {
-                    return false;
+                if !seen.insert(Self::eq_pair(pa, pb)) {
+                    return true;
                 }
                 for (k, v) in &av.fields {
                     match bv.fields.get(k) {
-                        Some(rhs) if v.equals_rec(rhs, seen_a, seen_b) => {}
+                        Some(rhs) if v.equals_rec(rhs, seen) => {}
                         _ => return false,
                     }
                 }
@@ -319,9 +322,7 @@ impl Value {
                 if ta != tb || va != vb || pa.len() != pb.len() {
                     return false;
                 }
-                pa.iter()
-                    .zip(pb.iter())
-                    .all(|(x, y)| x.equals_rec(y, seen_a, seen_b))
+                pa.iter().zip(pb.iter()).all(|(x, y)| x.equals_rec(y, seen))
             }
             _ => false,
         }
@@ -371,6 +372,7 @@ impl Value {
                     out.push_str(&item.to_print_rec(seen));
                 }
                 out.push(']');
+                seen.remove(&ptr);
                 out
             }
             Value::Struct(rec) => {
@@ -391,6 +393,7 @@ impl Value {
                     parts.push_str(": ");
                     parts.push_str(&v.to_print_rec(seen));
                 }
+                seen.remove(&ptr);
                 format!("{} {{ {parts} }}", rec.name)
             }
             Value::Map(dict) => {
@@ -413,6 +416,7 @@ impl Value {
                     out.push_str(&v.to_print_rec(seen));
                 }
                 out.push('}');
+                seen.remove(&ptr);
                 out
             }
             Value::SignalRef { name, owner } => match owner {

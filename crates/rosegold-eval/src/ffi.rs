@@ -18,6 +18,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::{c_char, CStr, CString};
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 
 use libloading::Library;
 use mlua::{Function, Lua, MultiValue, Value as LuaValue};
@@ -43,10 +44,13 @@ impl Drop for ActiveGuard {
     }
 }
 
-fn activate(ip: &mut Interp) -> ActiveGuard {
-    let ptr = ip as *mut Interp;
+fn activate_ptr(ptr: *mut Interp) -> ActiveGuard {
     ACTIVE.with(|stack| stack.borrow_mut().push(ptr));
     ActiveGuard
+}
+
+unsafe fn interp_mut<'a>(ptr: *mut Interp) -> &'a mut Interp {
+    &mut *ptr
 }
 
 fn active_interp() -> *mut Interp {
@@ -62,7 +66,7 @@ fn active_interp() -> *mut Interp {
 #[derive(Default)]
 pub struct Cache {
     lua_fns: Vec<(PathBuf, mlua::RegistryKey)>,
-    libs: HashMap<PathBuf, Library>,
+    libs: HashMap<PathBuf, Rc<Library>>,
     lua: HashMap<PathBuf, Lua>,
     callbacks: Vec<Option<CbSlot>>,
     callback_error: Option<String>,
@@ -201,38 +205,49 @@ pub fn call(
         Ok(path) => path,
         Err(msg) => return Err(ip.runtime(&msg, line, col)),
     };
-    ip.ffi.callback_error = None;
-    let _active = activate(ip);
-    let result = match func.extern_lang.as_str() {
-        "rust" | "c" | "cpp" => {
-            call_native_any(ip, &path, &func.extern_symbol, &prepared, &func.return_type)
+    // Convert to a raw pointer before the foreign call. Callbacks re-enter the
+    // interpreter through ACTIVE, and a live `&mut Interp` across that call
+    // would alias the callback's mutable borrow.
+    let ip_ptr = ip as *mut Interp;
+    unsafe {
+        interp_mut(ip_ptr).ffi.callback_error = None;
+        let _active = activate_ptr(ip_ptr);
+        let result = match func.extern_lang.as_str() {
+            "rust" | "c" | "cpp" => call_native_any(
+                ip_ptr,
+                &path,
+                &func.extern_symbol,
+                &prepared,
+                &func.return_type,
+            ),
+            "lua" => call_lua(
+                ip_ptr,
+                &path,
+                &func.extern_symbol,
+                &mut prepared,
+                &func.return_type,
+            ),
+            other => Err(format!(
+                "ffi language must be rust, c, cpp, or lua, got '{other}'"
+            )),
+        };
+        drop(_active);
+        let ip = interp_mut(ip_ptr);
+        release_callbacks(ip, &prepared);
+        let value = match result {
+            Ok(value) => value,
+            Err(msg) => return Err(ip.runtime(&msg, line, col)),
+        };
+        if let Err(msg) = sync_writebacks(&mut prepared) {
+            return Err(ip.runtime(&msg, line, col));
         }
-        "lua" => call_lua(
-            ip,
-            &path,
-            &func.extern_symbol,
-            &mut prepared,
-            &func.return_type,
-        ),
-        other => Err(format!(
-            "ffi language must be rust, c, cpp, or lua, got '{other}'"
-        )),
-    };
-    drop(_active);
-    release_callbacks(ip, &prepared);
-    let value = match result {
-        Ok(value) => value,
-        Err(msg) => return Err(ip.runtime(&msg, line, col)),
-    };
-    if let Err(msg) = sync_writebacks(&mut prepared) {
-        return Err(ip.runtime(&msg, line, col));
-    }
-    if let Some(msg) = ip.ffi.callback_error.take() {
-        return Err(ip.runtime(&msg, line, col));
-    }
-    match decode_return(&func.return_type, value) {
-        Ok(value) => Ok(value),
-        Err(msg) => Err(ip.runtime(&msg, line, col)),
+        if let Some(msg) = ip.ffi.callback_error.take() {
+            return Err(ip.runtime(&msg, line, col));
+        }
+        match decode_return(&func.return_type, value) {
+            Ok(value) => Ok(value),
+            Err(msg) => Err(ip.runtime(&msg, line, col)),
+        }
     }
 }
 
@@ -247,7 +262,11 @@ pub(crate) fn call_value(
         return call_native_fn(spec, args).map_err(|msg| ip.runtime(&msg, line, col));
     }
     if let Some(spec) = name.strip_prefix("#lua#") {
-        return call_stored_lua(ip, spec, args).map_err(|msg| ip.runtime(&msg, line, col));
+        let ip_ptr = ip as *mut Interp;
+        let _active = activate_ptr(ip_ptr);
+        let result = call_stored_lua(ip_ptr, spec, args);
+        drop(_active);
+        return result.map_err(|msg| unsafe { interp_mut(ip_ptr).runtime(&msg, line, col) });
     }
     Err(ip.runtime("can only call a function", line, col))
 }
@@ -935,7 +954,7 @@ fn missing(symbol: &str, path: &Path, err: libloading::Error) -> String {
 }
 
 fn call_native_any(
-    ip: &mut Interp,
+    ip: *mut Interp,
     path: &Path,
     symbol: &str,
     args: &Prepared,
@@ -961,7 +980,7 @@ fn call_native_any(
 }
 
 fn call_by_value(
-    ip: &mut Interp,
+    ip: *mut Interp,
     path: &Path,
     symbol: &str,
     args: &Prepared,
@@ -987,11 +1006,11 @@ fn call_by_value(
     name.push(0);
     if slots == 2 {
         let class = pair_class(lay)?;
-        let pair = dispatch_pair(lib, &name, symbol, path, class, args)?;
+        let pair = dispatch_pair(&lib, &name, symbol, path, class, args)?;
         return value_from_slots(lay, &pair);
     }
     let mut buf = vec![0u64; slots];
-    dispatch_sret(lib, &name, symbol, path, buf.as_mut_ptr(), args)?;
+    dispatch_sret(&lib, &name, symbol, path, buf.as_mut_ptr(), args)?;
     value_from_slots(lay, &buf)
 }
 
@@ -1021,17 +1040,24 @@ fn pair_class(lay: &Lay) -> Result<u8, String> {
     })
 }
 
-fn load_lib<'a>(ip: &'a mut Interp, path: &Path) -> Result<&'a Library, String> {
-    if !ip.ffi.libs.contains_key(path) {
+fn load_lib(ip: *mut Interp, path: &Path) -> Result<Rc<Library>, String> {
+    let interp = unsafe { interp_mut(ip) };
+    if !interp.ffi.libs.contains_key(path) {
         let lib = unsafe { Library::new(path) }
             .map_err(|err| format!("cannot load ffi library {}: {err}", path.display()))?;
-        ip.ffi.libs.insert(path.to_path_buf(), lib);
+        interp.ffi.libs.insert(path.to_path_buf(), Rc::new(lib));
     }
-    Ok(ip.ffi.libs.get(path).expect("library was just inserted"))
+    Ok(Rc::clone(
+        interp
+            .ffi
+            .libs
+            .get(path)
+            .expect("library was just inserted"),
+    ))
 }
 
 fn call_native(
-    ip: &mut Interp,
+    ip: *mut Interp,
     path: &Path,
     symbol: &str,
     args: &Prepared,
@@ -1046,7 +1072,7 @@ fn call_native(
         Ret::Float => 2,
         Ret::Str => 3,
     };
-    dispatch_call(lib, &name, symbol, path, code, args)
+    dispatch_call(&lib, &name, symbol, path, code, args)
 }
 
 fn call_native_fn(spec: &str, args: &[Value]) -> Result<Value, String> {
@@ -1131,24 +1157,34 @@ fn cb_value(ret: u8, out: CbOut) -> Result<Value, String> {
     }
 }
 
-fn call_lua(
-    ip: &mut Interp,
-    path: &Path,
-    symbol: &str,
-    args: &mut Prepared,
-    ty: &str,
-) -> Result<Value, String> {
-    if !ip.ffi.lua.contains_key(path) {
+fn cached_lua(ip: *mut Interp, path: &Path) -> Result<Lua, String> {
+    let interp = unsafe { interp_mut(ip) };
+    if !interp.ffi.lua.contains_key(path) {
         let source = std::fs::read_to_string(path)
             .map_err(|err| format!("cannot read lua file {}: {err}", path.display()))?;
         let lua = Lua::new();
         lua.load(&source)
             .exec()
             .map_err(|err| format!("lua error in {}: {err}", path.display()))?;
-        ip.ffi.lua.insert(path.to_path_buf(), lua);
+        interp.ffi.lua.insert(path.to_path_buf(), lua);
     }
+    Ok(interp
+        .ffi
+        .lua
+        .get(path)
+        .expect("lua state was just inserted")
+        .clone())
+}
+
+fn call_lua(
+    ip: *mut Interp,
+    path: &Path,
+    symbol: &str,
+    args: &mut Prepared,
+    ty: &str,
+) -> Result<Value, String> {
+    let lua = cached_lua(ip, path)?;
     let value = {
-        let lua = ip.ffi.lua.get(path).expect("lua state was just inserted");
         let func: Function = lua
             .globals()
             .get(symbol)
@@ -1157,7 +1193,7 @@ fn call_lua(
         let mut tables: Vec<(Value, mlua::Table, Lay)> = Vec::new();
         for arg in &args.items {
             if let Some(sync) = &arg.sync {
-                let LuaValue::Table(table) = lua_lay(lua, &sync.lay, &sync.value)? else {
+                let LuaValue::Table(table) = lua_lay(&lua, &sync.lay, &sync.value)? else {
                     return Err("ffi aggregate did not become a lua table".to_string());
                 };
                 tables.push((sync.value.clone(), table.clone(), sync.lay.clone()));
@@ -1170,7 +1206,7 @@ fn call_lua(
             }
             if let Some(callback) = &arg.callback {
                 multi.push_back(lua_callback(
-                    lua,
+                    &lua,
                     callback.clone(),
                     &arg.callback_kinds,
                     arg.callback_ret,
@@ -1205,13 +1241,12 @@ fn call_lua(
             return Err(format!("lua function '{symbol}' did not return a function"));
         };
         let (kinds, retc) = callback_shape(ty)?;
-        let key = {
-            let lua = ip.ffi.lua.get(path).expect("lua state was just inserted");
-            lua.create_registry_value(func)
-                .map_err(|err| format!("lua function result failed: {err}"))?
-        };
-        let index = ip.ffi.lua_fns.len();
-        ip.ffi.lua_fns.push((path.to_path_buf(), key));
+        let key = lua
+            .create_registry_value(func)
+            .map_err(|err| format!("lua function result failed: {err}"))?;
+        let interp = unsafe { interp_mut(ip) };
+        let index = interp.ffi.lua_fns.len();
+        interp.ffi.lua_fns.push((path.to_path_buf(), key));
         let digits: String = kinds.iter().map(|kind| char::from(b'0' + kind)).collect();
         return Ok(Value::fn_ref(format!("#lua#{index}#{digits}#{retc}")));
     }
@@ -1235,7 +1270,7 @@ fn call_lua(
     lua_result(symbol, ret, value)
 }
 
-fn call_stored_lua(ip: &mut Interp, spec: &str, args: &[Value]) -> Result<Value, String> {
+fn call_stored_lua(ip: *mut Interp, spec: &str, args: &[Value]) -> Result<Value, String> {
     let mut parts = spec.split('#');
     let index: usize = parts
         .next()
@@ -1255,17 +1290,19 @@ fn call_stored_lua(ip: &mut Interp, spec: &str, args: &[Value]) -> Result<Value,
     if args.len() != kinds.len() {
         return Err("ffi function argument count does not match".to_string());
     }
-    if index >= ip.ffi.lua_fns.len() {
+    let interp = unsafe { interp_mut(ip) };
+    if index >= interp.ffi.lua_fns.len() {
         return Err("ffi function is gone".to_string());
     }
-    let path = ip.ffi.lua_fns[index].0.clone();
-    let lua = ip
+    let path = interp.ffi.lua_fns[index].0.clone();
+    let lua = interp
         .ffi
         .lua
         .get(&path)
-        .ok_or_else(|| "lua state is gone".to_string())?;
+        .ok_or_else(|| "lua state is gone".to_string())?
+        .clone();
     let func: Function = lua
-        .registry_value(&ip.ffi.lua_fns[index].1)
+        .registry_value(&interp.ffi.lua_fns[index].1)
         .map_err(|err| format!("lua function is gone: {err}"))?;
     let mut multi = MultiValue::new();
     for (kind, arg) in kinds.iter().zip(args) {
@@ -1275,7 +1312,7 @@ fn call_stored_lua(ip: &mut Interp, spec: &str, args: &[Value]) -> Result<Value,
             3 => "String",
             _ => "Int",
         };
-        multi.push_back(rg_to_lua(lua, ty, arg)?);
+        multi.push_back(rg_to_lua(&lua, ty, arg)?);
     }
     let value: LuaValue = func
         .call(multi)
@@ -1751,6 +1788,43 @@ mod tests {
         assert!(outcome.ok, "{}", outcome.message);
         assert_eq!(outcome.out, "8\n9\n1.5\n2.5\n3\n4.5\n7\n8\n9\n");
     }
+
+    #[test]
+    fn callback_can_reenter_extern_and_mutate_interp() {
+        let src = r#"
+#include <stdint.h>
+#ifdef _WIN32
+#define RG_EXPORT __declspec(dllexport)
+#else
+#define RG_EXPORT
+#endif
+typedef long long (*RgUn)(long long);
+RG_EXPORT long long apply1(RgUn fn, long long n) { return fn(n); }
+RG_EXPORT long long add1(long long n) { return n + 1; }
+"#;
+        let script = r#"
+extern c "native_c.dll" "apply1" fn apply1(f: fn(Int): Int, n: Int): Int;
+extern c "native_c.dll" "add1" fn add1(n: Int): Int;
+fn bump(n: Int): Int {
+    var xs = [n, n];
+    print(xs);
+    return add1(n);
+}
+fn main(): Int {
+    print(apply1(bump, 4));
+    return 0;
+}
+"#
+        .replace(
+            "native_c.dll",
+            &super::native_lib_name().replace("native.", "native_c."),
+        );
+        let Some(outcome) = run_c(src, &script) else {
+            return;
+        };
+        assert!(outcome.ok, "{}", outcome.message);
+        assert_eq!(outcome.out, "[4, 4]\n5\n");
+    }
 }
 
 #[cfg(test)]
@@ -1808,7 +1882,12 @@ fn run_in(rust_src: &str, script: &str) -> crate::interp::Outcome {
 
 #[cfg(test)]
 fn run_c(c_src: &str, script: &str) -> Option<crate::interp::Outcome> {
-    let dir = std::env::temp_dir().join(format!("rg-ffi-native-c-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "rg-ffi-native-c-{}-{}-{}",
+        std::process::id(),
+        c_src.len(),
+        script.len()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let src = dir.join("native_c.c");

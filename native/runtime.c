@@ -927,21 +927,75 @@ static int32_t rg_seen_add(RGSeen *seen, const void *p) {
     return 1;
 }
 
-static int32_t rg_eq_seen(const RGValue *a, const RGValue *b, RGSeen *seen_a, RGSeen *seen_b);
+static void rg_seen_remove(RGSeen *seen, const void *p) {
+    int32_t i;
+    if (p == NULL || seen == NULL) {
+        return;
+    }
+    for (i = seen->n - 1; i >= 0; i--) {
+        if (seen->items[i] == p) {
+            seen->items[i] = seen->items[seen->n - 1];
+            seen->n--;
+            return;
+        }
+    }
+}
+
+typedef struct RGEqSeen {
+    uintptr_t *a;
+    uintptr_t *b;
+    int32_t n;
+    int32_t cap;
+} RGEqSeen;
+
+static int32_t rg_eq_pair_seen(RGEqSeen *seen, const void *pa, const void *pb) {
+    uintptr_t a = (uintptr_t) pa;
+    uintptr_t b = (uintptr_t) pb;
+    uintptr_t lo = a <= b ? a : b;
+    uintptr_t hi = a <= b ? b : a;
+    int32_t i;
+    if (seen == NULL) {
+        return 0;
+    }
+    for (i = 0; i < seen->n; i++) {
+        if (seen->a[i] == lo && seen->b[i] == hi) {
+            return 1;
+        }
+    }
+    if (seen->n >= seen->cap) {
+        int32_t cap = seen->cap < 8 ? 8 : seen->cap * 2;
+        uintptr_t *next_a = (uintptr_t *) realloc(seen->a, (size_t) cap * sizeof(uintptr_t));
+        uintptr_t *next_b;
+        if (next_a == NULL) {
+            return 1;
+        }
+        seen->a = next_a;
+        next_b = (uintptr_t *) realloc(seen->b, (size_t) cap * sizeof(uintptr_t));
+        if (next_b == NULL) {
+            return 1;
+        }
+        seen->b = next_b;
+        seen->cap = cap;
+    }
+    seen->a[seen->n] = lo;
+    seen->b[seen->n] = hi;
+    seen->n++;
+    return 0;
+}
+
+static int32_t rg_eq_seen(const RGValue *a, const RGValue *b, RGEqSeen *seen);
 
 static int32_t rg_eq(const RGValue *a, const RGValue *b) {
-    RGSeen sa;
-    RGSeen sb;
+    RGEqSeen seen;
     int32_t same;
-    memset(&sa, 0, sizeof(sa));
-    memset(&sb, 0, sizeof(sb));
-    same = rg_eq_seen(a, b, &sa, &sb);
-    free(sa.items);
-    free(sb.items);
+    memset(&seen, 0, sizeof(seen));
+    same = rg_eq_seen(a, b, &seen);
+    free(seen.a);
+    free(seen.b);
     return same;
 }
 
-static int32_t rg_eq_seen(const RGValue *a, const RGValue *b, RGSeen *seen_a, RGSeen *seen_b) {
+static int32_t rg_eq_seen(const RGValue *a, const RGValue *b, RGEqSeen *seen) {
     if (a == NULL || b == NULL) {
         return a == b;
     }
@@ -981,11 +1035,11 @@ static int32_t rg_eq_seen(const RGValue *a, const RGValue *b, RGSeen *seen_a, RG
             if (aa == NULL || bb == NULL || aa->len != bb->len) {
                 return 0;
             }
-            if (!rg_seen_add(seen_a, aa) || !rg_seen_add(seen_b, bb)) {
-                return 0;
+            if (rg_eq_pair_seen(seen, aa, bb)) {
+                return 1;
             }
             for (int32_t i = 0; i < aa->len; i++) {
-                if (!rg_eq_seen(&aa->items[i], &bb->items[i], seen_a, seen_b)) {
+                if (!rg_eq_seen(&aa->items[i], &bb->items[i], seen)) {
                     return 0;
                 }
             }
@@ -1000,13 +1054,13 @@ static int32_t rg_eq_seen(const RGValue *a, const RGValue *b, RGSeen *seen_a, RG
             if (ma == NULL || mb == NULL || ma->len != mb->len) {
                 return 0;
             }
-            if (!rg_seen_add(seen_a, ma) || !rg_seen_add(seen_b, mb)) {
-                return 0;
+            if (rg_eq_pair_seen(seen, ma, mb)) {
+                return 1;
             }
             for (int32_t i = 0; i < ma->len; i++) {
                 const char *key = ma->entries[i].key != NULL ? ma->entries[i].key : "";
                 int32_t j = rg_map_find(mb, key);
-                if (j < 0 || !rg_eq_seen(&ma->entries[i].value, &mb->entries[j].value, seen_a, seen_b)) {
+                if (j < 0 || !rg_eq_seen(&ma->entries[i].value, &mb->entries[j].value, seen)) {
                     return 0;
                 }
             }
@@ -1026,8 +1080,8 @@ static int32_t rg_eq_seen(const RGValue *a, const RGValue *b, RGSeen *seen_a, RG
             if (strcmp(na, nb) != 0) {
                 return 0;
             }
-            if (!rg_seen_add(seen_a, sa) || !rg_seen_add(seen_b, sb)) {
-                return 0;
+            if (rg_eq_pair_seen(seen, sa, sb)) {
+                return 1;
             }
             for (int32_t i = 0; i < sa->len; i++) {
                 const char *key = sa->fields != NULL && sa->fields[i] != NULL ? sa->fields[i] : "";
@@ -1039,7 +1093,7 @@ static int32_t rg_eq_seen(const RGValue *a, const RGValue *b, RGSeen *seen_a, RG
                         break;
                     }
                 }
-                if (j < 0 || !rg_eq_seen(&sa->values[i], &sb->values[j], seen_a, seen_b)) {
+                if (j < 0 || !rg_eq_seen(&sa->values[i], &sb->values[j], seen)) {
                     return 0;
                 }
             }
@@ -1067,7 +1121,7 @@ static int32_t rg_eq_seen(const RGValue *a, const RGValue *b, RGSeen *seen_a, RG
                 return 0;
             }
             for (int32_t i = 0; i < ea->n; i++) {
-                if (!rg_eq_seen(&ea->payload[i], &eb->payload[i], seen_a, seen_b)) {
+                if (!rg_eq_seen(&ea->payload[i], &eb->payload[i], seen)) {
                     return 0;
                 }
             }
@@ -4758,6 +4812,7 @@ static void rg_write(const RGValue *v, RGSeen *seen) {
                 rg_write(&arr->items[i], seen);
             }
             fputc(']', rg_out());
+            rg_seen_remove(seen, arr);
             break;
         }
         case RG_MAP: {
@@ -4778,6 +4833,7 @@ static void rg_write(const RGValue *v, RGSeen *seen) {
                 rg_write(&m->entries[i].value, seen);
             }
             fputc('}', rg_out());
+            rg_seen_remove(seen, m);
             break;
         }
         case RG_STRUCT: {
@@ -4799,6 +4855,7 @@ static void rg_write(const RGValue *v, RGSeen *seen) {
                 rg_write(&s->values[i], seen);
             }
             fputs(" }", rg_out());
+            rg_seen_remove(seen, s);
             break;
         }
         case RG_ENUM_TYPE:
