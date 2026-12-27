@@ -52,7 +52,7 @@ The parser also treats these identifiers as declaration words: `macro`, `extern`
 
 **Booleans** are `true` and `false`.
 
-**`null`** is the empty value. Its type is `Void`. `null == null` is true.
+**`null`** is the empty value. Its type is `Void`. `null == null` is true. `null` is not assignable to other types, except Godot engine objects.
 
 **Strings** are double-quoted. An unclosed string is `unterminated string`. Escapes:
 
@@ -112,7 +112,7 @@ Every `struct`, `data`, `class`, `enum`, and `trait` the program defines is also
 
 Godot scripts also see engine types from `builtin/godot` (`Node`, `Node2D`, `Vec2`, `Color`, and the rest of the generated stubs).
 
-`Int` arithmetic is checked. `9223372036854775807 + 1` throws `integer overflow`. Division or remainder by zero throws `division by zero`. Float math is unchecked `f64`. Adding an `Int` and a `Float` promotes to `Float`. Assignment does not convert between `Int` and `Float`; convert with `math.to_int` or `math.to_float`. `null` has type `Void` and is not assignable to other types, except Godot engine objects. A subclass value is assignable to its parent class. `String + String` concatenates. `String + Int` and `Int + String` also produce a `String`.
+`Int` arithmetic is checked. `9223372036854775807 + 1` throws `integer overflow`. Division or remainder by zero throws `division by zero`. Float math is unchecked `f64`. Adding an `Int` and a `Float` promotes to `Float`. Assignment and arguments do not convert between `Int` and `Float`; convert with `math.to_int` or `math.to_float`. `null` has type `Void` and is not assignable to other types, except Godot engine objects. A subclass value is assignable to its parent class. `String + String` concatenates. `String + Int` and `Int + String` also produce a `String`.
 
 `String.len` and indexing use UTF-16 code units. `s[i]` returns a one-unit `String`.
 
@@ -203,7 +203,7 @@ fn main(): Int {
 }
 ```
 
-A missing return type means `Void`. Parameter types may be omitted; the checker then treats the function type as untyped `Fn` until types are known. `return;` returns from a `Void` function. `return expr;` must match the declared return type.
+A missing return type means `Void`. Parameter types may be omitted; the checker then treats the function type as untyped `Fn` until types are known. `return;` returns from a `Void` function. `return expr;` must match the declared return type. Call arguments must match the parameter types. `Int` and `Float` are distinct here; convert with `math.to_int` or `math.to_float`.
 
 Default arguments must come last (`default arguments must come last`). A call may omit trailing parameters that have defaults. Defaults are evaluated at the call, in the callee’s context after earlier arguments are bound.
 
@@ -394,7 +394,7 @@ Patterns:
 | Unit variant | `Green` or `Shade.Green` |
 | Payload bindings | `Go(x, y)` or `Go(x: a, y: b)` |
 
-A `match` of an enum must cover every variant unless a `_` arm is present. Missing variants are `match of Enum is missing variant 'Name'`.
+A `match` of an enum must cover every variant unless a `_` arm is present. Missing variants are `match of Enum is missing variant 'Name'`. A `match` cannot repeat the same arm. Payload bindings must match the variant arity and types.
 
 ### `return`
 
@@ -659,7 +659,7 @@ fn main(): Int {
 }
 ```
 
-Signals may be declared at the top level or on a type. Listeners use `connect` / `disconnect`. Firing uses `emit` and `emit_deferred`. `await` on a signal is a Godot form and must be its own statement.
+Signals may be declared at the top level or on a type. Listeners use `connect` / `disconnect`. Firing uses `emit` and `emit_deferred`. `emit` arguments must match the signal payload types. A `connect` handler must accept those payload types. `await` on a signal is a Godot form and must be its own statement.
 
 ## Error handling
 
@@ -688,7 +688,7 @@ fn main(): Int {
 }
 ```
 
-`try expr` marks a throwing call. A call to a `throws` function without `try` is `call to throwing function 'name' requires 'try'`. `do { … } catch name { … }` handles a throw. `do { … }` without `catch` rethrows. Runtime errors such as `integer overflow` are catchable as strings. An uncaught throw fails the program.
+`try expr` marks a throwing call. A call to a `throws` function without `try` is `call to throwing function 'name' requires 'try'`. `do { … } catch name { … }` handles a throw. `do { … }` without `catch` rethrows. Runtime errors such as `integer overflow`, `division by zero`, out-of-range indexes, missing map keys, and `path outside sandbox` are catchable as strings on the interpreter, the bytecode VM, and the LLVM backend. An uncaught throw fails the program.
 
 `@constexpr` functions cannot throw, use `try`, or use `do`.
 
@@ -866,7 +866,7 @@ extern cpp "cpp_add.dll" "cpp_add" fn cpp_add(a: Int, b: Int): Int;
 extern lua "add.lua" "add" fn lua_add(a: Int, b: Int): Int;
 ```
 
-The form is `extern lang "library" "symbol" fn name(params): Return;`. `lang` is `rust`, `c`, `cpp`, or `lua`. The library path is relative to the script and cannot contain `..`. Native names may use `.dll`, `.so`, or `.dylib`; the loader opens the platform file next to the script. Lua libraries are `.lua` files; the symbol is the global function name.
+The form is `extern lang "library" "symbol" fn name(params): Return;`. `lang` is `rust`, `c`, `cpp`, or `lua`. An `extern` declaration may appear at the top level or inside a `mod`. An imported module can export an `extern` function. The library path is relative to the script and cannot contain `..`. Native names may use `.dll`, `.so`, or `.dylib`; the loader opens the platform file next to the script. Lua libraries are `.lua` files; the symbol is the global function name.
 
 Allowed parameter types: `Int`, `Float`, `String`, `Ptr`, `Bool`, arrays of those, structs or classes whose fields are those types (nested aggregates included), and callbacks `fn(...): R` with at most four scalar parameters. Returns may be those scalars, a struct or class of those fields, a function, or nothing (`Void`). FFI functions cannot take type parameters, cannot be vararg, cannot throw, and take at most six arguments.
 
@@ -886,7 +886,7 @@ These names are always in scope and are not captured by closures:
 | `argv(i)` | Process argument `i` as `String` |
 | `argv_len()` | Number of process arguments |
 
-Host modules used by the standard library include `checks`, `process`, `__math`, `__str`, `__io`, `__uuid`, `__time`, `__path`, `__json`, `__regex`, and `__ui`. File IO is sandboxed to the process working directory. A path that escapes with `..` throws `path outside sandbox`.
+Host modules used by the standard library include `checks`, `process`, `__math`, `__str`, `__io`, `__uuid`, `__time`, `__path`, `__json`, `__regex`, and `__ui`. File IO is sandboxed to the process working directory. The sandbox canonicalizes an existing path, or the deepest existing ancestor of a new write target, and re-checks that the resolved path stays inside the canonical working directory. A path that escapes with `..`, a symlink, or another resolved prefix throws `path outside sandbox`.
 
 ## Async
 
@@ -946,13 +946,13 @@ Runs `@test` functions, a `project.json` test entry, or `pass` / `fail` director
 
 ### `rg fmt`
 
-Pretty-prints `.rg` files. Default is stdout. `--write` / `-w` updates files. `--check` fails when a file is not formatted. `--compact` and `--no-comments` change layout. CI runs `rg fmt --check` over `builtin/`, `tests/pass/`, `examples/`, and `godot/demo/`.
+Pretty-prints `.rg` files. Default is stdout. `--write` / `-w` updates files. A directory path also prints to stdout unless `--write` is passed. `--check` fails when a file is not formatted. `--compact` and `--no-comments` change layout. CI runs `rg fmt --check` over `builtin/`, `tests/pass/`, `examples/`, and `godot/demo/`.
 
 ### `rg llvm`
 
 Emits LLVM IR. `--run` invokes `clang`, links `native/`, and executes. `--link` writes a native binary. `--test` runs `@test` functions. `--godot` builds a Godot script library. Linking requires every function to lower; a leftover `{ not lowered to llvm }` is an error. `rg llvm --run` needs `clang` on `PATH`.
 
-The LLVM backend lowers the in-repo `tests/pass` suite, the `examples/` programs, and `examples/ffi`, including control flow, closures, f-strings, collections, structs/classes/enums, `match`/`switch`, `try`/`throw`/`catch`, macros, `@derive`, the standard library, and `extern` FFI.
+The LLVM backend lowers the in-repo `tests/pass` suite, the `examples/` programs, and `examples/ffi`, including control flow, closures, f-strings, collections, structs/classes/enums, `match`/`switch`, `try`/`throw`/`catch`, macros, `@derive`, the standard library, and `extern` FFI. Native string length, indexing, slicing, and search use UTF-16 code units, matching the interpreter.
 
 ### `rg godot`
 
@@ -960,7 +960,7 @@ Builds the Godot 4 GDExtension host (`godot/src/rosegold_language.c`) and lowers
 
 ### `rg ide`
 
-Line-delimited JSON language service on stdin. Methods: `ping`, `check`, `hover`, `complete`, `goto`, `signature`, `usages`, `rename`, `format`, `inlays`, `tests`, `code_actions`. The VS Code / Cursor extension in `vscode/` talks to `rg ide`.
+Line-delimited JSON language service on stdin. Methods: `ping`, `check`, `hover`, `complete`, `goto`, `signature`, `usages`, `rename`, `format`, `inlays`, `tests`, `code_actions`. Editor offsets, columns, and ranges are UTF-16 code units. Requests may include unsaved open buffers; check, hover, usages, rename, and from-import completion read those buffers. Format uses the same `rosegold-syntax` formatter as `rg fmt`. The VS Code / Cursor extension in `vscode/` talks to `rg ide`.
 
 ### `rg ir`
 
@@ -981,4 +981,4 @@ A source file may contain, in any order:
 - `singleton`
 - attributes on the declarations that accept them
 
-Diagnostics carry file, line, column, severity, and message. `rg check --json` emits them as JSON.
+Diagnostics carry file, line, column, severity, and message. `rg check --json` emits them as JSON. The `rg ide` protocol reports editor columns as UTF-16 code units.

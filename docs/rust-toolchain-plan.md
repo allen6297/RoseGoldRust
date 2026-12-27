@@ -8,17 +8,17 @@ Shipped and covered by the in-repo suite, CI, or both:
 
 | Area | State |
 | --- | --- |
-| Lexer, parser, checker | `.rg` sources, `project.json`, imports, macros, `@derive` |
+| Lexer, parser, checker | `.rg` sources, `project.json`, imports including nested `from a.b`, macros, `@derive`. `Int` and `Float` stay distinct for assignment and arguments. `null` is `Void` except Godot engine objects |
 | Tree-walk interpreter | Complete semantics for every checked construct |
 | Bytecode VM | `rg run` and `rg test` compile functions to register bytecode. Pass suite, examples, default arguments, UFCS, and `extern` FFI match the tree walk |
-| LLVM backend | `rg llvm --run` lowers `tests/pass`, `examples/` (including `examples/ffi`), macros, `@derive`, the standard library, and `extern` FFI. Linking needs `clang` |
+| LLVM backend | `rg llvm --run` lowers `tests/pass`, `examples/` (including `examples/ffi`), macros, `@derive`, the standard library, and `extern` FFI. String ops use UTF-16 code units. Runtime and sandbox errors are catchable. Linking needs `clang` |
 | `extern` FFI | Rust, C, C++, and Lua on the interpreter, VM, and LLVM. Native names may use `.dll`, `.so`, or `.dylib` |
 | `rg repl` | Persistent session, multiline input, `:help` / `:reset` / `:type` / `:quit` |
-| `rg fmt` | `--check` is enforced in CI over `builtin/`, `tests/pass/`, `examples/`, and `godot/demo/` |
-| `rg ide` + VS Code | JSON service (`ping`, `check`, `hover`, `complete`, `goto`, `signature`, `usages`, `rename`, `format`, `inlays`, `tests`, `code_actions`). Extension in `vscode/` |
+| `rg fmt` | `--check` is enforced in CI over `builtin/`, `tests/pass/`, `examples/`, and `godot/demo/`. A file or directory is rewritten only with `--write` |
+| `rg ide` + VS Code | JSON service (`ping`, `check`, `hover`, `complete`, `goto`, `signature`, `usages`, `rename`, `format`, `inlays`, `tests`, `code_actions`). Protocol offsets and columns are UTF-16. Check, hover, usages, rename, and from-import completion read unsaved open buffers. Format uses the `rosegold-syntax` formatter. Extension in `vscode/` |
 | Godot 4 | GDExtension host in `godot/`, demo `godot/demo/player.rg`, `rg godot` |
-| Releases | Tagged `v*` builds publish Linux (`x86_64-unknown-linux-gnu`) and Windows (`x86_64-pc-windows-msvc`) archives with `SHA256SUMS.txt` |
-| CI | Ubuntu and Windows: `cargo check`, `cargo test`, `rg fmt --check`, CLI examples, Godot host build. LLVM conformance runs on Linux |
+| Releases | Tagged `v*` builds publish Linux (`x86_64-unknown-linux-gnu`), Windows (`x86_64-pc-windows-msvc`), and macOS (`aarch64-apple-darwin`, `x86_64-apple-darwin`) archives with `SHA256SUMS.txt` |
+| CI | Ubuntu and Windows: `cargo check`, `cargo test`, `rg fmt --check`, CLI examples, LLVM conformance, and the Godot host build |
 
 ## What the language is
 
@@ -28,19 +28,19 @@ The full syntax — comments, literals, f-strings, `var` / `const`, functions, c
 
 Comments are `//` and `#` to end of line, and `/#` … `#/` blocks. Strings are double-quoted with escapes. `f"...{expr}..."` is an interpolated string; `{{` and `}}` are literal braces. Numbers are `Int` (checked 64-bit) and `Float` (64-bit). `true`, `false`, and `null` (`Void`) are literals.
 
-Types the checker knows by name: `Int`, `Float`, `String` (the alias `Str` is accepted), `Bool`, `Void`, `Ptr`, `Array[T]`, `Map`, `Range`, `Future[T]`, plus every `struct`, `class`, `data`, `enum`, and `trait` the program defines. Generics use brackets: `fn identity[T](x: T): T`, `struct Box[T]`, `class Slot[T] extends SlotParent[T]`. Angle brackets are also accepted. A type parameter can carry trait bounds. The checker infers many type arguments at the call.
+Types the checker knows by name: `Int`, `Float`, `String` (the alias `Str` is accepted), `Bool`, `Void`, `Ptr`, `Array[T]`, `Map`, `Range`, `Future[T]`, plus every `struct`, `class`, `data`, `enum`, and `trait` the program defines. Generics use brackets: `fn identity[T](x: T): T`, `struct Box[T]`, `class Slot[T] extends SlotParent[T]`. Angle brackets are also accepted. Function types are valid type arguments, as in `identity[fn(Int): Int](f)`. A type parameter can carry trait bounds. The checker infers many type arguments at the call. Assignment and arguments do not convert between `Int` and `Float`; mixed arithmetic still promotes to `Float`. Convert with `math.to_int` or `math.to_float`. `null` has type `Void` and is not assignable to other types, except Godot engine objects. A subclass value is assignable to its parent class.
 
 Declarations:
 
 - `fn`, including `async fn`, `throws`, default arguments, and a trailing `...` vararg on engine methods.
-- `extern rust|c|cpp|lua "lib" "symbol" fn …;`
+- `extern rust|c|cpp|lua "lib" "symbol" fn …;` at the top level or inside a `mod`. An imported module can export an `extern` function.
 - `struct` and immutable `data`, with fields, methods, and nested `impl Trait`.
 - `class` with `extends`, `abstract`, `final`, `static`, and `super`. `class_name` and `singleton` register Godot names.
 - `trait` and `impl Trait for Type`. A trait name used as a type is a trait object (`var p: Named = Person { n: "ada" }`).
 - `enum` with unit variants and payloads (`Circle(Int)`, `Rect(width: Int, height: Int)`).
 - `signal` at the top level or on a type. Listeners use `connect`; firing uses `emit` and `emit_deferred`.
 - `const` and `@constexpr` functions. A constexpr call can initialize a `const`. The body is restricted: the checker rejects `print`, `var`, lambdas, and calls that are not themselves constexpr.
-- `mod` blocks, `import a.b`, and `from a import name as alias`.
+- `mod` blocks, `import a.b`, and `from a.b import name as alias`. Nested dotted `from` paths are accepted.
 - `macro name { ($n:expr) = template; }` and calls `name!(...)`.
 - Visibility is `pub`, `private`, or `protected`. Combining two of them is an error. Omitting one means `pub` at the top level.
 
@@ -83,7 +83,7 @@ One pipeline, several ways to run a function that has already typechecked.
 5. **Execute.** `rg run` uses bytecode when it exists and walks the AST otherwise. The walk is the complete semantics. VM parity tests require the in-repo pass suite, examples, and `examples/ffi` to compile and match the tree walk.
 6. **Native, optional.** LLVM IR is emitted for functions that have bytecode, including `extern` FFI wrappers that load libraries, marshal structs, and run Lua through the C runtime. `rg llvm --run` invokes clang and links `native/`. The in-repo pass suite, examples, and `examples/ffi` lower fully. `rg llvm --link` / `--run` refuse a file that still has `{ not lowered to llvm }`. `rg test --native` falls back to the interpreter when a file did not lower.
 
-Module lookup, in order: the `godot` crate when a script asks for it, then `builtin/std` (a project-local `builtin/std` wins over the copy shipped in this repository), then a `modules` path from `project.json`, then `<name>/` or a sibling file that contains `mod name`, searched from the importing file and from the entry file. Dotted names map to directories. A module directory is every `.rg` file in it. Cycles are errors. `from` imports only two path segments.
+Module lookup, in order: the `godot` crate when a script asks for it, then `builtin/std` (a project-local `builtin/std` wins over the copy shipped in this repository), then a `modules` path from `project.json`, then `<name>/` or a sibling file that contains `mod name`, searched from the importing file and from the entry file. Dotted names map to directories. A module directory is every `.rg` file in it. Cycles are errors. `from a import name`, `from a.b import name`, and longer dotted module paths load that module and bind the exported name.
 
 Diagnostics carry file, line, column, severity, and message. Fail tests pin the message with a first-line comment:
 
@@ -97,13 +97,13 @@ Diagnostics carry file, line, column, severity, and message. Fail tests pin the 
 
 Values in the interpreter, the VM, and the C runtime are the same set: void, bool, int, float, string, pointer, array, range, map, struct, enum type, enum value, function (including a closure), future, signal. The C runtime adds an object id the Godot host maps back to an engine object.
 
-`Int` arithmetic uses checked `i64`. `9223372036854775807 + 1` throws `integer overflow`. Division or remainder by zero throws. Float math is unchecked `f64`. Adding an `Int` and a `Float` promotes to `Float`. Map keys are strings. Arrays are growable: `push`, `pop`, `len`, index get and set. Maps have `len`, `has`, `keys`, `insert`, `remove`. `String.len` is UTF-16 code-unit length. `Future` has `cancel`, and the constructors `Future.all` and `Future.race`. Signals store listener closures and can defer an emit until the current emit finishes.
+`Int` arithmetic uses checked `i64`. `9223372036854775807 + 1` throws `integer overflow`. Division or remainder by zero throws. Float math is unchecked `f64`. Adding an `Int` and a `Float` promotes to `Float`. Assignment and arguments keep `Int` and `Float` distinct. Map keys are strings. Arrays are growable: `push`, `pop`, `len`, index get and set. Maps have `len`, `has`, `keys`, `insert`, `remove`. `String.len` is UTF-16 code-unit length on the interpreter, the VM, and LLVM. `Future` has `cancel`, and the constructors `Future.all` and `Future.race`. Signals store listener closures and can defer an emit until the current emit finishes.
 
-Thrown values are runtime values; library failures throw strings. `do` / `catch` handles them. An uncaught throw fails the program. `@deprecated` prints a warning on call. `assert` fails the process. `print`, `len`, `assert`, `argv`, and `argv_len` are built in and are not captured by closures.
+Thrown values are runtime values; library failures throw strings. `do` / `catch` handles them, including runtime errors such as `integer overflow`, division by zero, out-of-range indexes, missing map keys, and sandbox failures, on the interpreter, the VM, and LLVM. An uncaught throw fails the program. `@deprecated` prints a warning on call. `assert` fails the process. `print`, `len`, `assert`, `argv`, and `argv_len` are built in and are not captured by closures.
 
 Async is cooperative. `await` parks a `Future`. Time hosts schedule a timer or block. The interpreter pumps timers, deferred signal emits, and UI frames on one thread.
 
-Host calls go through the interpreter host modules `checks`, `process`, `__math`, `__str`, `__io`, `__uuid`, `__time`, `__path`, `__json`, `__regex`, and `__ui`. File IO is sandboxed to the process working directory. A path that escapes with `..` throws `path outside sandbox`.
+Host calls go through the interpreter host modules `checks`, `process`, `__math`, `__str`, `__io`, `__uuid`, `__time`, `__path`, `__json`, `__regex`, and `__ui`. File IO is sandboxed to the process working directory. The sandbox canonicalizes an existing path, or the deepest existing ancestor of a new write target, and re-checks that the resolved path stays inside the canonical working directory. A path that escapes with `..`, a symlink, or another resolved prefix throws `path outside sandbox`. JSON `\u` parsing combines UTF-16 surrogate pairs.
 
 `extern` loads a library next to the script. Structs return by value on Windows x64 and Linux (System V AMD64). A 2-slot struct uses the platform ABI: a hidden result pointer on Windows, and register pairs on Linux. Larger aggregates use a hidden result pointer on both.
 
@@ -132,9 +132,9 @@ Host calls go through the interpreter host modules `checks`, `process`, `__math`
 
 ## Tools
 
-The CLI binary is `rg` from `crates/rosegold-cli`. Commands: `check`, `run`, `repl`, `test`, `fmt`, `new`, `ide`, `ir`, `llvm`, `godot`, `version`, `help`. `check --json` prints diagnostics. `fmt` can `--check`, `--write`, `--compact`, and `--no-comments`. `test` runs `@test` functions, a `project.json` test entry, or `pass` / `fail` directories. `llvm --run` and `godot` need `clang` on `PATH`.
+The CLI binary is `rg` from `crates/rosegold-cli`. Commands: `check`, `run`, `repl`, `test`, `fmt`, `new`, `ide`, `ir`, `llvm`, `godot`, `version`, `help`. `check --json` prints diagnostics. `fmt` can `--check`, `--write`, `--compact`, and `--no-comments`. Without `--write`, `fmt` prints formatted source and leaves files unchanged, including when the path is a directory. `test` runs `@test` functions, a `project.json` test entry, or `pass` / `fail` directories. `llvm --run` and `godot` need `clang` on `PATH`.
 
-`ide` is a line-delimited JSON service on stdin. Methods: `ping`, `check`, `hover`, `complete`, `goto`, `signature`, `usages`, `rename`, `format`, `inlays`, `tests`, `code_actions`. The VS Code extension in `vscode/` talks to `rg ide`.
+`ide` is a line-delimited JSON service on stdin. Methods: `ping`, `check`, `hover`, `complete`, `goto`, `signature`, `usages`, `rename`, `format`, `inlays`, `tests`, `code_actions`. Editor offsets, columns, and ranges are UTF-16 code units. Requests may include unsaved open buffers; check, hover, usages, rename, and from-import completion read those buffers. Format uses the same `rosegold-syntax` formatter as `rg fmt`. The VS Code extension in `vscode/` talks to `rg ide`.
 
 The Godot host is `godot/src/rosegold_language.c`. It compiles against the in-tree `godot/include/gdextension_interface.h`. `rg godot godot/demo/player.rg` builds the host and the demo script libraries. `rg godot --run` starts Godot when the editor is on `PATH` or `GODOT` is set. See `godot/README.md`.
 
@@ -174,10 +174,7 @@ TerraLite loads RoseGold through the Rust interpreter (`rosegold-eval::Session`)
 
 ## Remaining work
 
-These items are still open. They are not required for the current `rg run` / `rg test` / `rg llvm --run` / `rg godot` workflows on Linux and Windows.
+These items are still open. They are not required for the current `rg run` / `rg test` / `rg llvm --run` / `rg godot` workflows on Linux, Windows, and macOS.
 
-- **macOS packaging.** Release workflow builds Linux and Windows archives only. A Darwin `rg` binary, `.dylib` host, and matching archive are not published.
-- **LLVM CI on Windows.** GitHub Actions runs `rg llvm --run` over the pass suite and examples on Linux. Windows CI builds the Godot host with clang and does not run the LLVM parity loop.
 - **Tree-walk fallback.** A function with no bytecode path still walks the AST. The pass suite and examples currently lower, including FFI; a new construct can still miss an opcode until compile/VM/LLVM catch up.
 - **Godot editor product.** The GDExtension host loads a compiled script library and the demo runs. A full editor plugin, debugger, and packaged Asset Library addon are not in this repository.
-- **`from` import depth.** `from a import name` is two segments. Nested `from a.b import name` is rejected.

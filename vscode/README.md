@@ -11,7 +11,8 @@ Build `rg` (`cargo build -p rosegold-cli`) so `target/debug/rg` exists in the wo
 ## Commands
 
 - **RoseGold: Run File** (`rg run`)
+- **RoseGold: Run Project** (`rg run` on the workspace `project.json`)
 - **RoseGold: Test File** (`rg test`)
 - **RoseGold: Restart Language Service**
 
-Format Document uses the same formatter as `rg fmt`. Settings live under **RoseGold** (`rosegold.rg`, compact format, keep comments).
+Format Document uses the same `rosegold-syntax` formatter as `rg fmt`. Editor offsets and columns are UTF-16. Check, hover, usages, rename, and from-import completion read unsaved open buffers. Settings live under **RoseGold** (`rosegold.rg`, compact format, keep comments).

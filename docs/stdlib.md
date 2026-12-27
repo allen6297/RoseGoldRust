@@ -2,7 +2,7 @@
 
 `builtin/std` is RoseGold source plus host modules. `import std` loads the root crate (`UUID`). Child crates load by short name (`import math`) or dotted name (`import std.math`). TerraLite APIs live under `builtin/std/TerraLite/` and import as `ConfigAPI`, `GUIAPI`, and the rest.
 
-RoseGold has no `Option` or `Result` types. Missing values use `null` or a caller-supplied fallback. Failures use `throws` / `try` / `do` / `catch`. Thrown values are strings.
+RoseGold has no `Option` or `Result` types. Missing values use `null` or a caller-supplied fallback. `null` has type `Void`. Failures use `throws` / `try` / `do` / `catch`. Thrown values are strings.
 
 Examples below were run with `rg run`. Indexes and `str.length` follow the interpreter’s UTF-16 code units.
 
@@ -178,7 +178,7 @@ fn main(): Int {
 
 ## `io`
 
-Paths are sandboxed to the process working directory. A path that escapes with `..` throws `path outside sandbox`.
+Paths are sandboxed to the process working directory. The sandbox canonicalizes an existing path, or the deepest existing ancestor of a new write target, and re-checks that the resolved path stays inside the canonical working directory. A path that escapes with `..`, a symlink, or another resolved prefix throws `path outside sandbox`.
 
 ```rg
 import io;
@@ -228,7 +228,7 @@ fn main(): Int {
 
 ## `json`
 
-JSON `null` is not supported. `valid("null")` is false. `parse` throws `invalid JSON` or `json null is not supported`.
+JSON `null` is not supported. `valid("null")` is false. `parse` throws `invalid JSON` or `json null is not supported`. `\u` escapes combine UTF-16 surrogate pairs, so `"\uD83D\uDE00"` parses as `😀`.
 
 ```rg
 import json;
