@@ -41,21 +41,15 @@ static void rg_godot_fatal(const char *msg) {
     }
 }
 
-static int rg_godot_enter(void) {
-    if (g_godot_jmp_depth >= RG_GODOT_JMP_MAX) {
-        return 0;
-    }
-    if (setjmp(g_godot_jmp[g_godot_jmp_depth]) != 0) {
-        return 1;
-    }
-    g_godot_jmp_depth++;
-    rg_set_fatal_hook(rg_godot_fatal);
-    return 0;
-}
-
 static void rg_godot_leave(void) {
     if (g_godot_jmp_depth > 0) {
         g_godot_jmp_depth--;
+    }
+}
+
+static void rg_godot_armed(void) {
+    if (g_godot_jmp_depth < RG_GODOT_JMP_MAX) {
+        g_godot_jmp_depth++;
     }
 }
 
@@ -67,9 +61,13 @@ static void rg_script_copy_args(RGValue *dst, const RGValue *src, int32_t n) {
 }
 
 RG_EXPORT void rg_script_init(void) {
-    if (rg_godot_enter()) {
-        return;
+    rg_set_fatal_hook(rg_godot_fatal);
+    if (g_godot_jmp_depth < RG_GODOT_JMP_MAX) {
+        if (setjmp(g_godot_jmp[g_godot_jmp_depth]) != 0) {
+            return;
+        }
     }
+    rg_godot_armed();
     rg_init_methods();
     rg_godot_leave();
 }
@@ -78,10 +76,14 @@ RG_EXPORT void rg_script_new(int64_t object_id, RGValue *dest) {
     if (dest == NULL) {
         return;
     }
-    if (rg_godot_enter()) {
-        rg_set_void(dest);
-        return;
+    rg_set_fatal_hook(rg_godot_fatal);
+    if (g_godot_jmp_depth < RG_GODOT_JMP_MAX) {
+        if (setjmp(g_godot_jmp[g_godot_jmp_depth]) != 0) {
+            rg_set_void(dest);
+            return;
+        }
     }
+    rg_godot_armed();
     rg_godot_new(object_id, dest);
     rg_godot_leave();
 }
@@ -105,11 +107,15 @@ RG_EXPORT void rg_script_call(RGValue *self, const char *method, RGValue *args, 
         rg_godot_throw_msg("out of memory");
         return;
     }
-    if (rg_godot_enter()) {
-        free(base);
-        rg_set_void(dest);
-        return;
+    rg_set_fatal_hook(rg_godot_fatal);
+    if (g_godot_jmp_depth < RG_GODOT_JMP_MAX) {
+        if (setjmp(g_godot_jmp[g_godot_jmp_depth]) != 0) {
+            free(base);
+            rg_set_void(dest);
+            return;
+        }
     }
+    rg_godot_armed();
     rg_copy(&base[0], self);
     rg_script_copy_args(&base[1], args, argc);
     rg_godot_props_begin();
@@ -145,11 +151,15 @@ RG_EXPORT void rg_script_call_val(RGValue *fn, RGValue *args, int32_t argc, RGVa
         rg_godot_throw_msg("out of memory");
         return;
     }
-    if (rg_godot_enter()) {
-        free(base);
-        rg_set_void(dest);
-        return;
+    rg_set_fatal_hook(rg_godot_fatal);
+    if (g_godot_jmp_depth < RG_GODOT_JMP_MAX) {
+        if (setjmp(g_godot_jmp[g_godot_jmp_depth]) != 0) {
+            free(base);
+            rg_set_void(dest);
+            return;
+        }
     }
+    rg_godot_armed();
     rg_copy(&base[0], fn);
     rg_script_copy_args(&base[1], args, argc);
     rg_call_val(dest, base, n);
@@ -161,18 +171,26 @@ RG_EXPORT void rg_script_get(RGValue *self, const char *field, RGValue *dest) {
     if (dest == NULL) {
         return;
     }
-    if (rg_godot_enter()) {
-        rg_set_void(dest);
-        return;
+    rg_set_fatal_hook(rg_godot_fatal);
+    if (g_godot_jmp_depth < RG_GODOT_JMP_MAX) {
+        if (setjmp(g_godot_jmp[g_godot_jmp_depth]) != 0) {
+            rg_set_void(dest);
+            return;
+        }
     }
+    rg_godot_armed();
     rg_member(dest, self, field);
     rg_godot_leave();
 }
 
 RG_EXPORT void rg_script_set(RGValue *self, const char *field, const RGValue *value) {
-    if (rg_godot_enter()) {
-        return;
+    rg_set_fatal_hook(rg_godot_fatal);
+    if (g_godot_jmp_depth < RG_GODOT_JMP_MAX) {
+        if (setjmp(g_godot_jmp[g_godot_jmp_depth]) != 0) {
+            return;
+        }
     }
+    rg_godot_armed();
     rg_field_set(self, field, value);
     rg_godot_leave();
 }
