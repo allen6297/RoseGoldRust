@@ -801,7 +801,8 @@ impl Parser {
             return false;
         }
         let mut j = self.next_significant(at + 1);
-        if j >= self.tokens.len() || self.tokens[j].kind != Tok::Identifier {
+        if j >= self.tokens.len() || !matches!(self.tokens[j].kind, Tok::Identifier | Tok::Function)
+        {
             return false;
         }
         let mut depth = 1i32;
@@ -818,7 +819,14 @@ impl Parser {
                 depth -= 1;
             } else if !matches!(
                 kind,
-                Tok::Identifier | Tok::Comma | Tok::LArrow | Tok::RArrow
+                Tok::Identifier
+                    | Tok::Function
+                    | Tok::Comma
+                    | Tok::LArrow
+                    | Tok::RArrow
+                    | Tok::LParen
+                    | Tok::RParen
+                    | Tok::Colon
             ) {
                 return false;
             }

@@ -112,7 +112,7 @@ Every `struct`, `data`, `class`, `enum`, and `trait` the program defines is also
 
 Godot scripts also see engine types from `builtin/godot` (`Node`, `Node2D`, `Vec2`, `Color`, and the rest of the generated stubs).
 
-`Int` arithmetic is checked. `9223372036854775807 + 1` throws `integer overflow`. Division or remainder by zero throws `division by zero`. Float math is unchecked `f64`. Adding an `Int` and a `Float` promotes to `Float`. `String + String` concatenates. `String + Int` and `Int + String` also produce a `String`.
+`Int` arithmetic is checked. `9223372036854775807 + 1` throws `integer overflow`. Division or remainder by zero throws `division by zero`. Float math is unchecked `f64`. Adding an `Int` and a `Float` promotes to `Float`. Assignment does not convert between `Int` and `Float`; convert with `math.to_int` or `math.to_float`. `null` has type `Void` and is not assignable to other types, except Godot engine objects. A subclass value is assignable to its parent class. `String + String` concatenates. `String + Int` and `Int + String` also produce a `String`.
 
 `String.len` and indexing use UTF-16 code units. `s[i]` returns a one-unit `String`.
 
@@ -477,7 +477,7 @@ fn main(): Int {
 }
 ```
 
-`extends` names a single parent. Child literals include inherited fields. `super` refers to the parent. Cycles in `extends` are errors. `abstract class` cannot be constructed. `final class` cannot be extended. A class cannot be both `abstract` and `final`.
+`extends` names a single parent. Child literals include inherited fields. `super` refers to the parent. A child instance is assignable where the parent class is expected. An override must keep the parent method’s parameter types, and its return type must be the parent return type or a subclass of it. Cycles in `extends` are errors. `abstract class` cannot be constructed. `final class` cannot be extended. A class cannot be both `abstract` and `final`.
 
 Class fields may declare accessors. Inside `get` and `set`, the field name refers to the stored value:
 
@@ -591,7 +591,7 @@ fn main(): Int {
 }
 ```
 
-`impl Type { … }` adds methods to a type. Inside a class body, `impl Trait { … }` implements a trait (no `for`). Trait impl methods must be public.
+`impl Type { … }` adds methods to a type. Inside a class body, `impl Trait { … }` implements a trait (no `for`). Trait impl methods must be public. An impl method must match the trait method’s parameter types, return type, and `throws` flag.
 
 A type parameter may carry trait bounds: `fn show[T: Named](x: T): String`. Multiple bounds use `+`.
 
@@ -621,7 +621,7 @@ fn main(): Int {
 }
 ```
 
-Variants are unit names, positional payloads, or named fields (`Go(x: Int, y: Int)`). Construction is `Move.Stay`, `Move.Go(3, 4)`, or `Move.Note("hi")`. Enums may carry `@derive` and methods.
+Variants are unit names, positional payloads, or named fields (`Go(x: Int, y: Int)`). Construction is `Move.Stay`, `Move.Go(3, 4)`, or `Move.Note("hi")`. Constructor arguments must match the payload types. Match arms bind those payload types, and a `match` cannot repeat the same arm. Enums may carry `@derive` and methods.
 
 ### Generics
 
@@ -643,7 +643,7 @@ fn main(): Int {
 }
 ```
 
-Type parameters use `[T]` or `<T>`. The checker infers many type arguments at the call. Explicit arguments look like `identity[Int](9)` or `Box[Int] { value: 4 }`. Duplicate type parameter names are errors.
+Type parameters use `[T]` or `<T>`. The checker infers many type arguments at the call. Explicit arguments look like `identity[Int](9)` or `Box[Int] { value: 4 }`. Function types are valid type arguments, as in `identity[fn(Int): Int](f)`. Duplicate type parameter names are errors.
 
 ### Signals
 
