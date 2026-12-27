@@ -213,7 +213,7 @@ rg version
 
 Most commands accept a one-letter alias (`r`, `-r`, `--r` for `run`). `rg llvm` also accepts `--link`, `--test`, and `--godot`. `rg godot --run` starts Godot after the build.
 
-`rg run` typechecks and executes a file, or the `project.json` entry when the file is omitted. Extra arguments are available through `argv` / `argv_len`. `rg test --native` runs through LLVM when the file lowers fully, and falls back to the interpreter otherwise.
+`rg run` typechecks and executes a file, or the `project.json` entry when the file is omitted. Extra arguments are available through `argv` / `argv_len`. `rg test --native` runs through LLVM when the file lowers fully, and falls back to the interpreter otherwise. `rg fmt` prints formatted source. `--write` updates a file or every `.rg` file in a directory.
 
 `rg repl` starts an interactive session. Bindings, functions, types, and imports persist across entries. Bare expressions print their value. Unclosed `()`, `[]`, or `{}` continues onto the next line. Meta-commands are `:help`, `:reset`, `:type <expr>`, `:quit`, and `:exit`.
 
