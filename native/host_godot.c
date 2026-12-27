@@ -1,5 +1,6 @@
 #include "rg_value.h"
 
+#include <setjmp.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -12,6 +13,46 @@
 extern void rg_init_methods(void);
 extern void rg_godot_new(int64_t object_id, RGValue *dest);
 
+enum { RG_GODOT_JMP_MAX = 8 };
+
+static jmp_buf g_godot_jmp[RG_GODOT_JMP_MAX];
+static int g_godot_jmp_depth;
+
+static void rg_godot_throw_msg(const char *msg) {
+    RGValue err;
+    const char *text = msg != NULL ? msg : "runtime error";
+    size_t n = strlen(text);
+    char *copy = (char *) malloc(n + 1);
+    if (copy == NULL) {
+        rg_set_string(&err, "runtime error");
+        rg_throw(&err);
+        return;
+    }
+    memcpy(copy, text, n + 1);
+    rg_set_string(&err, copy);
+    rg_throw(&err);
+}
+
+static void rg_godot_fatal(const char *msg) {
+    rg_godot_throw_msg(msg);
+    if (g_godot_jmp_depth > 0) {
+        g_godot_jmp_depth--;
+        longjmp(g_godot_jmp[g_godot_jmp_depth], 1);
+    }
+}
+
+static void rg_godot_leave(void) {
+    if (g_godot_jmp_depth > 0) {
+        g_godot_jmp_depth--;
+    }
+}
+
+static void rg_godot_armed(void) {
+    if (g_godot_jmp_depth < RG_GODOT_JMP_MAX) {
+        g_godot_jmp_depth++;
+    }
+}
+
 static void rg_script_copy_args(RGValue *dst, const RGValue *src, int32_t n) {
     int32_t i;
     for (i = 0; i < n; i++) {
@@ -20,14 +61,31 @@ static void rg_script_copy_args(RGValue *dst, const RGValue *src, int32_t n) {
 }
 
 RG_EXPORT void rg_script_init(void) {
+    rg_set_fatal_hook(rg_godot_fatal);
+    if (g_godot_jmp_depth < RG_GODOT_JMP_MAX) {
+        if (setjmp(g_godot_jmp[g_godot_jmp_depth]) != 0) {
+            return;
+        }
+    }
+    rg_godot_armed();
     rg_init_methods();
+    rg_godot_leave();
 }
 
 RG_EXPORT void rg_script_new(int64_t object_id, RGValue *dest) {
     if (dest == NULL) {
         return;
     }
+    rg_set_fatal_hook(rg_godot_fatal);
+    if (g_godot_jmp_depth < RG_GODOT_JMP_MAX) {
+        if (setjmp(g_godot_jmp[g_godot_jmp_depth]) != 0) {
+            rg_set_void(dest);
+            return;
+        }
+    }
+    rg_godot_armed();
     rg_godot_new(object_id, dest);
+    rg_godot_leave();
 }
 
 RG_EXPORT void rg_script_call(RGValue *self, const char *method, RGValue *args, int32_t argc, RGValue *dest) {
@@ -46,12 +104,23 @@ RG_EXPORT void rg_script_call(RGValue *self, const char *method, RGValue *args, 
     n = argc + 1;
     base = (RGValue *) malloc((size_t) n * sizeof(RGValue));
     if (base == NULL) {
+        rg_godot_throw_msg("out of memory");
         return;
     }
+    rg_set_fatal_hook(rg_godot_fatal);
+    if (g_godot_jmp_depth < RG_GODOT_JMP_MAX) {
+        if (setjmp(g_godot_jmp[g_godot_jmp_depth]) != 0) {
+            free(base);
+            rg_set_void(dest);
+            return;
+        }
+    }
+    rg_godot_armed();
     rg_copy(&base[0], self);
     rg_script_copy_args(&base[1], args, argc);
     rg_godot_props_begin();
     rg_call_method(dest, base, n, method);
+    rg_godot_leave();
     free(base);
 }
 
@@ -79,11 +148,22 @@ RG_EXPORT void rg_script_call_val(RGValue *fn, RGValue *args, int32_t argc, RGVa
     n = argc + 1;
     base = (RGValue *) malloc((size_t) n * sizeof(RGValue));
     if (base == NULL) {
+        rg_godot_throw_msg("out of memory");
         return;
     }
+    rg_set_fatal_hook(rg_godot_fatal);
+    if (g_godot_jmp_depth < RG_GODOT_JMP_MAX) {
+        if (setjmp(g_godot_jmp[g_godot_jmp_depth]) != 0) {
+            free(base);
+            rg_set_void(dest);
+            return;
+        }
+    }
+    rg_godot_armed();
     rg_copy(&base[0], fn);
     rg_script_copy_args(&base[1], args, argc);
     rg_call_val(dest, base, n);
+    rg_godot_leave();
     free(base);
 }
 
@@ -91,11 +171,28 @@ RG_EXPORT void rg_script_get(RGValue *self, const char *field, RGValue *dest) {
     if (dest == NULL) {
         return;
     }
+    rg_set_fatal_hook(rg_godot_fatal);
+    if (g_godot_jmp_depth < RG_GODOT_JMP_MAX) {
+        if (setjmp(g_godot_jmp[g_godot_jmp_depth]) != 0) {
+            rg_set_void(dest);
+            return;
+        }
+    }
+    rg_godot_armed();
     rg_member(dest, self, field);
+    rg_godot_leave();
 }
 
 RG_EXPORT void rg_script_set(RGValue *self, const char *field, const RGValue *value) {
+    rg_set_fatal_hook(rg_godot_fatal);
+    if (g_godot_jmp_depth < RG_GODOT_JMP_MAX) {
+        if (setjmp(g_godot_jmp[g_godot_jmp_depth]) != 0) {
+            return;
+        }
+    }
+    rg_godot_armed();
     rg_field_set(self, field, value);
+    rg_godot_leave();
 }
 
 RG_EXPORT void rg_script_set_signal(RGGodotSignalFn fn) {

@@ -35,8 +35,12 @@
 #else
 #include <dirent.h>
 #include <dlfcn.h>
+#include <limits.h>
+#include <spawn.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
+extern char **environ;
 #define RG_EXPORT __attribute__((visibility("default")))
 #endif
 
@@ -93,6 +97,7 @@ typedef struct ScriptApi {
     void (*set_int)(RGValue *v, int64_t n);
     void (*set_string)(RGValue *v, const char *s);
     int32_t (*failed)(void);
+    void (*clear_error)(RGValue *dest);
     void (*set_call)(RGGodotCallFn fn);
     void (*set_prop)(RGGodotPropFn fn);
     const char *(*type_name)(const RGValue *v);
@@ -170,6 +175,8 @@ typedef struct RunData {
     GDExtensionObjectPtr owner;
     int64_t id;
     RGValue self;
+    ScriptApi api;
+    void *library;
 } RunData;
 
 typedef struct PlaceholderRef {
@@ -1942,7 +1949,6 @@ static void val_clear_slot(ValCache *slot) {
     memset(slot, 0, sizeof(*slot));
 }
 
-#if defined(_WIN32)
 static const char *val_skip(const char *p) {
     while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') {
         p++;
@@ -2111,7 +2117,6 @@ static int val_parse_json(const char *json, ValDiag **out, int *nout) {
     val_free_diags(diags, n);
     return 0;
 }
-#endif
 
 static int path_exists(const char *path);
 static const char *rose_compiler(void);
@@ -2309,6 +2314,115 @@ static void val_ensure_thread(void) {
 }
 #endif
 
+#if !defined(_WIN32)
+static int val_run_check(const char *global, const char *source, ValDiag **diags, int *n, int *valid) {
+    const char *rg = rose_compiler();
+    int in_pipe[2] = {-1, -1};
+    int out_pipe[2] = {-1, -1};
+    posix_spawn_file_actions_t actions;
+    pid_t pid = 0;
+    int status = 0;
+    char *argv[6];
+    char *buf = NULL;
+    size_t len = 0;
+    size_t cap = 0;
+    int errors = 0;
+    int i;
+    *diags = NULL;
+    *n = 0;
+    *valid = 1;
+    if (rg == NULL) {
+        return 0;
+    }
+    if (pipe(in_pipe) != 0 || pipe(out_pipe) != 0) {
+        if (in_pipe[0] >= 0) {
+            close(in_pipe[0]);
+            close(in_pipe[1]);
+        }
+        return 0;
+    }
+    if (posix_spawn_file_actions_init(&actions) != 0) {
+        close(in_pipe[0]);
+        close(in_pipe[1]);
+        close(out_pipe[0]);
+        close(out_pipe[1]);
+        return 0;
+    }
+    posix_spawn_file_actions_adddup2(&actions, in_pipe[0], STDIN_FILENO);
+    posix_spawn_file_actions_adddup2(&actions, out_pipe[1], STDOUT_FILENO);
+    posix_spawn_file_actions_addclose(&actions, in_pipe[1]);
+    posix_spawn_file_actions_addclose(&actions, out_pipe[0]);
+    argv[0] = (char *) rg;
+    argv[1] = "check";
+    argv[2] = "--json";
+    argv[3] = "--stdin";
+    argv[4] = (char *) (global != NULL ? global : "");
+    argv[5] = NULL;
+    if (posix_spawn(&pid, rg, &actions, NULL, argv, environ) != 0) {
+        posix_spawn_file_actions_destroy(&actions);
+        close(in_pipe[0]);
+        close(in_pipe[1]);
+        close(out_pipe[0]);
+        close(out_pipe[1]);
+        return 0;
+    }
+    posix_spawn_file_actions_destroy(&actions);
+    close(in_pipe[0]);
+    close(out_pipe[1]);
+    if (source != NULL) {
+        const char *left = source;
+        size_t remain = strlen(source);
+        while (remain > 0) {
+            ssize_t wrote = write(in_pipe[1], left, remain);
+            if (wrote <= 0) {
+                break;
+            }
+            left += wrote;
+            remain -= (size_t) wrote;
+        }
+    }
+    close(in_pipe[1]);
+    for (;;) {
+        char tmp[4096];
+        ssize_t got = read(out_pipe[0], tmp, sizeof(tmp));
+        char *grown;
+        size_t next;
+        if (got <= 0) {
+            break;
+        }
+        if (len + (size_t) got + 1 > cap) {
+            next = cap == 0 ? 8192 : cap * 2;
+            while (next < len + (size_t) got + 1) {
+                next *= 2;
+            }
+            grown = (char *) realloc(buf, next);
+            if (grown == NULL) {
+                break;
+            }
+            buf = grown;
+            cap = next;
+        }
+        memcpy(buf + len, tmp, (size_t) got);
+        len += (size_t) got;
+        buf[len] = 0;
+    }
+    close(out_pipe[0]);
+    waitpid(pid, &status, 0);
+    if (buf == NULL || !val_parse_json(buf, diags, n)) {
+        free(buf);
+        return 0;
+    }
+    free(buf);
+    for (i = 0; i < *n; i++) {
+        if (!(*diags)[i].warning) {
+            errors++;
+        }
+    }
+    *valid = errors == 0;
+    return 1;
+}
+#endif
+
 #if defined(_WIN32)
 static void val_init(void) {
     if (g_val_ready) {
@@ -2360,6 +2474,8 @@ static void val_shutdown(void) {
     g_val_ready = 0;
 }
 
+static void val_store(ValCache *src);
+
 static void val_queue(const char *path, const char *global, const char *source, unsigned hash) {
 #if defined(_WIN32)
     val_init();
@@ -2375,10 +2491,38 @@ static void val_queue(const char *path, const char *global, const char *source, 
     LeaveCriticalSection(&g_val_lock);
     val_ensure_thread();
 #else
-    (void) path;
-    (void) global;
-    (void) source;
-    (void) hash;
+    {
+        ValCache incoming;
+        ValDiag *diags = NULL;
+        int n = 0;
+        int valid = 1;
+        int ok;
+        memset(&incoming, 0, sizeof(incoming));
+        ok = val_run_check(global, source, &diags, &n, &valid);
+        if (!ok) {
+            diags = (ValDiag *) calloc(1, sizeof(ValDiag));
+            if (diags != NULL) {
+                diags[0].line = 1;
+                diags[0].col = 1;
+                diags[0].message = strdup("RoseGold check failed");
+                diags[0].file = strdup(global != NULL ? global : "");
+                n = 1;
+                valid = 0;
+                ok = 1;
+            }
+        }
+        if (!ok) {
+            return;
+        }
+        incoming.path = strdup(path != NULL ? path : "");
+        incoming.global = strdup(global != NULL ? global : "");
+        incoming.hash = hash;
+        incoming.valid = valid;
+        incoming.diags = diags;
+        incoming.n = n;
+        incoming.used = 1;
+        val_store(&incoming);
+    }
 #endif
 }
 
@@ -2392,7 +2536,6 @@ static ValCache *val_lookup(const char *path) {
     return NULL;
 }
 
-#if defined(_WIN32)
 static void val_store(ValCache *src) {
     int i;
     ValCache *slot = NULL;
@@ -2419,7 +2562,6 @@ static void val_store(ValCache *src) {
         memset(src, 0, sizeof(*src));
     }
 }
-#endif
 
 /* Godot indexes column-1 inside the line and aborts when that line is empty. */
 static void clamp_diag_pos(const char *source, int *line, int *col) {
@@ -2790,7 +2932,10 @@ static void validate_script(const GDExtensionConstTypePtr *args, GDExtensionType
         return;
     }
     val_queue(path, global, source, hash);
-    if (slot != NULL) {
+    slot = val_lookup(path);
+    if (slot != NULL && slot->hash == hash) {
+        ret_validation(ret, slot, source);
+    } else if (slot != NULL) {
         ret_validation(ret, slot, source);
     } else {
         ret_valid_dict(ret);
@@ -3152,10 +3297,160 @@ static ScriptData *script_from_object(GDExtensionObjectPtr obj);
 static int compile_script(const char *rg_path, const char *dll_path);
 static int load_library(ScriptData *script, const char *dll_path);
 static void read_manifest(ScriptData *script, const char *json_path);
+static int file_stamp(const char *path, unsigned long long *out);
+static int file_size_stamp(const char *path, unsigned long long *mtime, unsigned long long *size);
+
+typedef struct LibHold {
+    void *handle;
+    int refs;
+    struct LibHold *next;
+} LibHold;
+
+static LibHold *g_lib_holds;
+
+static void lib_close_handle(void *handle) {
+    if (handle == NULL) {
+        return;
+    }
+#if defined(_WIN32)
+    FreeLibrary((HMODULE) handle);
+#else
+    dlclose(handle);
+#endif
+}
+
+static void lib_retain(void *handle) {
+    LibHold *hold;
+    if (handle == NULL) {
+        return;
+    }
+    for (hold = g_lib_holds; hold != NULL; hold = hold->next) {
+        if (hold->handle == handle) {
+            hold->refs++;
+            return;
+        }
+    }
+    hold = (LibHold *) calloc(1, sizeof(LibHold));
+    if (hold == NULL) {
+        return;
+    }
+    hold->handle = handle;
+    hold->refs = 1;
+    hold->next = g_lib_holds;
+    g_lib_holds = hold;
+}
+
+static void lib_release(void *handle) {
+    LibHold **link = &g_lib_holds;
+    if (handle == NULL) {
+        return;
+    }
+    while (*link != NULL) {
+        if ((*link)->handle == handle) {
+            (*link)->refs--;
+            if ((*link)->refs <= 0) {
+                LibHold *dead = *link;
+                *link = dead->next;
+                lib_close_handle(dead->handle);
+                free(dead);
+            }
+            return;
+        }
+        link = &(*link)->next;
+    }
+    lib_close_handle(handle);
+}
+
+static int path_is_dir(const char *path) {
+    if (path == NULL || path[0] == 0) {
+        return 0;
+    }
+#if defined(_WIN32)
+    {
+        DWORD attr = GetFileAttributesA(path);
+        return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    }
+#else
+    {
+        struct stat st;
+        return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+    }
+#endif
+}
+
+static int mkdir_one(const char *path) {
+    if (path == NULL || path[0] == 0) {
+        return 0;
+    }
+    if (path_is_dir(path)) {
+        return 1;
+    }
+#if defined(_WIN32)
+    return CreateDirectoryA(path, NULL) != 0 || path_is_dir(path);
+#else
+    return mkdir(path, 0755) == 0 || path_is_dir(path);
+#endif
+}
+
+static int mkdir_p(const char *path) {
+    char tmp[1024];
+    size_t n;
+    size_t i;
+    if (path == NULL || path[0] == 0) {
+        return 0;
+    }
+    n = strlen(path);
+    if (n >= sizeof(tmp)) {
+        return 0;
+    }
+    memcpy(tmp, path, n + 1);
+    for (i = 1; i < n; i++) {
+        if (tmp[i] == '/' || tmp[i] == '\\') {
+            char saved = tmp[i];
+            tmp[i] = 0;
+            if (tmp[0] != 0 && !(tmp[1] == ':' && tmp[2] == 0) && !mkdir_one(tmp)) {
+                return 0;
+            }
+            tmp[i] = saved;
+        }
+    }
+    return mkdir_one(tmp);
+}
+
+static int cache_root(char *out, size_t cap) {
+    const char *root;
+    int n;
+#if defined(_WIN32)
+    root = getenv("LOCALAPPDATA");
+    if (root == NULL || root[0] == 0) {
+        root = getenv("TEMP");
+    }
+    if (root == NULL || root[0] == 0) {
+        return 0;
+    }
+    n = snprintf(out, cap, "%s", root);
+#else
+    root = getenv("XDG_CACHE_HOME");
+    if (root != NULL && root[0] != 0) {
+        n = snprintf(out, cap, "%s", root);
+    } else {
+        root = getenv("HOME");
+        if (root != NULL && root[0] != 0) {
+            n = snprintf(out, cap, "%s/.cache", root);
+        } else {
+            root = getenv("TMPDIR");
+            if (root == NULL || root[0] == 0) {
+                root = "/tmp";
+            }
+            n = snprintf(out, cap, "%s", root);
+        }
+    }
+#endif
+    return n > 0 && (size_t) n < cap;
+}
 
 static int cache_paths(const char *global_rg, char **dll_out, char **json_out) {
-    const char *root;
-    char parent[1024];
+    char root[1024];
     char dir[1024];
     char stem[96];
     const char *base;
@@ -3164,43 +3459,32 @@ static int cache_paths(const char *global_rg, char **dll_out, char **json_out) {
     const unsigned char *p;
     size_t stem_n;
     size_t dir_n;
+    size_t out_n;
     const char *suffix;
-#if defined(_WIN32)
-    root = getenv("LOCALAPPDATA");
-    if (root == NULL || root[0] == 0) {
-        root = getenv("TEMP");
-    }
-#else
-    root = getenv("TMPDIR");
-    if (root == NULL || root[0] == 0) {
-        root = getenv("HOME");
-    }
-    if (root == NULL || root[0] == 0) {
-        root = "/tmp";
-    }
-#endif
-    if (root == NULL || root[0] == 0 || global_rg == NULL) {
+    unsigned long long mtime = 0;
+    unsigned long long size = 0;
+    if (global_rg == NULL || !cache_root(root, sizeof(root))) {
         return 0;
     }
 #if defined(_WIN32)
     suffix = ".dll";
-    snprintf(parent, sizeof(parent), "%s\\RoseGold", root);
-    snprintf(dir, sizeof(dir), "%s\\RoseGold\\godot", root);
-    CreateDirectoryA(parent, NULL);
-    CreateDirectoryA(dir, NULL);
-#elif defined(__APPLE__)
-    suffix = ".dylib";
-    snprintf(parent, sizeof(parent), "%s/RoseGold", root);
-    snprintf(dir, sizeof(dir), "%s/RoseGold/godot", root);
-    mkdir(parent, 0755);
-    mkdir(dir, 0755);
+    if (snprintf(dir, sizeof(dir), "%s\\RoseGold\\godot", root) >= (int) sizeof(dir)) {
+        return 0;
+    }
 #else
-    suffix = ".so";
-    snprintf(parent, sizeof(parent), "%s/RoseGold", root);
-    snprintf(dir, sizeof(dir), "%s/RoseGold/godot", root);
-    mkdir(parent, 0755);
-    mkdir(dir, 0755);
+    suffix =
+#if defined(__APPLE__)
+        ".dylib";
+#else
+        ".so";
 #endif
+    if (snprintf(dir, sizeof(dir), "%s/RoseGold/godot", root) >= (int) sizeof(dir)) {
+        return 0;
+    }
+#endif
+    if (!mkdir_p(dir)) {
+        return 0;
+    }
     for (p = (const unsigned char *) global_rg; *p != 0; p++) {
         hash ^= *p;
         hash *= 16777619u;
@@ -3217,9 +3501,11 @@ static int cache_paths(const char *global_rg, char **dll_out, char **json_out) {
     }
     memcpy(stem, base, stem_n);
     stem[stem_n] = 0;
+    (void) file_size_stamp(global_rg, &mtime, &size);
     dir_n = strlen(dir);
-    *dll_out = (char *) malloc(dir_n + stem_n + 24);
-    *json_out = (char *) malloc(dir_n + stem_n + 24);
+    out_n = dir_n + stem_n + 64;
+    *dll_out = (char *) malloc(out_n);
+    *json_out = (char *) malloc(out_n);
     if (*dll_out == NULL || *json_out == NULL) {
         free(*dll_out);
         free(*json_out);
@@ -3228,11 +3514,11 @@ static int cache_paths(const char *global_rg, char **dll_out, char **json_out) {
         return 0;
     }
 #if defined(_WIN32)
-    snprintf(*dll_out, dir_n + stem_n + 24, "%s\\%08x_%s%s", dir, hash, stem, suffix);
-    snprintf(*json_out, dir_n + stem_n + 24, "%s\\%08x_%s.json", dir, hash, stem);
+    snprintf(*dll_out, out_n, "%s\\%08x_%s_%llx_%llx%s", dir, hash, stem, mtime, size, suffix);
+    snprintf(*json_out, out_n, "%s\\%08x_%s_%llx_%llx.json", dir, hash, stem, mtime, size);
 #else
-    snprintf(*dll_out, dir_n + stem_n + 24, "%s/%08x_%s%s", dir, hash, stem, suffix);
-    snprintf(*json_out, dir_n + stem_n + 24, "%s/%08x_%s.json", dir, hash, stem);
+    snprintf(*dll_out, out_n, "%s/%08x_%s_%llx_%llx%s", dir, hash, stem, mtime, size, suffix);
+    snprintf(*json_out, out_n, "%s/%08x_%s_%llx_%llx.json", dir, hash, stem, mtime, size);
 #endif
     return 1;
 }
@@ -3240,23 +3526,31 @@ static int cache_paths(const char *global_rg, char **dll_out, char **json_out) {
 static int editor_hint(void);
 
 static int file_stamp(const char *path, unsigned long long *out) {
+    unsigned long long size = 0;
+    return file_size_stamp(path, out, &size);
+}
+
+static int file_size_stamp(const char *path, unsigned long long *mtime, unsigned long long *size) {
 #if defined(_WIN32)
     WIN32_FILE_ATTRIBUTE_DATA info;
-    if (path == NULL || !GetFileAttributesExA(path, GetFileExInfoStandard, &info)) {
+    if (path == NULL || mtime == NULL || size == NULL
+            || !GetFileAttributesExA(path, GetFileExInfoStandard, &info)) {
         return 0;
     }
     if (info.nFileSizeHigh == 0 && info.nFileSizeLow == 0) {
         return 0;
     }
-    *out = ((unsigned long long) info.ftLastWriteTime.dwHighDateTime << 32)
+    *mtime = ((unsigned long long) info.ftLastWriteTime.dwHighDateTime << 32)
             | (unsigned long long) info.ftLastWriteTime.dwLowDateTime;
+    *size = ((unsigned long long) info.nFileSizeHigh << 32) | (unsigned long long) info.nFileSizeLow;
     return 1;
 #else
     struct stat st;
-    if (path == NULL || stat(path, &st) != 0 || st.st_size <= 0) {
+    if (path == NULL || mtime == NULL || size == NULL || stat(path, &st) != 0 || st.st_size <= 0) {
         return 0;
     }
-    *out = (unsigned long long) st.st_mtime;
+    *mtime = (unsigned long long) st.st_mtime;
+    *size = (unsigned long long) st.st_size;
     return 1;
 #endif
 }
@@ -3306,11 +3600,7 @@ static void ensure_script(ScriptData *script) {
         return;
     }
     if (script->loaded) {
-#if defined(_WIN32)
-        FreeLibrary((HMODULE) script->library);
-#else
-        dlclose(script->library);
-#endif
+        lib_release(script->library);
         script->library = NULL;
         script->loaded = 0;
     }
@@ -4094,11 +4384,7 @@ static void virt_script(GDExtensionClassInstancePtr inst, const GDExtensionConst
             }
             script->loaded = 0;
             if (script->library != NULL) {
-#if defined(_WIN32)
-                FreeLibrary((HMODULE) script->library);
-#else
-                dlclose(script->library);
-#endif
+                lib_release(script->library);
                 script->library = NULL;
             }
         }
@@ -5987,11 +6273,8 @@ static void free_instance(void *userdata, GDExtensionClassInstancePtr inst) {
     free_members(script->signals, script->nsignals);
     clear_structs(script);
     if (script->library != NULL) {
-#if defined(_WIN32)
-        FreeLibrary((HMODULE) script->library);
-#else
-        dlclose(script->library);
-#endif
+        lib_release(script->library);
+        script->library = NULL;
     }
     free(script);
 }
@@ -7753,13 +8036,29 @@ static void on_godot_prop(int64_t id, const char *name, RGValue *value, int32_t 
     vfree(prop);
 }
 
+static void report_script_error(const ScriptApi *api) {
+    RGValue err;
+    const char *msg;
+    if (api == NULL || api->failed == NULL || !api->failed()) {
+        return;
+    }
+    memset(&err, 0, sizeof(err));
+    if (api->clear_error != NULL) {
+        api->clear_error(&err);
+    }
+    msg = err.kind == RG_STRING && err.p != NULL ? err.p : "RoseGold script error";
+    if (print_error_fn != NULL) {
+        print_error_fn(msg, "rosegold", __FILE__, __LINE__, 1);
+    }
+}
+
 static GDExtensionBool inst_set(GDExtensionScriptInstanceDataPtr p, GDExtensionConstStringNamePtr name, GDExtensionConstVariantPtr value) {
     RunData *run = (RunData *) p;
     unsigned char var[40];
     unsigned char str[16];
     char *field;
     RGValue rg;
-    if (run == NULL || !run->script->loaded) {
+    if (run == NULL || run->library == NULL || run->api.set == NULL) {
         return 0;
     }
     memset(var, 0, sizeof(var));
@@ -7773,8 +8072,9 @@ static GDExtensionBool inst_set(GDExtensionScriptInstanceDataPtr p, GDExtensionC
         free(field);
         return 0;
     }
-    rg_from_variant(&rg, value, &run->script->api);
-    run->script->api.set(&run->self, field, &rg);
+    rg_from_variant(&rg, value, &run->api);
+    run->api.set(&run->self, field, &rg);
+    report_script_error(&run->api);
     free(field);
     return 1;
 }
@@ -7786,7 +8086,7 @@ static GDExtensionBool inst_get(GDExtensionScriptInstanceDataPtr p, GDExtensionC
     char *field;
     RGValue rg;
     void *boxed;
-    if (run == NULL || !run->script->loaded) {
+    if (run == NULL || run->library == NULL || run->api.get == NULL) {
         return 0;
     }
     memset(var, 0, sizeof(var));
@@ -7800,7 +8100,8 @@ static GDExtensionBool inst_get(GDExtensionScriptInstanceDataPtr p, GDExtensionC
         free(field);
         return 0;
     }
-    run->script->api.get(&run->self, field, &rg);
+    g_api = &run->api;
+    run->api.get(&run->self, field, &rg);
     boxed = variant_from_rg(&rg);
     memcpy(ret, boxed, 24);
     vfree(boxed);
@@ -7823,7 +8124,7 @@ static void inst_call(GDExtensionScriptInstanceDataPtr p, GDExtensionConstString
     if (ret != NULL) {
         variant_nil(ret);
     }
-    if (run == NULL || !run->script->loaded) {
+    if (run == NULL || run->library == NULL || run->api.call == NULL) {
         if (err != NULL) {
             err->error = GDEXTENSION_CALL_ERROR_INVALID_METHOD;
         }
@@ -7848,11 +8149,12 @@ static void inst_call(GDExtensionScriptInstanceDataPtr p, GDExtensionConstString
         n = 8;
     }
     for (i = 0; i < n; i++) {
-        rg_from_variant(&stack[i], args[i], &run->script->api);
+        rg_from_variant(&stack[i], args[i], &run->api);
     }
-    g_api = &run->script->api;
+    g_api = &run->api;
     memset(&out, 0, sizeof(out));
-    run->script->api.call(&run->self, name, n > 0 ? stack : NULL, n, &out);
+    run->api.call(&run->self, name, n > 0 ? stack : NULL, n, &out);
+    report_script_error(&run->api);
     if (ret != NULL) {
         void *boxed = variant_from_rg(&out);
         variant_destroy(ret);
@@ -7901,10 +8203,11 @@ static void inst_free(GDExtensionScriptInstanceDataPtr p) {
     if (run == NULL) {
         return;
     }
-    if (run->script != NULL && run->script->loaded && run->script->api.slot_del != NULL) {
-        run->script->api.slot_del(run->id);
+    if (run->api.slot_del != NULL) {
+        run->api.slot_del(run->id);
     }
     slot_del(run->id);
+    lib_release(run->library);
     free(run);
 }
 
@@ -8045,8 +8348,12 @@ static void *virt_instance_create_impl(ScriptData *script, GDExtensionObjectPtr 
     run->script = script;
     run->owner = owner;
     run->id = id;
-    g_api = &script->api;
+    run->api = script->api;
+    run->library = script->library;
+    lib_retain(run->library);
+    g_api = &run->api;
     script->api.new_inst(id, &run->self);
+    report_script_error(&run->api);
     enable_virtuals(script, owner);
     if (script->nsignals > 0) {
         int i;
@@ -8238,6 +8545,21 @@ static char *globalize(const char *path) {
         return strdup("");
     }
     if (strncmp(path, "res://", 6) != 0 && strncmp(path, "user://", 7) != 0) {
+#if defined(_WIN32)
+        char full[MAX_PATH];
+        DWORD n = GetFullPathNameA(path, MAX_PATH, full, NULL);
+        if (n > 0 && n < MAX_PATH) {
+            return strdup(full);
+        }
+#else
+        char full[PATH_MAX];
+        if (path[0] == '/') {
+            return strdup(path);
+        }
+        if (realpath(path, full) != NULL) {
+            return strdup(full);
+        }
+#endif
         return strdup(path);
     }
     sn_new(sn, "ProjectSettings");
@@ -8412,6 +8734,52 @@ static int path_exists(const char *path) {
 #endif
 }
 
+static char g_rg_path[1024];
+
+static int search_path_compiler(const char *name) {
+    const char *path = getenv("PATH");
+    const char *cursor;
+    if (path == NULL || name == NULL) {
+        return 0;
+    }
+    cursor = path;
+    while (*cursor != 0) {
+        const char *sep = cursor;
+        size_t dir_n;
+        int n;
+        while (*sep != 0 && *sep !=
+#if defined(_WIN32)
+                ';'
+#else
+                ':'
+#endif
+        ) {
+            sep++;
+        }
+        dir_n = (size_t) (sep - cursor);
+        if (dir_n == 0) {
+            n = snprintf(g_rg_path, sizeof(g_rg_path), "%s", name);
+        } else if (dir_n + 1 + strlen(name) < sizeof(g_rg_path)) {
+            memcpy(g_rg_path, cursor, dir_n);
+            g_rg_path[dir_n] =
+#if defined(_WIN32)
+                '\\';
+#else
+                '/';
+#endif
+            memcpy(g_rg_path + dir_n + 1, name, strlen(name) + 1);
+            n = (int) (dir_n + 1 + strlen(name));
+        } else {
+            n = -1;
+        }
+        if (n > 0 && path_exists(g_rg_path)) {
+            return 1;
+        }
+        cursor = *sep == 0 ? sep : sep + 1;
+    }
+    return 0;
+}
+
 static const char *rose_compiler(void) {
     const char *env = getenv("ROSEGOLD_RG");
     if (path_exists(env)) {
@@ -8422,16 +8790,29 @@ static const char *rose_compiler(void) {
         return ROSEGOLD_RG_PATH;
     }
 #endif
+#if defined(_WIN32)
+    if (search_path_compiler("rg.exe") || search_path_compiler("rg")) {
+        return g_rg_path;
+    }
+#else
+    if (search_path_compiler("rg")) {
+        return g_rg_path;
+    }
+#endif
     return NULL;
 }
 
 static int compile_script(const char *rg_path, const char *dll_path) {
     const char *rg = rose_compiler();
-    char cmd[4096];
 #if defined(_WIN32)
+    char cmd[4096];
     STARTUPINFOA si;
     PROCESS_INFORMATION pi;
     DWORD code = 1;
+#else
+    pid_t pid = 0;
+    int status = 0;
+    char *argv[7];
 #endif
     if (rg == NULL) {
         if (print_error_fn != NULL) {
@@ -8439,8 +8820,8 @@ static int compile_script(const char *rg_path, const char *dll_path) {
         }
         return 0;
     }
-    snprintf(cmd, sizeof(cmd), "\"%s\" llvm --godot \"%s\" -o \"%s\"", rg, rg_path, dll_path);
 #if defined(_WIN32)
+    snprintf(cmd, sizeof(cmd), "\"%s\" llvm --godot \"%s\" -o \"%s\"", rg, rg_path, dll_path);
     memset(&si, 0, sizeof(si));
     si.cb = sizeof(si);
     memset(&pi, 0, sizeof(pi));
@@ -8453,7 +8834,20 @@ static int compile_script(const char *rg_path, const char *dll_path) {
     CloseHandle(pi.hThread);
     return code == 0;
 #else
-    return system(cmd) == 0;
+    argv[0] = (char *) rg;
+    argv[1] = "llvm";
+    argv[2] = "--godot";
+    argv[3] = (char *) rg_path;
+    argv[4] = "-o";
+    argv[5] = (char *) dll_path;
+    argv[6] = NULL;
+    if (posix_spawn(&pid, rg, NULL, NULL, argv, environ) != 0) {
+        return 0;
+    }
+    if (waitpid(pid, &status, 0) < 0) {
+        return 0;
+    }
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 #endif
 }
 
@@ -8525,6 +8919,7 @@ static int load_library(ScriptData *script, const char *dll_path) {
     api.set_int = sym(lib, "rg_script_set_int");
     api.set_string = sym(lib, "rg_script_set_string");
     api.failed = sym(lib, "rg_script_failed");
+    api.clear_error = sym(lib, "rg_script_clear_error");
     api.set_call = sym(lib, "rg_script_set_call");
     api.set_prop = sym(lib, "rg_script_set_prop");
     api.type_name = sym(lib, "rg_script_type_name");
@@ -8615,6 +9010,7 @@ static int load_library(ScriptData *script, const char *dll_path) {
     script->api = api;
     script->library = lib;
     script->loaded = 1;
+    lib_retain(lib);
     g_api = &script->api;
     return 1;
 }

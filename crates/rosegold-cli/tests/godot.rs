@@ -152,3 +152,174 @@ fn godot_demo_builds_shared_library_and_exports_entry() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+fn undefined_symbols(library: &Path) -> String {
+    let tools: &[(&str, &[&str])] = if cfg!(windows) {
+        &[("llvm-nm", &["--undefined-only"]), ("dumpbin", &["/imports"])]
+    } else {
+        &[("nm", &["-D"]), ("llvm-nm", &["--undefined-only"])]
+    };
+    for (tool, args) in tools {
+        let out = Command::new(tool).args(*args).arg(library).output();
+        if let Ok(out) = out {
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            if !text.trim().is_empty() {
+                return text;
+            }
+        }
+    }
+    String::new()
+}
+
+#[test]
+fn godot_host_spawns_compiler_without_a_shell() {
+    if !clang_available() {
+        eprintln!("skipping godot_host_spawns_compiler_without_a_shell: clang not on PATH");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("rg-godot-host-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let host = dir.join(host_library_name());
+    let (clean, log) = compile_host(&host);
+    assert!(clean, "C11 GDExtension host compile was not clean:\n{log}");
+    let symbols = undefined_symbols(&host);
+    if !symbols.is_empty() {
+        let lower = symbols.to_ascii_lowercase();
+        assert!(
+            !lower.contains(" system") && !lower.lines().any(|line| line.trim() == "system" || line.ends_with(" system")),
+            "Godot host still imports system():\n{symbols}"
+        );
+        if !cfg!(windows) {
+            assert!(
+                lower.contains("posix_spawn"),
+                "Godot host should spawn rg with posix_spawn:\n{symbols}"
+            );
+        }
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn godot_script_fatal_error_does_not_kill_loader() {
+    if !clang_available() {
+        eprintln!("skipping godot_script_fatal_error_does_not_kill_loader: clang not on PATH");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("rg-godot-fatal-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("project.godot"), "config_version=5\n").unwrap();
+    let script = dir.join("boom.rg");
+    fs::write(
+        &script,
+        "extern c \"definitely_missing_rg_lib\" \"nope\" fn missing(): Int;\nclass Boom extends Node2D {\n    fn _ready(self) {\n        missing();\n    }\n}\n",
+    )
+    .unwrap();
+    let script_out = dir.join("boom");
+    let shown_script = script.to_string_lossy().to_string();
+    let shown_out = script_out.to_string_lossy().to_string();
+    let built = Command::new(env!("CARGO_BIN_EXE_rg"))
+        .args(["llvm", "--godot", &shown_script, "-o", &shown_out])
+        .current_dir(&dir)
+        .output()
+        .expect("spawn rg llvm --godot");
+    assert_eq!(
+        built.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&built.stdout),
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let lib = PathBuf::from(format!("{}{}", script_out.display(), script_library_suffix()));
+    assert!(lib.is_file(), "missing {}", lib.display());
+
+    let loader_src = dir.join("loader.c");
+    fs::write(
+        &loader_src,
+        r#"
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+
+typedef struct RGValue { uint8_t kind; int64_t i; const char *p; } RGValue;
+
+int main(int argc, char **argv) {
+    void *lib;
+    void (*init)(void);
+    void (*new_inst)(int64_t, RGValue *);
+    void (*call)(RGValue *, const char *, RGValue *, int32_t, RGValue *);
+    int32_t (*failed)(void);
+    RGValue self;
+    RGValue dest;
+    if (argc < 2) return 2;
+#if defined(_WIN32)
+    lib = (void *)LoadLibraryA(argv[1]);
+#else
+    lib = dlopen(argv[1], RTLD_NOW);
+#endif
+    if (lib == NULL) return 3;
+#if defined(_WIN32)
+    init = (void (*)(void))GetProcAddress((HMODULE)lib, "rg_script_init");
+    new_inst = (void (*)(int64_t, RGValue *))GetProcAddress((HMODULE)lib, "rg_script_new");
+    call = (void (*)(RGValue *, const char *, RGValue *, int32_t, RGValue *))GetProcAddress((HMODULE)lib, "rg_script_call");
+    failed = (int32_t (*)(void))GetProcAddress((HMODULE)lib, "rg_script_failed");
+#else
+    init = (void (*)(void))dlsym(lib, "rg_script_init");
+    new_inst = (void (*)(int64_t, RGValue *))dlsym(lib, "rg_script_new");
+    call = (void (*)(RGValue *, const char *, RGValue *, int32_t, RGValue *))dlsym(lib, "rg_script_call");
+    failed = (int32_t (*)(void))dlsym(lib, "rg_script_failed");
+#endif
+    if (init == NULL || new_inst == NULL || call == NULL || failed == NULL) return 4;
+    memset(&self, 0, sizeof(self));
+    memset(&dest, 0, sizeof(dest));
+    init();
+    new_inst(1, &self);
+    call(&self, "_ready", NULL, 0, &dest);
+    if (!failed()) return 5;
+    puts("survived");
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    let loader = dir.join(if cfg!(windows) { "loader.exe" } else { "loader" });
+    let mut clang = Command::new("clang");
+    clang.arg("-std=c11").arg("-o").arg(&loader).arg(&loader_src);
+    if !cfg!(windows) {
+        clang.arg("-ldl");
+    }
+    let compiled = clang.output().expect("spawn clang loader");
+    assert!(
+        compiled.status.success(),
+        "loader compile failed:\n{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let ran = Command::new(&loader)
+        .arg(&lib)
+        .current_dir(&dir)
+        .output()
+        .expect("run loader");
+    assert_eq!(
+        ran.status.code(),
+        Some(0),
+        "loader died or missed the script error\nstdout={} stderr={}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&ran.stdout).contains("survived"),
+        "stdout={}",
+        String::from_utf8_lossy(&ran.stdout)
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

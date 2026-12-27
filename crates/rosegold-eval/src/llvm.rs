@@ -402,6 +402,9 @@ fn emit_mode(checker: &Checker, test: bool, godot: bool) -> String {
         if let Some(model) = &model {
             emit_local_fields(&mut ir, checker, &model.class_name, &mut strings);
         }
+        if godot {
+            emit_ffi_init(&mut ir, checker, &mut strings);
+        }
         ir.push_str("  ret void\n}\n\n");
     }
     if let Some(model) = &model {
@@ -3288,7 +3291,7 @@ pub fn link_and_run(
             };
         }
     };
-    let stamp = link_stamp(&ir, test, &native, &clang);
+    let stamp = link_stamp(&ir, test, &native, &clang, checker_uses_ffi(checker));
     let cached = with_exe(cache.join(format!("l{stamp}")));
     let out = output
         .map(|p| with_exe(cwd.join(p)))
@@ -3331,7 +3334,7 @@ pub fn link_and_run(
             .arg(cached.display().to_string())
             .arg(ll.display().to_string())
             .arg(runtime.display().to_string());
-        add_ffi_link_inputs(&mut cmd, &native);
+        add_ffi_link_inputs(&mut cmd, &native, checker_uses_ffi(checker));
         if cfg!(windows) {
             cmd.args([
                 "-luser32",
@@ -3491,7 +3494,7 @@ pub fn link_godot(checker: &Checker, output: Option<&Path>, cwd: &Path) -> Nativ
             };
         }
     };
-    let stamp = godot_stamp(&ir, &native, &clang);
+    let stamp = godot_stamp(&ir, &native, &clang, checker_uses_ffi(checker));
     let cached = with_shared(cache.join(format!("g{stamp}")));
     let out = output
         .map(|p| with_shared(absolute(p)))
@@ -3525,7 +3528,7 @@ pub fn link_godot(checker: &Checker, output: Option<&Path>, cwd: &Path) -> Nativ
             .arg(ll.display().to_string())
             .arg(native.join("runtime.c").display().to_string())
             .arg(host.display().to_string());
-        add_ffi_link_inputs(&mut cmd, &native);
+        add_ffi_link_inputs(&mut cmd, &native, checker_uses_ffi(checker));
         if !cfg!(windows) {
             cmd.arg("-fPIC");
         }
@@ -3656,7 +3659,40 @@ fn add_unix_dl(cmd: &mut Command) {
     }
 }
 
-fn godot_stamp(ir: &str, native: &Path, clang: &Path) -> String {
+fn checker_uses_ffi(checker: &Checker) -> bool {
+    let is_extern = |func: &FnRc| func.is_extern();
+    if checker.fns.borrow().values().any(is_extern) {
+        return true;
+    }
+    if checker
+        .type_methods
+        .borrow()
+        .values()
+        .any(|methods| methods.values().any(is_extern))
+    {
+        return true;
+    }
+    if checker
+        .static_methods
+        .borrow()
+        .values()
+        .any(|methods| methods.values().any(is_extern))
+    {
+        return true;
+    }
+    checker.loaded.borrow().values().any(|module| {
+        let module = module.borrow();
+        module.fns.values().any(is_extern)
+            || module.exports.values().any(is_extern)
+            || module.from_fns.values().any(is_extern)
+            || module
+                .ufcs_fns
+                .values()
+                .any(|group| group.iter().any(is_extern))
+    })
+}
+
+fn godot_stamp(ir: &str, native: &Path, clang: &Path, ffi: bool) -> String {
     let mut hash = 0xcbf29ce484222325u64;
     let mut mix = |bytes: &[u8]| {
         for byte in bytes {
@@ -3665,6 +3701,7 @@ fn godot_stamp(ir: &str, native: &Path, clang: &Path) -> String {
         }
     };
     mix(b"g");
+    mix(if ffi { b"ffi" } else { b"nofi" });
     mix(ir.as_bytes());
     for name in [
         "runtime.c",
@@ -3695,7 +3732,11 @@ fn godot_stamp(ir: &str, native: &Path, clang: &Path) -> String {
     format!("{hash:016x}")
 }
 
-fn add_ffi_link_inputs(cmd: &mut Command, native: &Path) {
+fn add_ffi_link_inputs(cmd: &mut Command, native: &Path, ffi: bool) {
+    if !ffi {
+        cmd.arg("-DRG_NO_FFI");
+        return;
+    }
     cmd.arg("-I").arg(native.join("lua").display().to_string());
     for name in ["ffi_call.c", "ffi_cb.c"] {
         let path = native.join(name);
@@ -4259,7 +4300,7 @@ fn absolute(path: &Path) -> PathBuf {
     normalize_path(&path)
 }
 
-fn link_stamp(ir: &str, test: bool, native: &Path, clang: &Path) -> String {
+fn link_stamp(ir: &str, test: bool, native: &Path, clang: &Path, ffi: bool) -> String {
     let mut hash = 0xcbf29ce484222325u64;
     let mut mix = |bytes: &[u8]| {
         for byte in bytes {
@@ -4268,6 +4309,7 @@ fn link_stamp(ir: &str, test: bool, native: &Path, clang: &Path) -> String {
         }
     };
     mix(if test { b"t" } else { b"r" });
+    mix(if ffi { b"ffi" } else { b"nofi" });
     mix(ir.as_bytes());
     for name in [
         "runtime.c",
@@ -4404,16 +4446,40 @@ fn is_native_dir(dir: &Path) -> bool {
         && dir.join("rg_value.h").is_file()
 }
 
-fn run_cache() -> Result<PathBuf, String> {
-    let dir = if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        if !local.is_empty() {
-            PathBuf::from(local).join("RoseGold").join("run")
-        } else {
-            PathBuf::from(".").join(".rosegold").join("run")
+fn cache_root() -> PathBuf {
+    if cfg!(windows) {
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            if !local.is_empty() {
+                return PathBuf::from(local);
+            }
         }
-    } else {
-        PathBuf::from(".").join(".rosegold").join("run")
-    };
+        if let Ok(temp) = std::env::var("TEMP") {
+            if !temp.is_empty() {
+                return PathBuf::from(temp);
+            }
+        }
+        return PathBuf::from(".").join(".rosegold");
+    }
+    if let Ok(xdg) = std::env::var("XDG_CACHE_HOME") {
+        if !xdg.is_empty() {
+            return PathBuf::from(xdg);
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.is_empty() {
+            return PathBuf::from(home).join(".cache");
+        }
+    }
+    if let Ok(tmp) = std::env::var("TMPDIR") {
+        if !tmp.is_empty() {
+            return PathBuf::from(tmp);
+        }
+    }
+    PathBuf::from("/tmp")
+}
+
+fn run_cache() -> Result<PathBuf, String> {
+    let dir = cache_root().join("RoseGold").join("run");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(absolute(&dir))
 }
