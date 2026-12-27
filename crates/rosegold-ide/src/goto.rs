@@ -537,13 +537,15 @@ fn with_engine<T>(from_file: &str, f: impl FnOnce(&Engine) -> T) -> Option<T> {
     }
     let stamp = std::fs::metadata(&lib).ok()?.modified().ok()?;
     let path = lib.display().to_string();
+    let source = crate::buffers::read_text(&path)?;
     let mut guard = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
     let fresh = match guard.as_ref() {
-        Some(cached) if cached.path == path && cached.stamp == stamp => false,
+        Some(cached) if cached.path == path && cached.stamp == stamp && cached.source == source => {
+            false
+        }
         _ => true,
     };
     if fresh {
-        let source = std::fs::read_to_string(&lib).ok()?;
         let program = parse_quiet(&source, &path);
         *guard = Some(Engine {
             path: path.clone(),

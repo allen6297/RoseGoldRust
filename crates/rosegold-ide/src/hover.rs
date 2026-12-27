@@ -286,7 +286,7 @@ fn name_in_crate(crate_name: &str, name: &str, from_file: &str, at: &Ident) -> O
         end: 0,
     };
     for file in files_for_crate(crate_name, from_file) {
-        let Ok(src) = std::fs::read_to_string(&file) else {
+        let Some(src) = crate::buffers::read_text(&file.display().to_string()) else {
             continue;
         };
         let path = file.display().to_string();

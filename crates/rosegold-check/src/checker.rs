@@ -933,7 +933,7 @@ impl Checker {
     }
 
     fn ingest_project_script(&self, script: &Path) {
-        let Ok(text) = std::fs::read_to_string(script) else {
+        let Ok(text) = crate::overlay::read_to_string(script) else {
             return;
         };
         let (mut parsed, parse_diags) = parse_source(&text, &script.to_string_lossy());
@@ -2034,7 +2034,7 @@ impl Checker {
             }
             if base.is_dir() {
                 for path in stdlib::list_rg_files(base) {
-                    if let Ok(text) = std::fs::read_to_string(&path) {
+                    if let Ok(text) = crate::overlay::read_to_string(&path) {
                         if file_has_mod(&text, &stem) {
                             add(&path, &mut out, &mut seen);
                         }
@@ -2056,7 +2056,7 @@ impl Checker {
             if stdlib::same_rg_file(&path, &self.file) {
                 continue;
             }
-            let Ok(text) = std::fs::read_to_string(&path) else {
+            let Ok(text) = crate::overlay::read_to_string(&path) else {
                 self.loading.borrow_mut().pop();
                 self.load_fail(&self.file.clone(), "cannot read module", 1, 1);
                 return;
@@ -2164,7 +2164,7 @@ impl Checker {
         self.loading.borrow_mut().push(name.clone());
         let m = Rc::new(RefCell::new(LoadedMod::default()));
         for path in &files {
-            let Ok(text) = std::fs::read_to_string(path) else {
+            let Ok(text) = crate::overlay::read_to_string(path) else {
                 self.loading.borrow_mut().pop();
                 self.load_fail(from_file, "cannot read module", line, col);
                 return;

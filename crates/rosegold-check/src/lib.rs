@@ -1,11 +1,14 @@
 mod checker;
 mod expand;
 mod json;
+mod overlay;
 mod project;
 mod stdlib;
 mod typecheck;
 mod types;
 mod unused;
+
+pub use overlay::{clear as clear_source_overlay, set_open as set_source_overlay};
 
 pub use checker::{
     check_interpreted, check_interpreted_repl, check_owned, godot_project, infer_repl_expr,

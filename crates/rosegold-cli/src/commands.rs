@@ -16,7 +16,10 @@ use crate::suite;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub fn execute(args: &[String], cwd: &Path, stdin: &str) -> i32 {
-    if args.is_empty() || args.first().map(String::as_str) == Some("--help") || args.first().map(String::as_str) == Some("-h") {
+    if args.is_empty()
+        || args.first().map(String::as_str) == Some("--help")
+        || args.first().map(String::as_str) == Some("-h")
+    {
         print_help();
         return 0;
     }
@@ -484,9 +487,8 @@ pub fn fmt_program(args: &[String], cwd: &Path) -> i32 {
 fn fmt_directory(dir: &Path, opts: &Options, write: bool, check_only: bool) -> i32 {
     let files = list_rg_files(dir);
     let mut code = 0;
-    let mutate = !check_only;
     for file in files {
-        let next = fmt_file(&file, opts, mutate || write, check_only);
+        let next = fmt_file(&file, opts, write, check_only);
         if next > code {
             code = next;
         }
