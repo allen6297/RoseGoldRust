@@ -683,3 +683,63 @@ fn llvm_uncaught_runtime_error_keeps_message() {
     assert_ne!(code, 0, "uncaught division by zero should fail");
     assert!(stderr.contains("division by zero"), "stderr={stderr}");
 }
+
+fn binary_mentions_lua(path: &Path) -> bool {
+    let tools: &[(&str, &[&str])] = if cfg!(windows) {
+        &[("llvm-nm", &["--defined-only"]), ("dumpbin", &["/symbols"])]
+    } else {
+        &[("nm", &["-C"]), ("llvm-nm", &["-C"])]
+    };
+    for (tool, args) in tools {
+        let out = Command::new(tool).args(*args).arg(path).output();
+        if let Ok(out) = out {
+            if out.status.success() || !out.stdout.is_empty() {
+                let text = format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                return text.to_ascii_lowercase().contains("lua");
+            }
+        }
+    }
+    false
+}
+
+#[test]
+fn llvm_hello_skips_lua_and_unix_cache_is_not_cwd() {
+    if !clang_available() {
+        eprintln!("skipping llvm_hello_skips_lua_and_unix_cache_is_not_cwd: clang not on PATH");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("rg-llvm-cache-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("hello.rg");
+    fs::write(&src, "fn main(): Int {\n    print(1);\n    return 0;\n}\n").unwrap();
+    let shown = src.to_string_lossy().to_string();
+    let exe_out = dir.join(if cfg!(windows) { "hello.exe" } else { "hello" });
+    let out_shown = exe_out.to_string_lossy().to_string();
+    let built = Command::new(env!("CARGO_BIN_EXE_rg"))
+        .args(["llvm", "--link", &shown, "-o", &out_shown])
+        .current_dir(&dir)
+        .output()
+        .expect("spawn rg llvm --link");
+    assert_eq!(
+        built.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&built.stdout),
+        String::from_utf8_lossy(&built.stderr)
+    );
+    assert!(exe_out.is_file(), "missing {}", exe_out.display());
+    assert!(
+        !dir.join(".rosegold").exists(),
+        "llvm cache should not land in the working directory"
+    );
+    assert!(
+        !binary_mentions_lua(&exe_out),
+        "hello.rg should not link Lua when the program has no extern"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

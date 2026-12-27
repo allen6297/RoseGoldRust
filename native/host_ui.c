@@ -1847,6 +1847,9 @@ static void rg_ui_call(RGValue *dest, const char *name, RGValue *args, int32_t a
         rg_set_void(dest);
         return;
     }
-    fprintf(stderr, "unknown function __ui.%s\n", name);
-    exit(1);
+    {
+        char msg[128];
+        snprintf(msg, sizeof(msg), "unknown function __ui.%s", name);
+        rg_die(msg);
+    }
 }

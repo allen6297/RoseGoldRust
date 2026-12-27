@@ -295,7 +295,17 @@ void rg_copy(RGValue *dst, const RGValue *src) {
     *dst = *src;
 }
 
+static void (*g_fatal_hook)(const char *msg);
+
+void rg_set_fatal_hook(void (*hook)(const char *msg)) {
+    g_fatal_hook = hook;
+}
+
 static void rg_die(const char *msg) {
+    if (g_fatal_hook != NULL) {
+        g_fatal_hook(msg != NULL ? msg : "runtime error");
+        return;
+    }
     fprintf(stderr, "%s\n", msg);
     exit(1);
 }
@@ -448,6 +458,10 @@ void rg_check_uncaught(void) {
         fprintf(stderr, "%s\n", msg);
     } else {
         fprintf(stderr, "uncaught throw: %s\n", msg);
+    }
+    if (g_fatal_hook != NULL) {
+        g_fatal_hook(msg);
+        return;
     }
     exit(1);
 }
@@ -3228,7 +3242,7 @@ static void rg_deadlock(void) {
     if (joins == 0) {
         fprintf(stderr, "  (no joins)\n");
     }
-    exit(1);
+    rg_die("await deadlock: Future never settles");
 }
 
 void rg_await(RGValue *dest, const RGValue *src) {
@@ -4908,4 +4922,32 @@ int64_t rg_to_exit(const RGValue *v) {
     return 0;
 }
 
+#if defined(RG_NO_FFI)
+void rg_ffi_set_script(const char *path) {
+    (void) path;
+}
+
+void rg_ffi_type(const char *name, const char **fields, const char **types, int32_t n) {
+    (void) name;
+    (void) fields;
+    (void) types;
+    (void) n;
+}
+
+void rg_ffi_invoke(RGValue *dest, RGValue *args, int32_t argc, const char *lang, const char *lib,
+        const char *symbol, const char *params, const char *ret) {
+    (void) args;
+    (void) argc;
+    (void) lang;
+    (void) lib;
+    (void) symbol;
+    (void) params;
+    (void) ret;
+    if (dest != NULL) {
+        rg_set_void(dest);
+    }
+    rg_fail("extern FFI is not available in this build");
+}
+#else
 #include "ffi.c"
+#endif
