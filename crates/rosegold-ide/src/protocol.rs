@@ -76,12 +76,14 @@ pub fn handle(line: &str) -> String {
         _ => fail(id, "unknown method"),
     };
     crate::buffers::clear();
+    rosegold_check::clear_source_overlay();
     response
 }
 
 fn install_open_files(req: &HashMap<String, Val>) {
     let Some(Val::Obj(map)) = req.get("files") else {
         crate::buffers::clear();
+        rosegold_check::clear_source_overlay();
         return;
     };
     let mut files = Vec::new();
@@ -90,7 +92,8 @@ fn install_open_files(req: &HashMap<String, Val>) {
             files.push((path.clone(), src.clone()));
         }
     }
-    crate::buffers::set_open(files);
+    crate::buffers::set_open(files.clone());
+    rosegold_check::set_source_overlay(files);
 }
 
 fn check(id: i64, req: &HashMap<String, Val>) -> String {
@@ -106,16 +109,19 @@ fn check(id: i64, req: &HashMap<String, Val>) -> String {
             sb.push(',');
         }
         let extra = diagnostics::span_hint(&source, &path, d);
+        let text = diag_source(&source, &path, &d.file);
+        let col = pos::utf16_col(&text, d.line, d.col);
+        let end_col = pos::utf16_col(&text, extra.end_line, extra.end_col);
         sb.push_str("{\"file\":\"");
         sb.push_str(&esc(&d.file));
         sb.push_str("\",\"line\":");
         sb.push_str(&d.line.to_string());
         sb.push_str(",\"col\":");
-        sb.push_str(&d.col.to_string());
+        sb.push_str(&col.to_string());
         sb.push_str(",\"endLine\":");
         sb.push_str(&extra.end_line.to_string());
         sb.push_str(",\"endCol\":");
-        sb.push_str(&extra.end_col.to_string());
+        sb.push_str(&end_col.to_string());
         sb.push_str(",\"severity\":\"");
         sb.push_str(&esc(&d.severity));
         sb.push_str("\",\"kind\":\"");
@@ -135,10 +141,11 @@ fn check(id: i64, req: &HashMap<String, Val>) -> String {
 }
 
 fn hover_req(id: i64, req: &HashMap<String, Val>) -> String {
+    let source = str_field(req, "source");
     let info = hover::at(
-        &str_field(req, "source"),
+        &source,
         &str_field(req, "path"),
-        int_field(req, "offset"),
+        editor_offset(&source, int_field(req, "offset")),
     );
     let Some(info) = info else {
         return ok(id, "\"hover\":null");
@@ -154,19 +161,20 @@ fn hover_req(id: i64, req: &HashMap<String, Val>) -> String {
     sb.push(',');
     str_field_json(&mut sb, "crate", &info.crate_name, true);
     sb.push_str("\"start\":");
-    sb.push_str(&info.start.to_string());
+    sb.push_str(&pos::utf16_index(&source, info.start).to_string());
     sb.push(',');
     sb.push_str("\"end\":");
-    sb.push_str(&info.end.to_string());
+    sb.push_str(&pos::utf16_index(&source, info.end).to_string());
     sb.push('}');
     ok(id, &sb)
 }
 
 fn complete(id: i64, req: &HashMap<String, Val>) -> String {
+    let source = str_field(req, "source");
     let items = completions::suggest(
-        &str_field(req, "source"),
+        &source,
         &str_field(req, "path"),
-        int_field(req, "offset"),
+        editor_offset(&source, int_field(req, "offset")),
     );
     let mut sb = String::new();
     sb.push_str("\"items\":[");
@@ -185,10 +193,12 @@ fn complete(id: i64, req: &HashMap<String, Val>) -> String {
 }
 
 fn goto_req(id: i64, req: &HashMap<String, Val>) -> String {
+    let source = str_field(req, "source");
+    let path = str_field(req, "path");
     let loc = goto::at(
-        &str_field(req, "source"),
-        &str_field(req, "path"),
-        int_field(req, "offset"),
+        &source,
+        &path,
+        editor_offset(&source, int_field(req, "offset")),
     );
     let Some(loc) = loc else {
         return ok(id, "\"loc\":null");
@@ -197,13 +207,17 @@ fn goto_req(id: i64, req: &HashMap<String, Val>) -> String {
         id,
         &format!(
             "\"loc\":{}",
-            loc_json(&loc.path, &loc.name, "", false, loc.line, loc.col, loc.start, loc.end)
+            loc_json(
+                &loc.path, &loc.name, "", false, loc.line, loc.col, loc.start, loc.end, &source,
+                &path,
+            )
         ),
     )
 }
 
 fn inlays_req(id: i64, req: &HashMap<String, Val>) -> String {
-    let hints = inlays::collect(&str_field(req, "source"), &str_field(req, "path"));
+    let source = str_field(req, "source");
+    let hints = inlays::collect(&source, &str_field(req, "path"));
     let mut sb = String::new();
     sb.push_str("\"hints\":[");
     for (i, hint) in hints.iter().enumerate() {
@@ -221,7 +235,7 @@ fn inlays_req(id: i64, req: &HashMap<String, Val>) -> String {
         sb.push_str("\",\"line\":");
         sb.push_str(&hint.line.to_string());
         sb.push_str(",\"col\":");
-        sb.push_str(&hint.col.to_string());
+        sb.push_str(&pos::utf16_col(&source, hint.line, hint.col).to_string());
         sb.push('}');
     }
     sb.push(']');
@@ -229,7 +243,8 @@ fn inlays_req(id: i64, req: &HashMap<String, Val>) -> String {
 }
 
 fn tests_req(id: i64, req: &HashMap<String, Val>) -> String {
-    let found = tests::in_file(&str_field(req, "source"), &str_field(req, "path"));
+    let source = str_field(req, "source");
+    let found = tests::in_file(&source, &str_field(req, "path"));
     let mut sb = String::new();
     sb.push_str("\"tests\":[");
     for (i, func) in found.iter().enumerate() {
@@ -241,7 +256,7 @@ fn tests_req(id: i64, req: &HashMap<String, Val>) -> String {
         sb.push_str("\",\"line\":");
         sb.push_str(&func.line.to_string());
         sb.push_str(",\"col\":");
-        sb.push_str(&func.col.to_string());
+        sb.push_str(&pos::utf16_col(&source, func.line, func.col).to_string());
         sb.push('}');
     }
     sb.push(']');
@@ -249,10 +264,11 @@ fn tests_req(id: i64, req: &HashMap<String, Val>) -> String {
 }
 
 fn signature(id: i64, req: &HashMap<String, Val>) -> String {
+    let source = str_field(req, "source");
     let info = signatures::at(
-        &str_field(req, "source"),
+        &source,
         &str_field(req, "path"),
-        int_field(req, "offset"),
+        editor_offset(&source, int_field(req, "offset")),
     );
     let Some(info) = info else {
         return ok(id, "\"signature\":null");
@@ -282,12 +298,17 @@ fn signature(id: i64, req: &HashMap<String, Val>) -> String {
 }
 
 fn usages_req(id: i64, req: &HashMap<String, Val>) -> String {
+    let source = str_field(req, "source");
+    let path = str_field(req, "path");
     let hits = usages::including_crates(
-        &str_field(req, "source"),
-        &str_field(req, "path"),
-        int_field(req, "offset"),
+        &source,
+        &path,
+        editor_offset(&source, int_field(req, "offset")),
     );
-    ok(id, &format!("\"hits\":{}", hits_json(&hits)))
+    ok(
+        id,
+        &format!("\"hits\":{}", hits_json(&hits, &source, &path)),
+    )
 }
 
 fn rename_req(id: i64, req: &HashMap<String, Val>) -> String {
@@ -295,12 +316,17 @@ fn rename_req(id: i64, req: &HashMap<String, Val>) -> String {
     if !rename::is_valid_name(&new_name) {
         return fail(id, "invalid name");
     }
+    let source = str_field(req, "source");
+    let path = str_field(req, "path");
     let hits = rename::rewrite_hits(
-        &str_field(req, "source"),
-        &str_field(req, "path"),
-        int_field(req, "offset"),
+        &source,
+        &path,
+        editor_offset(&source, int_field(req, "offset")),
     );
-    ok(id, &format!("\"hits\":{}", hits_json(&hits)))
+    ok(
+        id,
+        &format!("\"hits\":{}", hits_json(&hits, &source, &path)),
+    )
 }
 
 fn code_actions_req(id: i64, req: &HashMap<String, Val>) -> String {
@@ -308,24 +334,20 @@ fn code_actions_req(id: i64, req: &HashMap<String, Val>) -> String {
     let path = str_field(req, "path");
     let all = bool_field(req, "all") || (!req.contains_key("offset") && !req.contains_key("line"));
     let offset = if req.contains_key("offset") {
-        int_field(req, "offset")
+        editor_offset(&source, int_field(req, "offset"))
     } else if req.contains_key("line") {
-        pos::offset(
-            &source,
-            long_field(req, "line").max(1) as u32,
-            long_field(req, "col").max(1) as u32,
-        )
+        let line = long_field(req, "line").max(1) as u32;
+        let col = pos::scalar_col(&source, line, long_field(req, "col").max(1) as u32);
+        pos::offset(&source, line, col)
     } else {
         0
     };
     let end_offset = if req.contains_key("endOffset") {
-        int_field(req, "endOffset")
+        editor_offset(&source, int_field(req, "endOffset"))
     } else if req.contains_key("endLine") {
-        pos::offset(
-            &source,
-            long_field(req, "endLine").max(1) as u32,
-            long_field(req, "endCol").max(1) as u32,
-        )
+        let line = long_field(req, "endLine").max(1) as u32;
+        let col = pos::scalar_col(&source, line, long_field(req, "endCol").max(1) as u32);
+        pos::offset(&source, line, col)
     } else {
         offset
     };
@@ -336,13 +358,13 @@ fn code_actions_req(id: i64, req: &HashMap<String, Val>) -> String {
         if i > 0 {
             sb.push(',');
         }
-        sb.push_str(&action_json(action));
+        sb.push_str(&action_json(action, &source, &path));
     }
     sb.push(']');
     ok(id, &sb)
 }
 
-fn action_json(action: &Action) -> String {
+fn action_json(action: &Action, source: &str, path: &str) -> String {
     let mut sb = String::new();
     sb.push('{');
     str_field_json(&mut sb, "title", &action.title, true);
@@ -352,25 +374,26 @@ fn action_json(action: &Action) -> String {
         if i > 0 {
             sb.push(',');
         }
+        let text = file_source(&edit.path, path, source);
         sb.push('{');
         str_field_json(&mut sb, "path", &edit.path, true);
         sb.push_str("\"line\":");
         sb.push_str(&edit.line.to_string());
         sb.push(',');
         sb.push_str("\"col\":");
-        sb.push_str(&edit.col.to_string());
+        sb.push_str(&pos::utf16_col(&text, edit.line, edit.col).to_string());
         sb.push(',');
         sb.push_str("\"endLine\":");
         sb.push_str(&edit.end_line.to_string());
         sb.push(',');
         sb.push_str("\"endCol\":");
-        sb.push_str(&edit.end_col.to_string());
+        sb.push_str(&pos::utf16_col(&text, edit.end_line, edit.end_col).to_string());
         sb.push(',');
         sb.push_str("\"start\":");
-        sb.push_str(&edit.start.to_string());
+        sb.push_str(&pos::utf16_index(&text, edit.start).to_string());
         sb.push(',');
         sb.push_str("\"end\":");
-        sb.push_str(&edit.end.to_string());
+        sb.push_str(&pos::utf16_index(&text, edit.end).to_string());
         sb.push(',');
         str_field_json(&mut sb, "newText", &edit.new_text, false);
         sb.push('}');
@@ -399,7 +422,7 @@ fn format_req(id: i64, req: &HashMap<String, Val>) -> String {
     ok(id, &format!("\"text\":\"{}\"", esc(&result.out)))
 }
 
-fn hits_json(hits: &[usages::Hit]) -> String {
+fn hits_json(hits: &[usages::Hit], source: &str, path: &str) -> String {
     let mut sb = String::new();
     sb.push('[');
     for (i, hit) in hits.iter().enumerate() {
@@ -415,6 +438,8 @@ fn hits_json(hits: &[usages::Hit]) -> String {
             hit.col,
             hit.start,
             hit.end,
+            source,
+            path,
         ));
     }
     sb.push(']');
@@ -422,7 +447,7 @@ fn hits_json(hits: &[usages::Hit]) -> String {
 }
 
 fn loc_json(
-    path: &str,
+    hit_path: &str,
     name: &str,
     qualifier: &str,
     write: bool,
@@ -430,10 +455,16 @@ fn loc_json(
     col: u32,
     start: usize,
     end: usize,
+    source: &str,
+    path: &str,
 ) -> String {
+    let text = file_source(hit_path, path, source);
+    let col = pos::utf16_col(&text, line, col);
+    let start = pos::utf16_index(&text, start);
+    let end = pos::utf16_index(&text, end);
     let mut sb = String::new();
     sb.push('{');
-    str_field_json(&mut sb, "path", path, true);
+    str_field_json(&mut sb, "path", hit_path, true);
     str_field_json(&mut sb, "name", name, true);
     str_field_json(&mut sb, "qualifier", qualifier, true);
     sb.push_str("\"write\":");
@@ -452,6 +483,21 @@ fn loc_json(
     sb.push_str(&end.to_string());
     sb.push('}');
     sb
+}
+
+fn editor_offset(source: &str, utf16_offset: usize) -> usize {
+    pos::scalar_index(source, utf16_offset)
+}
+
+fn file_source(file: &str, path: &str, source: &str) -> String {
+    if file.is_empty() || rosegold_check::same_rg_file(file, path) {
+        return source.to_string();
+    }
+    crate::buffers::read_text(file).unwrap_or_else(|| source.to_string())
+}
+
+fn diag_source(source: &str, path: &str, file: &str) -> String {
+    file_source(file, path, source)
 }
 
 fn int_array(values: &[i32]) -> String {
@@ -651,17 +697,33 @@ impl<'a> Js<'a> {
                     'r' => out.push('\r'),
                     't' => out.push('\t'),
                     'u' => {
-                        if self.i + 4 > self.s.len() {
-                            return Err("bad unicode escape".to_string());
-                        }
-                        let hex = &self.s[self.i..self.i + 4];
-                        self.i += 4;
-                        let n = u32::from_str_radix(hex, 16)
-                            .map_err(|_| format!("For input string: \"{hex}\""))?;
-                        if let Some(ch) = char::from_u32(n) {
+                        let n = self.unicode_escape()?;
+                        if (0xD800..=0xDBFF).contains(&n) {
+                            if self.s.as_bytes().get(self.i) == Some(&b'\\')
+                                && self.s.as_bytes().get(self.i + 1) == Some(&b'u')
+                            {
+                                self.i += 2;
+                                let low = self.unicode_escape()?;
+                                if (0xDC00..=0xDFFF).contains(&low) {
+                                    let cp = 0x10000 + ((n - 0xD800) << 10) + (low - 0xDC00);
+                                    if let Some(ch) = char::from_u32(cp) {
+                                        out.push(ch);
+                                    } else {
+                                        out.push('\u{FFFD}');
+                                    }
+                                } else {
+                                    out.push('\u{FFFD}');
+                                    if let Some(ch) = char::from_u32(low) {
+                                        out.push(ch);
+                                    }
+                                }
+                            } else {
+                                out.push('\u{FFFD}');
+                            }
+                        } else if let Some(ch) = char::from_u32(n) {
                             out.push(ch);
                         } else {
-                            return Err(format!("For input string: \"{hex}\""));
+                            out.push('\u{FFFD}');
                         }
                     }
                     _ => return Err("bad escape".to_string()),
@@ -671,6 +733,20 @@ impl<'a> Js<'a> {
             out.push(c);
         }
         Err("unterminated string".to_string())
+    }
+
+    fn unicode_escape(&mut self) -> Result<u32, String> {
+        let bytes = self.s.as_bytes();
+        if self.i + 4 > bytes.len() {
+            return Err("bad unicode escape".to_string());
+        }
+        let hex_bytes = &bytes[self.i..self.i + 4];
+        if !hex_bytes.iter().all(u8::is_ascii_hexdigit) {
+            return Err("bad unicode escape".to_string());
+        }
+        let hex = std::str::from_utf8(hex_bytes).map_err(|_| "bad unicode escape".to_string())?;
+        self.i += 4;
+        u32::from_str_radix(hex, 16).map_err(|_| format!("For input string: \"{hex}\""))
     }
 
     fn number(&mut self) -> Result<i64, String> {

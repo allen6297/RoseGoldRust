@@ -13,7 +13,7 @@ pub struct SpanHint {
 pub fn span_hint(source: &str, path: &str, diag: &Diagnostic) -> SpanHint {
     let other = !diag.file.is_empty() && !same_rg_file(&diag.file, path);
     let owned = if other {
-        std::fs::read_to_string(&diag.file).ok()
+        crate::buffers::read_text(&diag.file)
     } else {
         None
     };
@@ -25,7 +25,11 @@ pub fn span_hint(source: &str, path: &str, diag: &Diagnostic) -> SpanHint {
         };
     }
     let text = owned.as_deref().unwrap_or(source);
-    let hint_path = if owned.is_some() { diag.file.as_str() } else { path };
+    let hint_path = if owned.is_some() {
+        diag.file.as_str()
+    } else {
+        path
+    };
     let (end_line, end_col) = token_end(text, diag.line, diag.col);
     let hint = suggest(text, hint_path, &diag.message).unwrap_or_default();
     SpanHint {

@@ -665,9 +665,7 @@ fn find_trait(program: &Program, path: &str, name: &str) -> Option<TraitDecl> {
             continue;
         }
         for file in files_for_crate(&crate_name, path) {
-            let Some(src) = buffers::read_text(&file.display().to_string())
-                .or_else(|| std::fs::read_to_string(&file).ok())
-            else {
+            let Some(src) = buffers::read_text(&file.display().to_string()) else {
                 continue;
             };
             let parsed = parse_quiet(&src, &file.display().to_string());
@@ -975,9 +973,7 @@ fn module_exports(path: &str, program: &Program, module: &str) -> Vec<String> {
     let crate_name = crate_of_bind(program, module).unwrap_or_else(|| module.to_string());
     let mut names = Vec::new();
     for file in files_for_crate(&crate_name, path) {
-        let Some(src) = buffers::read_text(&file.display().to_string())
-            .or_else(|| std::fs::read_to_string(&file).ok())
-        else {
+        let Some(src) = buffers::read_text(&file.display().to_string()) else {
             continue;
         };
         let parsed = parse_quiet(&src, &file.display().to_string());
@@ -1022,9 +1018,7 @@ fn export_names(path: &str) -> Vec<(String, String, String)> {
                 list_rg_files(mapped)
             };
             for file in files {
-                let Some(src) = buffers::read_text(&file.display().to_string())
-                    .or_else(|| std::fs::read_to_string(&file).ok())
-                else {
+                let Some(src) = buffers::read_text(&file.display().to_string()) else {
                     continue;
                 };
                 let parsed = parse_quiet(&src, &file.display().to_string());
