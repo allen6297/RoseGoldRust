@@ -12,6 +12,8 @@ indexmap = "=2.14.2"
 regex = "1"
 libloading = "0.8"
 mlua = { version = "0.10", features = ["lua54", "vendored"] }
+png = "0.17"
+jpeg-decoder = "0.3"
 
 [dev-dependencies]
 rosegold-syntax = { path = "../rosegold-syntax" }

@@ -60,6 +60,20 @@ mod macro_tests {
     }
 
     #[test]
+    fn shared_values_compare_and_print_without_false_cycles() {
+        let outcome = run_source(
+            "struct Node { kids: Array; }\nfn main(): Int {\n    var inner = [1, 2];\n    print([inner, inner]);\n    var left = [[1], [1]];\n    var right_a = [1];\n    var right = [right_a, right_a];\n    print(left == right);\n    var cycle_a = [];\n    cycle_a.push(cycle_a);\n    var cycle_b = [];\n    cycle_b.push(cycle_b);\n    print(cycle_a == cycle_b);\n    var node = Node { kids: [] };\n    node.kids.push(node);\n    print(node);\n    print({\"x\": inner, \"y\": inner});\n    return 0;\n}\n",
+            "share.rg",
+            &[],
+        );
+        assert!(outcome.ok, "{}", outcome.message);
+        assert_eq!(
+            outcome.out,
+            "[[1, 2], [1, 2]]\ntrue\ntrue\nNode { kids: [Node { ... }] }\n{\"x\": [1, 2], \"y\": [1, 2]}\n"
+        );
+    }
+
+    #[test]
     fn debug_maps_and_cycles() {
         let outcome = run_source(
             "@derive(Debug)\nstruct Point { x: Int; y: Int; }\nstruct Bare { label: String; }\n@derive(Debug)\nstruct Bag { items: Map; }\n@derive(Debug)\nstruct Node { kids: Array; }\n@derive(Debug)\nstruct Holder { xs: Array; }\nfn main(): Int {\n    var p = Point { x: 1, y: 2 };\n    var bag = Bag { items: { \"at\": p, \"name\": \"Ada\", \"plain\": Bare { label: \"z\" } } };\n    print(bag);\n    var loose = { \"name\": \"Ada\" };\n    print(loose);\n    var n = Node { kids: [] };\n    n.kids.push(n);\n    print(n);\n    var xs = [];\n    xs.push(xs);\n    var h = Holder { xs: xs };\n    print(h);\n    bag.items[\"self\"] = bag;\n    print(bag);\n    return 0;\n}\n",

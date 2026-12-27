@@ -1317,81 +1317,111 @@ fn decode_image(path: &Path) -> Option<RgbImage> {
         return Some(img);
     }
     let bytes = fs::read(path).ok()?;
-    let (w, h) = header_size(&bytes, &name)?;
-    if w < 1 || h < 1 || w > MAX_IMAGE || h > MAX_IMAGE {
-        return None;
-    }
-    let px = manual_pixels(&bytes, &name, w, h)
-        .unwrap_or_else(|| vec![0x00FF_FFFF; (w as usize) * (h as usize)]);
-    Some(RgbImage { w, h, px })
-}
-
-fn header_size(bytes: &[u8], name: &str) -> Option<(i32, i32)> {
     if name.ends_with(".png") || bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        if bytes.len() < 24 {
-            return None;
-        }
-        let w = u32::from_be_bytes(bytes[16..20].try_into().ok()?) as i32;
-        let h = u32::from_be_bytes(bytes[20..24].try_into().ok()?) as i32;
-        return Some((w, h));
-    }
-    if name.ends_with(".bmp") || bytes.starts_with(b"BM") {
-        if bytes.len() < 26 {
-            return None;
-        }
-        let w = i32::from_le_bytes(bytes[18..22].try_into().ok()?);
-        let h = i32::from_le_bytes(bytes[22..26].try_into().ok()?).abs();
-        return Some((w, h));
+        return decode_png(&bytes);
     }
     if name.ends_with(".jpg") || name.ends_with(".jpeg") || bytes.starts_with(b"\xFF\xD8") {
-        return jpeg_size(bytes);
+        return decode_jpeg(&bytes);
     }
-    None
-}
-
-fn jpeg_size(bytes: &[u8]) -> Option<(i32, i32)> {
-    let mut i = 2usize;
-    while i + 8 < bytes.len() {
-        if bytes[i] != 0xFF {
-            i += 1;
-            continue;
-        }
-        while i < bytes.len() && bytes[i] == 0xFF {
-            i += 1;
-        }
-        if i >= bytes.len() {
-            break;
-        }
-        let marker = bytes[i];
-        i += 1;
-        if marker == 0xD8 || marker == 0xD9 || (0xD0..=0xD7).contains(&marker) {
-            continue;
-        }
-        if i + 1 >= bytes.len() {
-            break;
-        }
-        let len = u16::from_be_bytes([bytes[i], bytes[i + 1]]) as usize;
-        if marker == 0xC0 || marker == 0xC1 || marker == 0xC2 {
-            if i + 7 >= bytes.len() {
-                return None;
-            }
-            let h = u16::from_be_bytes([bytes[i + 3], bytes[i + 4]]) as i32;
-            let w = u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]) as i32;
-            return Some((w, h));
-        }
-        if len < 2 || i + len > bytes.len() {
-            break;
-        }
-        i += len;
-    }
-    None
-}
-
-fn manual_pixels(bytes: &[u8], name: &str, w: i32, h: i32) -> Option<Vec<u32>> {
     if !(name.ends_with(".bmp") || bytes.starts_with(b"BM")) {
         return None;
     }
-    decode_bmp(bytes, w, h)
+    if bytes.len() < 26 {
+        return None;
+    }
+    let w = i32::from_le_bytes(bytes[18..22].try_into().ok()?);
+    let h = i32::from_le_bytes(bytes[22..26].try_into().ok()?).abs();
+    if w < 1 || h < 1 || w > MAX_IMAGE || h > MAX_IMAGE {
+        return None;
+    }
+    let px = decode_bmp(&bytes, w, h)?;
+    Some(RgbImage { w, h, px })
+}
+
+fn pack_bgr(r: u8, g: u8, b: u8) -> u32 {
+    (b as u32) | ((g as u32) << 8) | ((r as u32) << 16)
+}
+
+fn decode_png(bytes: &[u8]) -> Option<RgbImage> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().ok()?;
+    let mut buf = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let w = info.width as i32;
+    let h = info.height as i32;
+    if w < 1 || h < 1 || w > MAX_IMAGE || h > MAX_IMAGE {
+        return None;
+    }
+    let mut px = Vec::with_capacity((w as usize) * (h as usize));
+    match info.color_type {
+        png::ColorType::Rgb => {
+            for chunk in buf[..info.buffer_size()].chunks_exact(3) {
+                px.push(pack_bgr(chunk[0], chunk[1], chunk[2]));
+            }
+        }
+        png::ColorType::Rgba => {
+            for chunk in buf[..info.buffer_size()].chunks_exact(4) {
+                px.push(pack_bgr(chunk[0], chunk[1], chunk[2]));
+            }
+        }
+        png::ColorType::Grayscale => {
+            for &g in &buf[..info.buffer_size()] {
+                px.push(pack_bgr(g, g, g));
+            }
+        }
+        png::ColorType::GrayscaleAlpha => {
+            for chunk in buf[..info.buffer_size()].chunks_exact(2) {
+                px.push(pack_bgr(chunk[0], chunk[0], chunk[0]));
+            }
+        }
+        png::ColorType::Indexed => return None,
+    }
+    if px.len() != (w as usize) * (h as usize) {
+        return None;
+    }
+    Some(RgbImage { w, h, px })
+}
+
+fn decode_jpeg(bytes: &[u8]) -> Option<RgbImage> {
+    let mut decoder = jpeg_decoder::Decoder::new(std::io::Cursor::new(bytes));
+    let pixels = decoder.decode().ok()?;
+    let info = decoder.info()?;
+    let w = info.width as i32;
+    let h = info.height as i32;
+    if w < 1 || h < 1 || w > MAX_IMAGE || h > MAX_IMAGE {
+        return None;
+    }
+    let mut px = Vec::with_capacity((w as usize) * (h as usize));
+    match info.pixel_format {
+        jpeg_decoder::PixelFormat::RGB24 => {
+            for chunk in pixels.chunks_exact(3) {
+                px.push(pack_bgr(chunk[0], chunk[1], chunk[2]));
+            }
+        }
+        jpeg_decoder::PixelFormat::L8 => {
+            for &g in &pixels {
+                px.push(pack_bgr(g, g, g));
+            }
+        }
+        jpeg_decoder::PixelFormat::CMYK32 => {
+            for chunk in pixels.chunks_exact(4) {
+                let c = chunk[0] as u32;
+                let m = chunk[1] as u32;
+                let y = chunk[2] as u32;
+                let k = chunk[3] as u32;
+                let r = 255 - ((c * (255 - k) / 255) + k).min(255) as u8;
+                let g = 255 - ((m * (255 - k) / 255) + k).min(255) as u8;
+                let b = 255 - ((y * (255 - k) / 255) + k).min(255) as u8;
+                px.push(pack_bgr(r, g, b));
+            }
+        }
+        jpeg_decoder::PixelFormat::L16 => return None,
+    }
+    if px.len() != (w as usize) * (h as usize) {
+        return None;
+    }
+    Some(RgbImage { w, h, px })
 }
 
 fn decode_bmp(bytes: &[u8], w: i32, h: i32) -> Option<Vec<u32>> {
@@ -1531,4 +1561,41 @@ extern "system" {
     fn GdipGetImageHeight(image: *mut std::ffi::c_void, h: *mut u32) -> i32;
     fn GdipBitmapGetPixel(image: *mut std::ffi::c_void, x: i32, y: i32, color: *mut u32) -> i32;
     fn GdipDisposeImage(image: *mut std::ffi::c_void) -> i32;
+}
+
+#[cfg(test)]
+mod decode_tests {
+    use super::decode_image;
+    use std::path::PathBuf;
+
+    fn asset(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join("examples/assets")
+            .join(name)
+    }
+
+    #[test]
+    fn png_decode_keeps_non_white_pixels() {
+        let img = decode_image(&asset("dot.png")).expect("png");
+        assert_eq!((img.w, img.h), (16, 16));
+        assert_eq!(img.px[0], 0x0022_66CC);
+        assert!(img.px.iter().any(|&p| p != 0x00FF_FFFF));
+        assert!(img.px.iter().any(|&p| p == 0x00FF_FFFF));
+    }
+
+    #[test]
+    fn jpeg_decode_is_not_solid_white() {
+        let img = decode_image(&asset("dot.jpg")).expect("jpeg");
+        assert!(img.w >= 1 && img.h >= 1);
+        assert_eq!(img.px.len(), (img.w as usize) * (img.h as usize));
+        assert!(img.px.iter().any(|&p| p != 0x00FF_FFFF));
+    }
+
+    #[test]
+    fn bmp_decode_keeps_source_pixels() {
+        let img = decode_image(&asset("dot.bmp")).expect("bmp");
+        assert_eq!((img.w, img.h), (2, 2));
+        assert!(img.px.iter().any(|&p| p != 0x00FF_FFFF));
+    }
 }
