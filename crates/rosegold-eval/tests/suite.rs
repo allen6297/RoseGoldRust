@@ -109,7 +109,7 @@ fn main(): Int {
     checks.eq(math.move_toward(0.0, 10.0, 3.0), 3.0);
     checks.eq(math.move_toward(8.0, 10.0, 3.0), 10.0);
     checks.eq(math.floor(3.9), 3.0);
-    checks.eq(math.abs(-3.0), 3);
+    checks.eq(math.fabs(-3.0), 3.0);
     return 0;
 }
 "#;
@@ -396,11 +396,7 @@ fn evaltest_stdout() {
         let path = root.join(rel);
         vec![path.display().to_string()]
     };
-    assert_out(
-        "examples/hello.rg",
-        &file("examples/hello.rg"),
-        "5\n",
-    );
+    assert_out("examples/hello.rg", &file("examples/hello.rg"), "5\n");
     assert_out(
         "examples/control.rg",
         &file("examples/control.rg"),

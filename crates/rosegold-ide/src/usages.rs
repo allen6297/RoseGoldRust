@@ -52,7 +52,7 @@ pub fn including_crates(source: &str, path: &str, offset: usize) -> Vec<Hit> {
         if !seen.insert(id) {
             continue;
         }
-        let Ok(src) = std::fs::read_to_string(&file) else {
+        let Some(src) = crate::buffers::read_text(&file.display().to_string()) else {
             continue;
         };
         let file_path = file.display().to_string();

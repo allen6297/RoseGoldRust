@@ -33,11 +33,7 @@ pub fn run_with_repl(env: &Checker, globals: &[(String, String, bool)]) -> Vec<S
     tc.check_repl_body(globals)
 }
 
-pub fn infer_repl_expr(
-    env: &Checker,
-    globals: &[(String, String, bool)],
-    expr: &Expr,
-) -> String {
+pub fn infer_repl_expr(env: &Checker, globals: &[(String, String, bool)], expr: &Expr) -> String {
     let mut tc = TypeChecker::new(env);
     tc.bind_repl_globals(globals);
     tc.walk_expr(expr);
@@ -276,9 +272,6 @@ impl<'a> TypeChecker<'a> {
         if (a == "String" && b == "Str") || (a == "Str" && b == "String") {
             return true;
         }
-        if (a == "Int" && b == "Float") || (a == "Float" && b == "Int") {
-            return true;
-        }
         if (a == "Fn" && is_fn_type(b)) || (b == "Fn" && is_fn_type(a)) {
             return true;
         }
@@ -367,14 +360,18 @@ impl<'a> TypeChecker<'a> {
     }
 
     fn accepts(&self, expect: &str, got: &str) -> bool {
-        self.compatible(expect, got) || self.engine_ancestor(&type_head(expect), &type_head(got))
+        if got == "Void" && expect != "Void" && !expect.is_empty() {
+            return self.godot_object(expect);
+        }
+        self.compatible(expect, got) || self.class_ancestor(expect, got)
     }
 
-    fn engine_ancestor(&self, expect: &str, got: &str) -> bool {
-        if expect.is_empty() || got.is_empty() || expect == got || !self.engine_class(expect) {
+    fn class_ancestor(&self, expect: &str, got: &str) -> bool {
+        let expect = type_head(expect);
+        let mut cur = type_head(got);
+        if expect.is_empty() || cur.is_empty() || expect == cur {
             return false;
         }
-        let mut cur = got.to_string();
         let mut seen = HashSet::new();
         for _ in 0..32 {
             let parent = self
@@ -411,12 +408,10 @@ impl<'a> TypeChecker<'a> {
         if is_numeric(a) && is_numeric(b) {
             return numeric_result(a, b);
         }
-        let ha = type_head(a);
-        let hb = type_head(b);
-        if self.engine_ancestor(&ha, &hb) {
+        if self.class_ancestor(a, b) {
             return a.to_string();
         }
-        if self.engine_ancestor(&hb, &ha) {
+        if self.class_ancestor(b, a) {
             return b.to_string();
         }
         if self.compatible(a, b) {
@@ -664,8 +659,8 @@ impl<'a> TypeChecker<'a> {
             }
             if elem.is_empty() {
                 elem = t;
-            } else if elem == "Int" && t == "Float" {
-                elem = t;
+            } else if (elem == "Int" && t == "Float") || (elem == "Float" && t == "Int") {
+                elem = "Float".into();
             } else if !(elem == t || self.compatible(&elem, &t)) {
                 return "Array".into();
             }
@@ -679,7 +674,7 @@ impl<'a> TypeChecker<'a> {
             ExprKind::Float => "Float".into(),
             ExprKind::String | ExprKind::Format => self.infer_format_or_string(e),
             ExprKind::Bool => "Bool".into(),
-            ExprKind::Null => String::new(),
+            ExprKind::Null => "Void".into(),
             ExprKind::Var => self.infer_var(e),
             ExprKind::Unary => self.infer_unary(e),
             ExprKind::Binary => self.infer_binary(e),
@@ -852,7 +847,10 @@ impl<'a> TypeChecker<'a> {
             "__debug" => return "String".into(),
             "__eq" => return "Bool".into(),
             "__clone" => {
-                if e.kids.get(1).is_some_and(|kid| kid.kind == ExprKind::String) {
+                if e.kids
+                    .get(1)
+                    .is_some_and(|kid| kid.kind == ExprKind::String)
+                {
                     return e.kids[1].text.clone();
                 }
                 if !self.current_self.is_empty() {
@@ -1265,7 +1263,14 @@ impl<'a> TypeChecker<'a> {
             return;
         }
         if bin == "+" {
-            if (is_numeric(lt) && is_numeric(rt)) || (is_string(lt) && is_string(rt)) {
+            if is_numeric(lt) && is_numeric(rt) {
+                let value = numeric_result(lt, rt);
+                if !self.accepts(lt, &value) {
+                    self.fail(line, col, &format!("cannot assign {value} to {lt}"));
+                }
+                return;
+            }
+            if is_string(lt) && is_string(rt) {
                 return;
             }
             self.fail(line, col, &format!("cannot add {lt} and {rt}"));
@@ -1273,6 +1278,10 @@ impl<'a> TypeChecker<'a> {
         }
         if matches!(bin, "-" | "*" | "/" | "%") {
             if is_numeric(lt) && is_numeric(rt) {
+                let value = numeric_result(lt, rt);
+                if !self.accepts(lt, &value) {
+                    self.fail(line, col, &format!("cannot assign {value} to {lt}"));
+                }
                 return;
             }
             let verb = match bin {
@@ -2166,22 +2175,50 @@ impl<'a> TypeChecker<'a> {
                 _ => miss(self),
             },
             "events" => match name {
-                "break" | "place" | "break_block" | "place_block" | "broken" | "placed"
-                | "fill_place" | "fill_remove" | "select_slot" | "open_screen" | "break_speed"
-                | "pickup_item" | "break_drop" | "loot" | "entity_spawn" | "entity_hurt"
-                | "entity_death" | "entity_tick" | "use_item" | "use_block" | "use_entity"
-                | "attack" | "chat" | "respawn" | "craft" | "smelt" | "repair" | "enchant"
-                | "brew" | "smith" | "weave" | "tick" | "dawn" | "dusk" | "jump" | "sprint"
-                | "land" | "command" | "structure_discovered" => {
-                    self.check_arity(&label, 2, n, line, col)
-                }
+                "break"
+                | "place"
+                | "break_block"
+                | "place_block"
+                | "broken"
+                | "placed"
+                | "fill_place"
+                | "fill_remove"
+                | "select_slot"
+                | "open_screen"
+                | "break_speed"
+                | "pickup_item"
+                | "break_drop"
+                | "loot"
+                | "entity_spawn"
+                | "entity_hurt"
+                | "entity_death"
+                | "entity_tick"
+                | "use_item"
+                | "use_block"
+                | "use_entity"
+                | "attack"
+                | "chat"
+                | "respawn"
+                | "craft"
+                | "smelt"
+                | "repair"
+                | "enchant"
+                | "brew"
+                | "smith"
+                | "weave"
+                | "tick"
+                | "dawn"
+                | "dusk"
+                | "jump"
+                | "sprint"
+                | "land"
+                | "command"
+                | "structure_discovered" => self.check_arity(&label, 2, n, line, col),
                 _ => miss(self),
             },
             "world" => match name {
                 "block" | "get_block" | "get_meta" | "get_fill" | "fill_level" | "is_air"
-                | "is_compound" => {
-                    self.check_arity(&label, 3, n, line, col)
-                }
+                | "is_compound" => self.check_arity(&label, 3, n, line, col),
                 "write" | "set_block" | "set_meta" | "set_fill" => {
                     self.check_arity(&label, 4, n, line, col)
                 }
@@ -2225,8 +2262,9 @@ impl<'a> TypeChecker<'a> {
                 _ => miss(self),
             },
             "entity" => match name {
-                "register" | "model" | "hostile" | "spawn_egg" | "hearts" | "hurtbox"
-                | "speed" => self.check_arity(&label, 2, n, line, col),
+                "register" | "model" | "hostile" | "spawn_egg" | "hearts" | "hurtbox" | "speed" => {
+                    self.check_arity(&label, 2, n, line, col)
+                }
                 "spawn" | "despawn" => self.check_arity(&label, 4, n, line, col),
                 _ => miss(self),
             },
@@ -2565,22 +2603,22 @@ impl<'a> TypeChecker<'a> {
         }
         if recv_kind == ExprKind::Var {
             if !self.current_self.is_empty() {
-                if let Some(arity) = self.env.lookup_type_signal(&self.current_self, &recv_text) {
-                    self.check_sig(&recv_text, arity, e, n);
+                if let Some(sig) = self.env.lookup_signal(&self.current_self, &recv_text) {
+                    self.check_sig(&recv_text, &sig, e, n);
                     return;
                 }
             }
-            if let Some(arity) = self.env.signal_arity.borrow().get(&recv_text).copied() {
-                self.check_sig(&recv_text, arity, e, n);
+            if let Some(sig) = self.env.signal_decls.borrow().get(&recv_text).cloned() {
+                self.check_sig(&recv_text, &sig, e, n);
                 return;
             }
         }
         if e.kids[0].kind == ExprKind::Member && !e.kids[0].kids.is_empty() {
             let obj_ty = self.infer(&e.kids[0].kids[0]);
             if known(&obj_ty) {
-                if let Some(arity) = self.env.lookup_type_signal(&obj_ty, &e.kids[0].text) {
+                if let Some(decl) = self.env.lookup_signal(&obj_ty, &e.kids[0].text) {
                     let sig = e.kids[0].text.clone();
-                    self.check_sig(&sig, arity, e, n);
+                    self.check_sig(&sig, &decl, e, n);
                     return;
                 }
             }
@@ -2650,6 +2688,20 @@ impl<'a> TypeChecker<'a> {
                         e.span.col,
                         &format!("{}.{} takes {} argument(s)", en.name, e.text, found.arity),
                     );
+                }
+                for (i, arg) in args.iter().enumerate() {
+                    let expect = found.field_types.get(i).cloned().unwrap_or_default();
+                    let got = self.infer(arg);
+                    if known(&expect) && known(&got) && !self.assignable(&expect, &got, Some(arg)) {
+                        self.fail(
+                            e.span.line,
+                            e.span.col,
+                            &format!(
+                                "cannot pass {got} to '{}.{}', expected {expect}",
+                                en.name, e.text
+                            ),
+                        );
+                    }
                 }
                 return;
             }
@@ -2757,7 +2809,8 @@ impl<'a> TypeChecker<'a> {
         self.check_ufcs(e, n);
     }
 
-    fn check_sig(&mut self, signal: &str, expect: i32, e: &Expr, n: i32) {
+    fn check_sig(&mut self, signal: &str, decl: &SignalDecl, e: &Expr, n: i32) {
+        let expect = decl.params.len() as i32;
         if e.text == "connect" || e.text == "disconnect" {
             self.check_arity(
                 &format!("signal '{signal}' {}", e.text),
@@ -2774,6 +2827,8 @@ impl<'a> TypeChecker<'a> {
                         e.span.col,
                         &format!("signal '{signal}' {} expects a function", e.text),
                     );
+                } else if e.text == "connect" {
+                    self.check_connect_handler(signal, decl, &ty, e.span.line, e.span.col);
                 }
             }
             return;
@@ -2786,6 +2841,19 @@ impl<'a> TypeChecker<'a> {
                     &format!("signal '{signal}' expected {expect} argument(s), got {n}"),
                 );
             }
+            let args = rest(&e.kids);
+            for (i, arg) in args.iter().enumerate() {
+                let expect_ty = decl.param_types.get(i).cloned().unwrap_or_default();
+                let got = self.infer(arg);
+                if known(&expect_ty) && known(&got) && !self.assignable(&expect_ty, &got, Some(arg))
+                {
+                    self.fail(
+                        e.span.line,
+                        e.span.col,
+                        &format!("cannot pass {got} to signal '{signal}', expected {expect_ty}"),
+                    );
+                }
+            }
             return;
         }
         self.fail(
@@ -2793,6 +2861,32 @@ impl<'a> TypeChecker<'a> {
             e.span.col,
             &format!("signal '{signal}' has no method '{}'", e.text),
         );
+    }
+
+    fn check_connect_handler(
+        &mut self,
+        signal: &str,
+        decl: &SignalDecl,
+        ty: &str,
+        line: u32,
+        col: u32,
+    ) {
+        let Some((params, _)) = parse_fn_type(ty) else {
+            return;
+        };
+        if params.len() != decl.params.len() {
+            return;
+        }
+        for (i, got) in params.iter().enumerate() {
+            let expect = decl.param_types.get(i).cloned().unwrap_or_default();
+            if known(&expect) && known(got) && !self.accepts(&expect, got) {
+                self.fail(
+                    line,
+                    col,
+                    &format!("signal '{signal}' connect expects {expect}, handler takes {got}"),
+                );
+            }
+        }
     }
 
     fn check_preload(&mut self, e: &Expr) {
@@ -3826,10 +3920,14 @@ impl<'a> TypeChecker<'a> {
             .unwrap_or_default();
         let en_name = en.as_ref().map(|en| en.name.clone()).unwrap_or_default();
         let mut covered = HashSet::new();
+        let mut seen_lits = HashSet::new();
         let mut wild = false;
         let mut escaped = Vec::new();
         for arm in &mut stmt.arms {
             if arm.pat == Pat::Wildcard {
+                if wild {
+                    self.fail(arm.span.line, arm.span.col, "duplicate match arm '_'");
+                }
                 wild = true;
             } else if arm.pat == Pat::Variant && en.is_some() {
                 if !variants.iter().any(|v| v == &arm.name) {
@@ -3838,14 +3936,93 @@ impl<'a> TypeChecker<'a> {
                         arm.span.col,
                         &format!("enum {en_name} has no variant '{}'", arm.name),
                     );
-                } else {
-                    covered.insert(arm.name.clone());
+                } else if !covered.insert(arm.name.clone()) {
+                    self.fail(
+                        arm.span.line,
+                        arm.span.col,
+                        &format!("duplicate match arm '{}'", arm.name),
+                    );
+                }
+            } else if arm.pat != Pat::Variant {
+                let key = match arm.pat {
+                    Pat::Int => format!("int:{}", arm.number),
+                    Pat::Float => format!("float:{}", arm.text),
+                    Pat::String => format!("str:{}", arm.text),
+                    Pat::Bool => format!("bool:{}", arm.boolean_value),
+                    _ => String::new(),
+                };
+                if !key.is_empty() && !seen_lits.insert(key) {
+                    self.fail(arm.span.line, arm.span.col, "duplicate match arm");
                 }
             }
             self.scopes.push(HashMap::new());
-            for b in &arm.binds.clone() {
-                if !b.is_empty() {
-                    self.bind(b, "");
+            if arm.pat == Pat::Variant {
+                if let Some(en) = en.as_ref() {
+                    if let Some(variant) = en.variants.iter().find(|v| v.name == arm.name) {
+                        let named = arm.field_names.iter().any(|n| !n.is_empty());
+                        let whole_payload = !named && arm.binds.len() == 1 && variant.arity != 1;
+                        if !whole_payload && arm.binds.len() as i32 != variant.arity {
+                            self.fail(
+                                arm.span.line,
+                                arm.span.col,
+                                &format!(
+                                    "variant '{}' expected {} binding(s), got {}",
+                                    arm.name,
+                                    variant.arity,
+                                    arm.binds.len()
+                                ),
+                            );
+                        }
+                        if whole_payload {
+                            if let Some(b) = arm.binds.first() {
+                                if !b.is_empty() {
+                                    let ty = if variant.arity == 0 {
+                                        String::new()
+                                    } else {
+                                        "Array".into()
+                                    };
+                                    self.bind(b, &ty);
+                                }
+                            }
+                        } else {
+                            for (i, b) in arm.binds.iter().enumerate() {
+                                if b.is_empty() {
+                                    continue;
+                                }
+                                let ty = if let Some(field) =
+                                    arm.field_names.get(i).filter(|n| !n.is_empty())
+                                {
+                                    variant
+                                        .field_names
+                                        .iter()
+                                        .position(|n| n == field)
+                                        .and_then(|idx| variant.field_types.get(idx).cloned())
+                                        .unwrap_or_default()
+                                } else {
+                                    variant.field_types.get(i).cloned().unwrap_or_default()
+                                };
+                                self.bind(b, &ty);
+                            }
+                        }
+                    } else {
+                        for b in &arm.binds.clone() {
+                            if !b.is_empty() {
+                                self.bind(b, "");
+                            }
+                        }
+                    }
+                } else {
+                    for b in &arm.binds.clone() {
+                        if !b.is_empty() {
+                            self.bind(b, "");
+                        }
+                    }
+                }
+            } else {
+                for b in &arm.binds.clone() {
+                    if !b.is_empty() {
+                        self.bind(b, "");
+                    }
                 }
             }
             let arm_top = self.scopes.len();
@@ -3883,7 +4060,11 @@ impl<'a> TypeChecker<'a> {
             );
         }
         if func.extern_lib.is_empty() || func.extern_symbol.is_empty() {
-            self.fail(func.span.line, func.span.col, "ffi library and symbol are required");
+            self.fail(
+                func.span.line,
+                func.span.col,
+                "ffi library and symbol are required",
+            );
         }
         if !func.type_params.is_empty() {
             self.fail(
@@ -3893,7 +4074,11 @@ impl<'a> TypeChecker<'a> {
             );
         }
         if func.is_vararg {
-            self.fail(func.span.line, func.span.col, "ffi function cannot be vararg");
+            self.fail(
+                func.span.line,
+                func.span.col,
+                "ffi function cannot be vararg",
+            );
         }
         if func.throws_ex {
             self.fail(func.span.line, func.span.col, "ffi function cannot throw");
@@ -3957,9 +4142,9 @@ impl<'a> TypeChecker<'a> {
             return false;
         }
         stack.push(ty.to_string());
-        let ok = fields.iter().all(|field| {
-            ffi_direct(field) || self.ffi_aggregate(field, stack, allow_array)
-        });
+        let ok = fields
+            .iter()
+            .all(|field| ffi_direct(field) || self.ffi_aggregate(field, stack, allow_array));
         stack.pop();
         ok
     }
@@ -4185,7 +4370,9 @@ impl<'a> TypeChecker<'a> {
     /// Typechecking marks signal `await` on the body. Compile reads the stored
     /// declaration, so the marked body has to replace the copy taken earlier.
     fn same_fn(stored: &FnDecl, func: &FnDecl) -> bool {
-        stored.file == func.file && stored.span.offset == func.span.offset && stored.name == func.name
+        stored.file == func.file
+            && stored.span.offset == func.span.offset
+            && stored.name == func.name
     }
 
     fn store_checked_fn(&self, func: &FnDecl) {
@@ -4300,7 +4487,7 @@ fn ffi_callback_type(ty: &str) -> bool {
 }
 
 fn known(ty: &str) -> bool {
-    !ty.is_empty() && ty != "None" && ty != "Self" && ty != "Void"
+    !ty.is_empty() && ty != "None" && ty != "Self"
 }
 
 fn builtin_head(head: &str) -> bool {
@@ -4502,11 +4689,11 @@ fn encode_fn_type(params: &[String], ret: &str) -> String {
 }
 
 fn wrap_async(func: &FnDecl, inner: &str) -> String {
-    let t = if inner.is_empty() { "Void" } else { inner };
     if func.is_async {
+        let t = if inner.is_empty() { "Void" } else { inner };
         format!("Future[{t}]")
     } else {
-        t.to_string()
+        inner.to_string()
     }
 }
 

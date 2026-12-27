@@ -272,7 +272,7 @@ fn from_import(program: &Program, name: &str, path: &str) -> Option<Sig> {
 
 fn from_crate(crate_name: &str, name: &str, path: &str) -> Option<Sig> {
     for file in files_for_crate(crate_name, path) {
-        let Ok(text) = std::fs::read_to_string(&file) else {
+        let Some(text) = crate::buffers::read_text(&file.display().to_string()) else {
             continue;
         };
         let program = parse_quiet(&text, &file.display().to_string());

@@ -29,9 +29,9 @@ pub fn type_arg_list(ty: &str) -> Vec<String> {
         cur.clear();
     };
     for c in inner.chars() {
-        if c == '[' {
+        if c == '[' || c == '(' {
             depth += 1;
-        } else if c == ']' {
+        } else if c == ']' || c == ')' {
             depth -= 1;
         }
         if c == ',' && depth == 0 {

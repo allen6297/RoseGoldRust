@@ -68,6 +68,7 @@ pub struct Checker {
     pub static_methods: RefCell<IndexMap<String, IndexMap<String, FnRc>>>,
     pub type_signals: RefCell<IndexMap<String, IndexMap<String, i32>>>,
     pub signal_arity: RefCell<HashMap<String, i32>>,
+    pub signal_decls: RefCell<HashMap<String, SignalDecl>>,
     consts: RefCell<HashMap<String, i64>>,
     type_consts: RefCell<HashMap<String, HashMap<String, i64>>>,
     pub singletons: RefCell<HashSet<String>>,
@@ -182,6 +183,7 @@ impl Checker {
             static_methods: RefCell::new(IndexMap::new()),
             type_signals: RefCell::new(IndexMap::new()),
             signal_arity: RefCell::new(HashMap::new()),
+            signal_decls: RefCell::new(HashMap::new()),
             consts: RefCell::new(HashMap::new()),
             type_consts: RefCell::new(HashMap::new()),
             singletons: RefCell::new(HashSet::new()),
@@ -933,7 +935,7 @@ impl Checker {
     }
 
     fn ingest_project_script(&self, script: &Path) {
-        let Ok(text) = std::fs::read_to_string(script) else {
+        let Ok(text) = crate::overlay::read_to_string(script) else {
             return;
         };
         let (mut parsed, parse_diags) = parse_source(&text, &script.to_string_lossy());
@@ -1073,6 +1075,9 @@ impl Checker {
             self.signal_arity
                 .borrow_mut()
                 .insert(sig.name.clone(), sig.params.len() as i32);
+            self.signal_decls
+                .borrow_mut()
+                .insert(sig.name.clone(), sig.clone());
         }
         self.ingest_consts(&self.program.consts.clone(), &file);
         for m in &self.program.mods {
@@ -2034,7 +2039,7 @@ impl Checker {
             }
             if base.is_dir() {
                 for path in stdlib::list_rg_files(base) {
-                    if let Ok(text) = std::fs::read_to_string(&path) {
+                    if let Ok(text) = crate::overlay::read_to_string(&path) {
                         if file_has_mod(&text, &stem) {
                             add(&path, &mut out, &mut seen);
                         }
@@ -2056,7 +2061,7 @@ impl Checker {
             if stdlib::same_rg_file(&path, &self.file) {
                 continue;
             }
-            let Ok(text) = std::fs::read_to_string(&path) else {
+            let Ok(text) = crate::overlay::read_to_string(&path) else {
                 self.loading.borrow_mut().pop();
                 self.load_fail(&self.file.clone(), "cannot read module", 1, 1);
                 return;
@@ -2164,7 +2169,7 @@ impl Checker {
         self.loading.borrow_mut().push(name.clone());
         let m = Rc::new(RefCell::new(LoadedMod::default()));
         for path in &files {
-            let Ok(text) = std::fs::read_to_string(path) else {
+            let Ok(text) = crate::overlay::read_to_string(path) else {
                 self.loading.borrow_mut().pop();
                 self.load_fail(from_file, "cannot read module", line, col);
                 return;
@@ -2624,8 +2629,10 @@ impl Checker {
                     }
                 }
                 let methods = tr.methods.clone();
+                let tenv = types::type_env_from(&tr.type_params, &targs);
                 for m in methods {
-                    if self.lookup_method(&key, &m.name).1.is_none() {
+                    let found = self.lookup_method(&key, &m.name).1;
+                    let Some(found) = found else {
                         let line = if m.span.line > 0 {
                             m.span.line
                         } else {
@@ -2638,6 +2645,18 @@ impl Checker {
                                 m.name
                             ),
                             line,
+                            1,
+                        );
+                        continue;
+                    };
+                    if !trait_sig_matches(&m, &found, &tenv) {
+                        self.load_fail(
+                            &self.file.clone(),
+                            &format!(
+                                "method '{}' on {key} does not match trait '{trait_name}'",
+                                m.name
+                            ),
+                            found.span.line,
                             1,
                         );
                     }
@@ -2744,6 +2763,19 @@ impl Checker {
                             self.load_fail(
                                 &self.file.clone(),
                                 &format!("cannot override final method '{mname}'"),
+                                method.span.line,
+                                1,
+                            );
+                        }
+                        if !method.generated
+                            && !parent_m.generated
+                            && !override_sig_matches(&parent_m, method, self)
+                        {
+                            self.load_fail(
+                                &self.file.clone(),
+                                &format!(
+                                    "method '{mname}' on {name} does not match override of '{current}'"
+                                ),
                                 method.span.line,
                                 1,
                             );
@@ -3397,6 +3429,98 @@ fn widen_derived(func: &FnDecl, fields: &[String]) -> Option<FnDecl> {
         call.kids.push(lit);
     }
     Some(next)
+}
+
+fn norm_ret(ty: &str) -> String {
+    if ty.is_empty() {
+        "Void".into()
+    } else {
+        ty.to_string()
+    }
+}
+
+fn skip_self<'a>(params: &'a [String], types: &'a [String]) -> &'a [String] {
+    if params.first().map(String::as_str) == Some("self") {
+        types.get(1..).unwrap_or(&[])
+    } else {
+        types
+    }
+}
+
+fn trait_sig_matches(
+    trait_m: &TraitMethod,
+    impl_m: &FnDecl,
+    tenv: &HashMap<String, String>,
+) -> bool {
+    if !impl_m.type_params.is_empty() {
+        return false;
+    }
+    let expect_params: Vec<String> = skip_self(&trait_m.params, &trait_m.param_types)
+        .iter()
+        .map(|t| types::subst_type(t, tenv))
+        .collect();
+    let got_params = skip_self(&impl_m.params, &impl_m.param_types);
+    if expect_params.len() != got_params.len() {
+        return false;
+    }
+    for (expect, got) in expect_params.iter().zip(got_params.iter()) {
+        if !expect.is_empty() && !got.is_empty() && expect != got {
+            return false;
+        }
+    }
+    let expect_ret = norm_ret(&types::subst_type(&trait_m.return_type, tenv));
+    let got_ret = norm_ret(&impl_m.return_type);
+    if expect_ret != got_ret && !(trait_m.return_type.is_empty() && impl_m.return_type.is_empty()) {
+        return false;
+    }
+    trait_m.throws_ex == impl_m.throws_ex
+}
+
+fn class_is_ancestor(checker: &Checker, ancestor: &str, child: &str) -> bool {
+    let want = type_head(ancestor);
+    let mut cur = type_head(child);
+    if want.is_empty() || cur.is_empty() {
+        return false;
+    }
+    if want == cur {
+        return true;
+    }
+    let mut seen = HashSet::new();
+    while !cur.is_empty() && seen.insert(cur.clone()) {
+        let parent = checker
+            .class_parents
+            .borrow()
+            .get(&cur)
+            .cloned()
+            .unwrap_or_default();
+        if parent.is_empty() {
+            return false;
+        }
+        cur = type_head(&parent);
+        if cur == want {
+            return true;
+        }
+    }
+    false
+}
+
+fn override_sig_matches(parent: &FnDecl, child: &FnDecl, checker: &Checker) -> bool {
+    let expect_params = skip_self(&parent.params, &parent.param_types);
+    let got_params = skip_self(&child.params, &child.param_types);
+    if expect_params.len() != got_params.len() {
+        return false;
+    }
+    for (expect, got) in expect_params.iter().zip(got_params.iter()) {
+        if !expect.is_empty() && !got.is_empty() && expect != got {
+            return false;
+        }
+    }
+    let expect_ret = norm_ret(&parent.return_type);
+    let got_ret = norm_ret(&child.return_type);
+    if expect_ret != got_ret && !class_is_ancestor(checker, &expect_ret, &got_ret) {
+        return false;
+    }
+    parent.throws_ex == child.throws_ex
 }
 
 fn shape_of(c: &ClassDecl) -> StructDecl {

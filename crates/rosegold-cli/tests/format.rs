@@ -297,6 +297,11 @@ fn fmt_directory_check_and_write() {
         fmt_program(&[String::from("--check"), dir_s.clone()], &dir)
     );
     assert_eq!(0, fmt_program(&[dir_s.clone()], &dir));
+    assert_eq!(messy_src, fs::read_to_string(&messy).unwrap());
+    assert_eq!(
+        0,
+        fmt_program(&[String::from("--write"), dir_s.clone()], &dir)
+    );
     assert_eq!(expected, fs::read_to_string(&messy).unwrap());
     assert_eq!(0, fmt_program(&[String::from("--check"), dir_s], &dir));
     let _ = fs::remove_dir_all(&dir);

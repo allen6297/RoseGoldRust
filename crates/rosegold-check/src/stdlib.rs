@@ -440,10 +440,13 @@ pub fn export_index(from_file: &str) -> ExportIndex {
         .as_ref()
         .map(|r| generic(&weakly_canonical(r)))
         .unwrap_or_default();
+    let overlay = crate::overlay::is_active();
     let mut guard = INDEX.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((cached, idx)) = guard.as_ref() {
-        if cached == &key {
-            return idx.clone();
+    if !overlay {
+        if let Some((cached, idx)) = guard.as_ref() {
+            if cached == &key {
+                return idx.clone();
+            }
         }
     }
     let mut idx = ExportIndex::default();
@@ -457,7 +460,7 @@ pub fn export_index(from_file: &str) -> ExportIndex {
                 }
             }
             if let Some(file) = terralite_api_file(root, child) {
-                if let Ok(src) = std::fs::read_to_string(&file) {
+                if let Ok(src) = crate::overlay::read_to_string(&file) {
                     index_source(&src, child, &mut idx);
                 }
                 continue;
@@ -465,7 +468,9 @@ pub fn export_index(from_file: &str) -> ExportIndex {
             index_dir(&root.join(child), child, &mut idx);
         }
     }
-    *guard = Some((key, idx.clone()));
+    if !overlay {
+        *guard = Some((key, idx.clone()));
+    }
     idx
 }
 
@@ -479,23 +484,28 @@ fn project_export_index(from_file: &str) -> ExportIndex {
         return ExportIndex::default();
     };
     let key = generic(&weakly_canonical(&project.file));
+    let overlay = crate::overlay::is_active();
     let mut guard = PROJECT_INDEX.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((cached, idx)) = guard.as_ref() {
-        if cached == &key {
-            return idx.clone();
+    if !overlay {
+        if let Some((cached, idx)) = guard.as_ref() {
+            if cached == &key {
+                return idx.clone();
+            }
         }
     }
     let mut idx = ExportIndex::default();
     for (crate_name, mapped) in &project.modules {
         if mapped.is_file() {
-            if let Ok(src) = std::fs::read_to_string(mapped) {
+            if let Ok(src) = crate::overlay::read_to_string(mapped) {
                 index_source(&src, crate_name, &mut idx);
             }
         } else {
             index_dir(mapped, crate_name, &mut idx);
         }
     }
-    *guard = Some((key, idx.clone()));
+    if !overlay {
+        *guard = Some((key, idx.clone()));
+    }
     idx
 }
 
@@ -504,7 +514,7 @@ static PROJECT_INDEX: Mutex<Option<(String, ExportIndex)>> = Mutex::new(None);
 
 fn index_dir(dir: &Path, crate_name: &str, out: &mut ExportIndex) {
     for path in list_rg_files(dir) {
-        if let Ok(src) = std::fs::read_to_string(&path) {
+        if let Ok(src) = crate::overlay::read_to_string(&path) {
             index_source(&src, crate_name, out);
         }
     }
@@ -630,7 +640,7 @@ fn local_module_files(name: &str, from_file: &str) -> Vec<PathBuf> {
         }
         if base.is_dir() {
             for path in list_rg_files(base) {
-                if let Ok(text) = std::fs::read_to_string(&path) {
+                if let Ok(text) = crate::overlay::read_to_string(&path) {
                     if file_has_mod_named(&text, first) || file_has_mod_named(&text, name) {
                         push_local_file(&path, &mut files, &mut seen);
                     }
