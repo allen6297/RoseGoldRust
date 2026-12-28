@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 project(rosegold_godot C)
 
 add_library(rosegold_godot SHARED src/rosegold_language.c)
-target_include_directories(rosegold_godot PRIVATE include)
+target_include_directories(rosegold_godot PRIVATE include src)
 
 if(UNIX AND NOT APPLE)
     target_link_libraries(rosegold_godot PRIVATE dl)

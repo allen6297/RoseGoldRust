@@ -22,6 +22,7 @@
 #endif
 #endif
 #include "gdextension_interface.h"
+#include "rosegold_debug.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -238,6 +239,18 @@ static GDExtensionInterfaceCallableCustomGetUserData callable_custom_get_userdat
 static GDExtensionInterfaceMemAlloc mem_alloc;
 static GDExtensionInterfaceMemFree mem_free;
 static GDExtensionInterfacePrintError print_error_fn;
+static GDExtensionInterfacePrintScriptError print_script_error_fn;
+static RgDbgStack g_dbg;
+static int g_dbg_ready;
+static int g_dbg_breaking;
+static void dbg_enter(RunData *run, const char *method);
+static void dbg_leave(void);
+static void *dbg_stack_array(void);
+static int dbg_member_line(ScriptData *script, const char *name);
+static void dbg_register(void);
+static void dbg_unregister(void);
+static void *variant_from_rg(const RGValue *v);
+static int has_member(Member *items, int n, const char *name);
 static GDExtensionInterfaceVariantGetPtrUtilityFunction variant_get_ptr_utility;
 static GDExtensionPtrUtilityFunction print_utility;
 static GDExtensionInterfaceVariantSet variant_set;
@@ -2980,8 +2993,13 @@ static void virt_lang(GDExtensionClassInstancePtr inst, const GDExtensionConstTy
     } else if (strcmp(name, "_get_doc_comment_delimiters") == 0) {
         ret_empty_packed(ret);
     } else if (strcmp(name, "_get_public_functions") == 0 || strcmp(name, "_get_public_annotations") == 0
-            || strcmp(name, "_debug_get_current_stack_info") == 0 || strcmp(name, "_get_built_in_templates") == 0) {
+            || strcmp(name, "_get_built_in_templates") == 0) {
         ret_empty_array(ret);
+    } else if (strcmp(name, "_debug_get_current_stack_info") == 0) {
+        void *arr = dbg_stack_array();
+        to_array(ret, arr);
+        variant_destroy(arr);
+        vfree(arr);
     } else if (strcmp(name, "_lookup_code") == 0) {
         char *code = args != NULL && args[0] != NULL ? string_dup(args[0]) : strdup("");
         char *symbol = args != NULL && args[1] != NULL ? string_dup(args[1]) : strdup("");
@@ -2994,20 +3012,117 @@ static void virt_lang(GDExtensionClassInstancePtr inst, const GDExtensionConstTy
         char *code = args != NULL && args[0] != NULL ? string_dup(args[0]) : strdup("");
         ret_completion(ret, code != NULL ? code : "");
         free(code);
-    } else if (strcmp(name, "_get_public_constants") == 0 || strcmp(name, "_debug_get_stack_level_locals") == 0
-            || strcmp(name, "_debug_get_stack_level_members") == 0 || strcmp(name, "_debug_get_globals") == 0
+    } else if (strcmp(name, "_get_public_constants") == 0 || strcmp(name, "_debug_get_globals") == 0
             || strcmp(name, "_get_global_class_name") == 0) {
         ret_empty_dict(ret);
-    } else if (strcmp(name, "_find_function") == 0 || strcmp(name, "_debug_get_stack_level_count") == 0
-            || strcmp(name, "_debug_get_stack_level_line") == 0 || strcmp(name, "_profiling_get_accumulated_data") == 0
+    } else if (strcmp(name, "_debug_get_stack_level_locals") == 0) {
+        ret_empty_dict(ret);
+    } else if (strcmp(name, "_debug_get_stack_level_members") == 0) {
+        int level = 0;
+        const RgDbgFrame *frame;
+        RunData *run;
+        void *dstor = empty_builtin(GDEXTENSION_VARIANT_TYPE_DICTIONARY);
+        void *dict = variant_of_builtin(GDEXTENSION_VARIANT_TYPE_DICTIONARY, dstor);
+        void *names_s = empty_builtin(GDEXTENSION_VARIANT_TYPE_PACKED_STRING_ARRAY);
+        void *names = variant_of_builtin(GDEXTENSION_VARIANT_TYPE_PACKED_STRING_ARRAY, names_s);
+        void *vals_s = empty_builtin(GDEXTENSION_VARIANT_TYPE_ARRAY);
+        void *vals = variant_of_builtin(GDEXTENSION_VARIANT_TYPE_ARRAY, vals_s);
+        int i;
+        if (args != NULL && args[0] != NULL) {
+            level = (int) *(const int64_t *) args[0];
+        }
+        frame = rg_dbg_level(&g_dbg, level);
+        run = frame != NULL ? (RunData *) frame->run : NULL;
+        if (run != NULL && run->script != NULL && run->api.get != NULL) {
+            for (i = 0; i < run->script->nvars; i++) {
+                RGValue value;
+                void *boxed;
+                void *nm = var_string(run->script->vars[i].name);
+                memset(&value, 0, sizeof(value));
+                run->api.get(&run->self, run->script->vars[i].name, &value);
+                boxed = variant_from_rg(&value);
+                push_variant(names, nm);
+                push_variant(vals, boxed);
+                variant_destroy(nm);
+                vfree(nm);
+                variant_destroy(boxed);
+                vfree(boxed);
+            }
+        }
+        dict_put(dict, "members", names);
+        dict_put(dict, "values", vals);
+        to_dict(ret, dict);
+        variant_destroy(names);
+        vfree(names);
+        variant_destroy(vals);
+        vfree(vals);
+        variant_destroy(dict);
+        vfree(dict);
+        if (get_ptr_dtor(GDEXTENSION_VARIANT_TYPE_PACKED_STRING_ARRAY) != NULL) {
+            get_ptr_dtor(GDEXTENSION_VARIANT_TYPE_PACKED_STRING_ARRAY)(names_s);
+        }
+        if (get_ptr_dtor(GDEXTENSION_VARIANT_TYPE_ARRAY) != NULL) {
+            get_ptr_dtor(GDEXTENSION_VARIANT_TYPE_ARRAY)(vals_s);
+        }
+        if (get_ptr_dtor(GDEXTENSION_VARIANT_TYPE_DICTIONARY) != NULL) {
+            get_ptr_dtor(GDEXTENSION_VARIANT_TYPE_DICTIONARY)(dstor);
+        }
+        vfree(names_s);
+        vfree(vals_s);
+        vfree(dstor);
+    } else if (strcmp(name, "_find_function") == 0 || strcmp(name, "_profiling_get_accumulated_data") == 0
             || strcmp(name, "_profiling_get_frame_data") == 0 || strcmp(name, "_preferred_file_name_casing") == 0
             || strcmp(name, "_open_in_external_editor") == 0) {
         ret_int(ret, 0);
-    } else if (strcmp(name, "_make_function") == 0 || strcmp(name, "_debug_get_error") == 0
-            || strcmp(name, "_debug_get_stack_level_function") == 0 || strcmp(name, "_debug_get_stack_level_source") == 0
-            || strcmp(name, "_debug_parse_stack_level_expression") == 0 || strcmp(name, "_auto_indent_code") == 0
+    } else if (strcmp(name, "_debug_get_stack_level_count") == 0) {
+        ret_int(ret, g_dbg.n);
+    } else if (strcmp(name, "_debug_get_stack_level_line") == 0) {
+        int level = args != NULL && args[0] != NULL ? (int) *(const int64_t *) args[0] : 0;
+        const RgDbgFrame *frame = rg_dbg_level(&g_dbg, level);
+        ret_int(ret, frame != NULL ? frame->line : 0);
+    } else if (strcmp(name, "_make_function") == 0 || strcmp(name, "_auto_indent_code") == 0
             || strcmp(name, "_validate_path") == 0) {
         ret_string(ret, "");
+    } else if (strcmp(name, "_debug_get_error") == 0) {
+        ret_string(ret, g_dbg.error);
+    } else if (strcmp(name, "_debug_get_stack_level_function") == 0) {
+        int level = args != NULL && args[0] != NULL ? (int) *(const int64_t *) args[0] : 0;
+        const RgDbgFrame *frame = rg_dbg_level(&g_dbg, level);
+        ret_string(ret, frame != NULL ? frame->func : "");
+    } else if (strcmp(name, "_debug_get_stack_level_source") == 0) {
+        int level = args != NULL && args[0] != NULL ? (int) *(const int64_t *) args[0] : 0;
+        const RgDbgFrame *frame = rg_dbg_level(&g_dbg, level);
+        ret_string(ret, frame != NULL ? frame->file : "");
+    } else if (strcmp(name, "_debug_parse_stack_level_expression") == 0) {
+        int level = args != NULL && args[0] != NULL ? (int) *(const int64_t *) args[0] : 0;
+        char *expr = args != NULL && args[1] != NULL ? string_dup(args[1]) : strdup("");
+        const RgDbgFrame *frame = rg_dbg_level(&g_dbg, level);
+        RunData *run = frame != NULL ? (RunData *) frame->run : NULL;
+        if (run != NULL && run->script != NULL && expr != NULL
+                && has_member(run->script->vars, run->script->nvars, expr) && run->api.get != NULL) {
+            RGValue value;
+            void *boxed;
+            unsigned char text[16];
+            char *shown;
+            memset(&value, 0, sizeof(value));
+            run->api.get(&run->self, expr, &value);
+            boxed = variant_from_rg(&value);
+            memset(text, 0, sizeof(text));
+            variant_stringify(boxed, text);
+            shown = string_dup(text);
+            dtor_string(text);
+            ret_string(ret, shown != NULL ? shown : "");
+            free(shown);
+            variant_destroy(boxed);
+            vfree(boxed);
+        } else {
+            ret_string(ret, "");
+        }
+        free(expr);
+    } else if (strcmp(name, "_debug_get_stack_level_instance") == 0) {
+        int level = args != NULL && args[0] != NULL ? (int) *(const int64_t *) args[0] : 0;
+        const RgDbgFrame *frame = rg_dbg_level(&g_dbg, level);
+        ret_ptr(ret, frame != NULL ? frame->run : NULL);
     } else if (strcmp(name, "_is_control_flow_keyword") == 0) {
         char *word = args != NULL && args[0] != NULL ? string_dup(args[0]) : strdup("");
         ret_bool(ret, hi_flow(word != NULL ? word : "", word != NULL ? (int) strlen(word) : 0));
@@ -4450,7 +4565,9 @@ static void virt_script(GDExtensionClassInstancePtr inst, const GDExtensionConst
         GDExtensionObjectPtr owner = args != NULL && args[0] != NULL ? *(GDExtensionObjectPtr *) args[0] : NULL;
         ret_ptr(ret, make_placeholder(script, owner));
     } else if (strcmp(name, "_get_member_line") == 0) {
-        ret_int(ret, -1);
+        char *member = stringname_text(args);
+        ret_int(ret, dbg_member_line(script, member));
+        free(member);
     } else if (strcmp(name, "_has_property_default_value") == 0) {
         char *field = stringname_text(args);
         Member *var = NULL;
@@ -4549,6 +4666,14 @@ VIRT(KIND_LANG, _get_built_in_templates)
 VIRT(KIND_LANG, _debug_get_current_stack_info)
 VIRT(KIND_LANG, _debug_get_error)
 VIRT(KIND_LANG, _debug_get_stack_level_count)
+VIRT(KIND_LANG, _debug_get_stack_level_line)
+VIRT(KIND_LANG, _debug_get_stack_level_function)
+VIRT(KIND_LANG, _debug_get_stack_level_source)
+VIRT(KIND_LANG, _debug_get_stack_level_locals)
+VIRT(KIND_LANG, _debug_get_stack_level_members)
+VIRT(KIND_LANG, _debug_get_stack_level_instance)
+VIRT(KIND_LANG, _debug_get_globals)
+VIRT(KIND_LANG, _debug_parse_stack_level_expression)
 VIRT(KIND_LANG, _get_global_class_name)
 VIRT(KIND_LANG, _handles_global_class_type)
 VIRT(KIND_LANG, _is_control_flow_keyword)
@@ -4644,6 +4769,14 @@ static GDExtensionClassCallVirtual pick(int kind, const char *name) {
         if (strcmp(name, "_debug_get_current_stack_info") == 0) return virt_KIND_LANG__debug_get_current_stack_info;
         if (strcmp(name, "_debug_get_error") == 0) return virt_KIND_LANG__debug_get_error;
         if (strcmp(name, "_debug_get_stack_level_count") == 0) return virt_KIND_LANG__debug_get_stack_level_count;
+        if (strcmp(name, "_debug_get_stack_level_line") == 0) return virt_KIND_LANG__debug_get_stack_level_line;
+        if (strcmp(name, "_debug_get_stack_level_function") == 0) return virt_KIND_LANG__debug_get_stack_level_function;
+        if (strcmp(name, "_debug_get_stack_level_source") == 0) return virt_KIND_LANG__debug_get_stack_level_source;
+        if (strcmp(name, "_debug_get_stack_level_locals") == 0) return virt_KIND_LANG__debug_get_stack_level_locals;
+        if (strcmp(name, "_debug_get_stack_level_members") == 0) return virt_KIND_LANG__debug_get_stack_level_members;
+        if (strcmp(name, "_debug_get_stack_level_instance") == 0) return virt_KIND_LANG__debug_get_stack_level_instance;
+        if (strcmp(name, "_debug_get_globals") == 0) return virt_KIND_LANG__debug_get_globals;
+        if (strcmp(name, "_debug_parse_stack_level_expression") == 0) return virt_KIND_LANG__debug_parse_stack_level_expression;
         if (strcmp(name, "_get_global_class_name") == 0) return virt_KIND_LANG__get_global_class_name;
         if (strcmp(name, "_handles_global_class_type") == 0) return virt_KIND_LANG__handles_global_class_type;
         if (strcmp(name, "_profiling_get_accumulated_data") == 0) return virt_KIND_LANG__profiling_get_accumulated_data;
@@ -4732,7 +4865,11 @@ static GDExtensionClassCallVirtual get_virtual(void *userdata, GDExtensionConstS
         "_init", "_finish", "_frame", "_thread_enter", "_thread_exit",
         "_get_reserved_words", "_get_comment_delimiters", "_get_string_delimiters",
         "_get_public_functions", "_get_public_constants", "_get_public_annotations", "_get_built_in_templates",
-        "_debug_get_current_stack_info", "_debug_get_error", "_debug_get_stack_level_count", "_get_global_class_name", "_handles_global_class_type",
+        "_debug_get_current_stack_info", "_debug_get_error", "_debug_get_stack_level_count",
+        "_debug_get_stack_level_line", "_debug_get_stack_level_function", "_debug_get_stack_level_source",
+        "_debug_get_stack_level_locals", "_debug_get_stack_level_members", "_debug_get_stack_level_instance",
+        "_debug_get_globals", "_debug_parse_stack_level_expression",
+        "_get_global_class_name", "_handles_global_class_type",
         "_is_control_flow_keyword", "_supports_documentation", "_supports_builtin_mode", "_is_using_templates",
         "_has_named_classes", "_can_inherit_from_file", "_can_make_function", "_overrides_external_editor",
         "_complete_code", "_lookup_code", "_auto_indent_code", "_validate_path",
@@ -8036,9 +8173,427 @@ static void on_godot_prop(int64_t id, const char *name, RGValue *value, int32_t 
     vfree(prop);
 }
 
+static void *dbg_call(GDExtensionObjectPtr obj, const char *method, const void **args, int argc) {
+    void *self;
+    void *ret;
+    unsigned char sn[16];
+    GDExtensionCallError err;
+    if (obj == NULL) {
+        return NULL;
+    }
+    self = var_object(obj);
+    ret = vbuf();
+    sn_new(sn, method);
+    memset(&err, 0, sizeof(err));
+    variant_call(self, sn, (const GDExtensionConstVariantPtr *) args, argc, ret, &err);
+    sn_free(sn);
+    variant_destroy(self);
+    vfree(self);
+    if (err.error != 0) {
+        variant_destroy(ret);
+        vfree(ret);
+        return NULL;
+    }
+    return ret;
+}
+
+static GDExtensionObjectPtr dbg_engine(void) {
+    unsigned char sn[16];
+    GDExtensionObjectPtr dbg;
+    if (global_get_singleton == NULL) {
+        return NULL;
+    }
+    sn_new(sn, "EngineDebugger");
+    dbg = global_get_singleton(sn);
+    sn_free(sn);
+    return dbg;
+}
+
+static int dbg_active(void) {
+    GDExtensionObjectPtr dbg = dbg_engine();
+    void *ret;
+    uint8_t bit = 0;
+    if (dbg == NULL) {
+        return 0;
+    }
+    ret = dbg_call(dbg, "is_active", NULL, 0);
+    if (ret != NULL && variant_get_type(ret) == GDEXTENSION_VARIANT_TYPE_BOOL && to_bool != NULL) {
+        to_bool(&bit, ret);
+    }
+    if (ret != NULL) {
+        variant_destroy(ret);
+        vfree(ret);
+    }
+    return bit ? 1 : 0;
+}
+
+static int dbg_call_bool(GDExtensionObjectPtr obj, const char *method, const void **args, int argc) {
+    void *ret = dbg_call(obj, method, args, argc);
+    uint8_t bit = 0;
+    if (ret != NULL && variant_get_type(ret) == GDEXTENSION_VARIANT_TYPE_BOOL && to_bool != NULL) {
+        to_bool(&bit, ret);
+    }
+    if (ret != NULL) {
+        variant_destroy(ret);
+        vfree(ret);
+    }
+    return bit ? 1 : 0;
+}
+
+static int64_t dbg_call_int(GDExtensionObjectPtr obj, const char *method) {
+    void *ret = dbg_call(obj, method, NULL, 0);
+    int64_t n = 0;
+    if (ret != NULL && variant_get_type(ret) == GDEXTENSION_VARIANT_TYPE_INT && to_int != NULL) {
+        to_int(&n, ret);
+    }
+    if (ret != NULL) {
+        variant_destroy(ret);
+        vfree(ret);
+    }
+    return n;
+}
+
+static int dbg_member_line(ScriptData *script, const char *name) {
+    CompDecl decls[128];
+    int n = 0;
+    int i;
+    if (script == NULL || name == NULL || name[0] == 0) {
+        return -1;
+    }
+    if ((script->source == NULL || script->source[0] == 0) && script->path != NULL) {
+        script->source = read_text_file(script->path);
+    }
+    if (script->source == NULL) {
+        return -1;
+    }
+    scan_decls(script->source, (int) strlen(script->source), decls, &n, 128, 1);
+    for (i = 0; i < n; i++) {
+        if (strcmp(decls[i].name, name) == 0 && decls[i].line > 0) {
+            return decls[i].line;
+        }
+    }
+    return -1;
+}
+
+static int dbg_is_breakpoint(const char *path, int line) {
+    GDExtensionObjectPtr dbg = dbg_engine();
+    const void *args[2];
+    void *line_var;
+    void *src_var;
+    int hit = 0;
+    char *global;
+    if (dbg == NULL || path == NULL || line <= 0) {
+        return 0;
+    }
+    if (dbg_call_bool(dbg, "is_skipping_breakpoints", NULL, 0)) {
+        return 0;
+    }
+    line_var = var_int(line);
+    src_var = var_name(path);
+    args[0] = line_var;
+    args[1] = src_var;
+    hit = dbg_call_bool(dbg, "is_breakpoint", args, 2);
+    variant_destroy(src_var);
+    vfree(src_var);
+    if (!hit) {
+        global = globalize(path);
+        if (global != NULL && global[0] != 0 && strcmp(global, path) != 0) {
+            src_var = var_name(global);
+            args[1] = src_var;
+            hit = dbg_call_bool(dbg, "is_breakpoint", args, 2);
+            variant_destroy(src_var);
+            vfree(src_var);
+        }
+        free(global);
+    }
+    variant_destroy(line_var);
+    vfree(line_var);
+    return hit;
+}
+
+static void *dbg_stack_array(void) {
+    void *storage = empty_builtin(GDEXTENSION_VARIANT_TYPE_ARRAY);
+    void *arr = variant_of_builtin(GDEXTENSION_VARIANT_TYPE_ARRAY, storage);
+    GDExtensionPtrDestructor dtor = get_ptr_dtor(GDEXTENSION_VARIANT_TYPE_ARRAY);
+    int level;
+    for (level = 0; level < g_dbg.n; level++) {
+        const RgDbgFrame *frame = rg_dbg_level(&g_dbg, level);
+        void *dstor;
+        void *dict;
+        void *file;
+        void *func;
+        void *line;
+        if (frame == NULL) {
+            continue;
+        }
+        dstor = empty_builtin(GDEXTENSION_VARIANT_TYPE_DICTIONARY);
+        dict = variant_of_builtin(GDEXTENSION_VARIANT_TYPE_DICTIONARY, dstor);
+        file = var_string(frame->file);
+        func = var_string(frame->func);
+        line = var_int(frame->line);
+        dict_put(dict, "file", file);
+        dict_put(dict, "func", func);
+        dict_put(dict, "line", line);
+        push_variant(arr, dict);
+        variant_destroy(file);
+        vfree(file);
+        variant_destroy(func);
+        vfree(func);
+        variant_destroy(line);
+        vfree(line);
+        variant_destroy(dict);
+        vfree(dict);
+        if (get_ptr_dtor(GDEXTENSION_VARIANT_TYPE_DICTIONARY) != NULL) {
+            get_ptr_dtor(GDEXTENSION_VARIANT_TYPE_DICTIONARY)(dstor);
+        }
+        vfree(dstor);
+    }
+    if (dtor != NULL) {
+        dtor(storage);
+    }
+    vfree(storage);
+    return arr;
+}
+
+static void *dbg_members_array(RunData *run) {
+    void *storage = empty_builtin(GDEXTENSION_VARIANT_TYPE_ARRAY);
+    void *arr = variant_of_builtin(GDEXTENSION_VARIANT_TYPE_ARRAY, storage);
+    GDExtensionPtrDestructor dtor = get_ptr_dtor(GDEXTENSION_VARIANT_TYPE_ARRAY);
+    int i;
+    if (run != NULL && run->script != NULL && run->api.get != NULL) {
+        for (i = 0; i < run->script->nvars; i++) {
+            RGValue value;
+            void *boxed;
+            void *dstor;
+            void *dict;
+            void *name;
+            unsigned char text[16];
+            char *shown;
+            memset(&value, 0, sizeof(value));
+            run->api.get(&run->self, run->script->vars[i].name, &value);
+            boxed = variant_from_rg(&value);
+            memset(text, 0, sizeof(text));
+            variant_stringify(boxed, text);
+            shown = string_dup(text);
+            dtor_string(text);
+            dstor = empty_builtin(GDEXTENSION_VARIANT_TYPE_DICTIONARY);
+            dict = variant_of_builtin(GDEXTENSION_VARIANT_TYPE_DICTIONARY, dstor);
+            name = var_string(run->script->vars[i].name);
+            {
+                void *val = var_string(shown != NULL ? shown : "");
+                dict_put(dict, "name", name);
+                dict_put(dict, "value", val);
+                variant_destroy(val);
+                vfree(val);
+            }
+            push_variant(arr, dict);
+            variant_destroy(name);
+            vfree(name);
+            variant_destroy(dict);
+            vfree(dict);
+            if (get_ptr_dtor(GDEXTENSION_VARIANT_TYPE_DICTIONARY) != NULL) {
+                get_ptr_dtor(GDEXTENSION_VARIANT_TYPE_DICTIONARY)(dstor);
+            }
+            vfree(dstor);
+            variant_destroy(boxed);
+            vfree(boxed);
+            free(shown);
+        }
+    }
+    if (dtor != NULL) {
+        dtor(storage);
+    }
+    vfree(storage);
+    return arr;
+}
+
+static void dbg_send_state(const char *kind) {
+    GDExtensionObjectPtr dbg = dbg_engine();
+    void *storage;
+    void *arr;
+    void *msg;
+    void *err;
+    void *stack;
+    void *members;
+    const RgDbgFrame *top = rg_dbg_top(&g_dbg);
+    RunData *run = top != NULL ? (RunData *) top->run : NULL;
+    const void *args[2];
+    GDExtensionPtrDestructor dtor;
+    if (dbg == NULL || !dbg_active()) {
+        return;
+    }
+    storage = empty_builtin(GDEXTENSION_VARIANT_TYPE_ARRAY);
+    arr = variant_of_builtin(GDEXTENSION_VARIANT_TYPE_ARRAY, storage);
+    dtor = get_ptr_dtor(GDEXTENSION_VARIANT_TYPE_ARRAY);
+    err = var_string(g_dbg.error);
+    stack = dbg_stack_array();
+    members = dbg_members_array(run);
+    push_variant(arr, err);
+    push_variant(arr, stack);
+    push_variant(arr, members);
+    msg = var_string(kind != NULL ? kind : "rosegold:stack");
+    args[0] = msg;
+    args[1] = arr;
+    call_ok(dbg, "send_message", args, 2);
+    variant_destroy(msg);
+    vfree(msg);
+    variant_destroy(err);
+    vfree(err);
+    variant_destroy(stack);
+    vfree(stack);
+    variant_destroy(members);
+    vfree(members);
+    variant_destroy(arr);
+    vfree(arr);
+    if (dtor != NULL) {
+        dtor(storage);
+    }
+    vfree(storage);
+}
+
+static void dbg_break(int error_break) {
+    GDExtensionObjectPtr dbg = dbg_engine();
+    const void *args[3];
+    void *lang;
+    void *cont;
+    void *is_err;
+    if (dbg == NULL || g_language == NULL || !dbg_active() || g_dbg_breaking) {
+        return;
+    }
+    g_dbg_breaking = 1;
+    dbg_send_state(error_break ? "rosegold:error" : "rosegold:break");
+    lang = var_object(g_language);
+    cont = var_bool(1);
+    is_err = var_bool(error_break);
+    args[0] = lang;
+    args[1] = cont;
+    args[2] = is_err;
+    call_ok(dbg, "script_debug", args, 3);
+    variant_destroy(lang);
+    vfree(lang);
+    variant_destroy(cont);
+    vfree(cont);
+    variant_destroy(is_err);
+    vfree(is_err);
+    if (dbg_call_int(dbg, "get_lines_left") > 0) {
+        g_dbg.step = 1;
+    } else {
+        g_dbg.step = 0;
+    }
+    g_dbg_breaking = 0;
+}
+
+static void dbg_enter(RunData *run, const char *method) {
+    const char *path = "";
+    int line = 1;
+    if (!g_dbg_ready) {
+        rg_dbg_clear(&g_dbg);
+        g_dbg_ready = 1;
+    }
+    if (run != NULL && run->script != NULL) {
+        path = run->script->path != NULL ? run->script->path : "";
+        line = dbg_member_line(run->script, method);
+        if (line < 1) {
+            line = 1;
+        }
+    }
+    rg_dbg_push(&g_dbg, path, method != NULL ? method : "", line, run);
+    if (!dbg_active() || g_dbg_breaking) {
+        return;
+    }
+    if (g_dbg.step || dbg_is_breakpoint(path, line)) {
+        g_dbg.step = 0;
+        dbg_break(0);
+    }
+}
+
+static void dbg_leave(void) {
+    rg_dbg_pop(&g_dbg);
+}
+
+static void dbg_capture_call(void *userdata, const GDExtensionConstVariantPtr *args, GDExtensionInt argc, GDExtensionVariantPtr ret, GDExtensionCallError *err) {
+    char *message = NULL;
+    (void) userdata;
+    if (err != NULL) {
+        memset(err, 0, sizeof(*err));
+    }
+    if (ret != NULL) {
+        uint8_t yes = 1;
+        from_bool(ret, &yes);
+    }
+    if (args != NULL && argc > 0 && args[0] != NULL) {
+        unsigned char str[16];
+        memset(str, 0, sizeof(str));
+        if (to_string != NULL && variant_get_type((GDExtensionVariantPtr) args[0]) == GDEXTENSION_VARIANT_TYPE_STRING) {
+            to_string(str, (GDExtensionVariantPtr) args[0]);
+        } else {
+            variant_stringify((GDExtensionVariantPtr) args[0], str);
+        }
+        message = string_dup(str);
+        dtor_string(str);
+    }
+    if (message != NULL && (strcmp(message, "hello") == 0 || strcmp(message, "snapshot") == 0)) {
+        dbg_send_state("rosegold:stack");
+    } else if (message != NULL && strcmp(message, "step") == 0) {
+        g_dbg.step = 1;
+    }
+    free(message);
+}
+
+static void dbg_capture_free(void *userdata) {
+    (void) userdata;
+}
+
+static void dbg_register(void) {
+    GDExtensionObjectPtr dbg = dbg_engine();
+    GDExtensionCallableCustomInfo2 info;
+    unsigned char callable[40];
+    void *cv;
+    void *name;
+    const void *args[2];
+    if (dbg == NULL || callable_custom_create2 == NULL || from_callable == NULL) {
+        return;
+    }
+    memset(&info, 0, sizeof(info));
+    info.callable_userdata = &g_dbg;
+    info.token = g_library;
+    info.call_func = dbg_capture_call;
+    info.free_func = dbg_capture_free;
+    memset(callable, 0, sizeof(callable));
+    callable_custom_create2(callable, &info);
+    cv = vbuf();
+    from_callable(cv, callable);
+    if (dtor_callable != NULL) {
+        dtor_callable(callable);
+    }
+    name = var_name("rosegold");
+    args[0] = name;
+    args[1] = cv;
+    call_ok(dbg, "register_message_capture", args, 2);
+    variant_destroy(name);
+    vfree(name);
+    variant_destroy(cv);
+    vfree(cv);
+}
+
+static void dbg_unregister(void) {
+    GDExtensionObjectPtr dbg = dbg_engine();
+    void *name;
+    const void *args[1];
+    if (dbg == NULL) {
+        return;
+    }
+    name = var_name("rosegold");
+    args[0] = name;
+    call_ok(dbg, "unregister_message_capture", args, 1);
+    variant_destroy(name);
+    vfree(name);
+}
+
 static void report_script_error(const ScriptApi *api) {
     RGValue err;
     const char *msg;
+    const RgDbgFrame *top;
     if (api == NULL || api->failed == NULL || !api->failed()) {
         return;
     }
@@ -8047,8 +8602,16 @@ static void report_script_error(const ScriptApi *api) {
         api->clear_error(&err);
     }
     msg = err.kind == RG_STRING && err.p != NULL ? err.p : "RoseGold script error";
-    if (print_error_fn != NULL) {
+    rg_dbg_set_error(&g_dbg, msg);
+    top = rg_dbg_top(&g_dbg);
+    if (print_script_error_fn != NULL) {
+        print_script_error_fn(msg, top != NULL ? top->func : "rosegold",
+                top != NULL ? top->file : "rosegold", top != NULL ? top->line : 0, 1);
+    } else if (print_error_fn != NULL) {
         print_error_fn(msg, "rosegold", __FILE__, __LINE__, 1);
+    }
+    if (dbg_active()) {
+        dbg_break(1);
     }
 }
 
@@ -8073,8 +8636,10 @@ static GDExtensionBool inst_set(GDExtensionScriptInstanceDataPtr p, GDExtensionC
         return 0;
     }
     rg_from_variant(&rg, value, &run->api);
+    dbg_enter(run, field);
     run->api.set(&run->self, field, &rg);
     report_script_error(&run->api);
+    dbg_leave();
     free(field);
     return 1;
 }
@@ -8101,8 +8666,10 @@ static GDExtensionBool inst_get(GDExtensionScriptInstanceDataPtr p, GDExtensionC
         return 0;
     }
     g_api = &run->api;
+    dbg_enter(run, field);
     run->api.get(&run->self, field, &rg);
     boxed = variant_from_rg(&rg);
+    dbg_leave();
     memcpy(ret, boxed, 24);
     vfree(boxed);
     free(field);
@@ -8153,8 +8720,10 @@ static void inst_call(GDExtensionScriptInstanceDataPtr p, GDExtensionConstString
     }
     g_api = &run->api;
     memset(&out, 0, sizeof(out));
+    dbg_enter(run, name);
     run->api.call(&run->self, name, n > 0 ? stack : NULL, n, &out);
     report_script_error(&run->api);
+    dbg_leave();
     if (ret != NULL) {
         void *boxed = variant_from_rg(&out);
         variant_destroy(ret);
@@ -8352,8 +8921,10 @@ static void *virt_instance_create_impl(ScriptData *script, GDExtensionObjectPtr 
     run->library = script->library;
     lib_retain(run->library);
     g_api = &run->api;
+    dbg_enter(run, "_init");
     script->api.new_inst(id, &run->self);
     report_script_error(&run->api);
+    dbg_leave();
     enable_virtuals(script, owner);
     if (script->nsignals > 0) {
         int i;
@@ -9458,6 +10029,9 @@ static void initialize(void *userdata, GDExtensionInitializationLevel level) {
     call_ok(loader_singleton, "add_resource_format_saver", args, 1);
     variant_destroy(loader_var);
     vfree(loader_var);
+    rg_dbg_clear(&g_dbg);
+    g_dbg_ready = 1;
+    dbg_register();
 }
 
 /* construct_object3 returns a RefCounted with refcount 1 that the caller owns.
@@ -9505,6 +10079,8 @@ static void deinitialize(void *userdata, GDExtensionInitializationLevel level) {
     if (level != GDEXTENSION_INITIALIZATION_SCENE) {
         return;
     }
+    dbg_unregister();
+    rg_dbg_clear(&g_dbg);
     free_callables();
     val_shutdown();
     {
@@ -9628,6 +10204,7 @@ RG_EXPORT GDExtensionBool rosegold_library_init(GDExtensionInterfaceGetProcAddre
     mem_alloc = (GDExtensionInterfaceMemAlloc) load_proc("mem_alloc");
     mem_free = (GDExtensionInterfaceMemFree) load_proc("mem_free");
     print_error_fn = (GDExtensionInterfacePrintError) load_proc("print_error");
+    print_script_error_fn = (GDExtensionInterfacePrintScriptError) load_proc("print_script_error");
     variant_get_ptr_utility = (GDExtensionInterfaceVariantGetPtrUtilityFunction) load_proc("variant_get_ptr_utility_function");
     variant_set = (GDExtensionInterfaceVariantSet) load_proc("variant_set");
     classdb_get_class_tag = (GDExtensionInterfaceClassdbGetClassTag) load_proc("classdb_get_class_tag");

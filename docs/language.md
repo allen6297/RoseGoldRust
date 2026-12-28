@@ -956,7 +956,7 @@ The LLVM backend lowers the in-repo `tests/pass` suite, the `examples/` programs
 
 ### `rg godot`
 
-Builds the Godot 4 GDExtension host (`godot/src/rosegold_language.c`) and lowers a `.rg` script to a shared library the host loads. `--run` starts Godot on the demo project when `godot` is on `PATH` or `GODOT` points at the editor. See [`godot/README.md`](../godot/README.md).
+Builds the Godot 4 GDExtension host (`godot/src/rosegold_language.c`) and lowers a `.rg` script to a shared library the host loads. `--run` starts Godot on the demo project when `godot` is on `PATH` or `GODOT` points at the editor. The editor plugin, debugger, and Asset Library addon are in [`godot/addons/rosegold`](../godot/addons/rosegold). See [`godot/README.md`](../godot/README.md).
 
 ### `rg ide`
 

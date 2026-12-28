@@ -207,7 +207,16 @@ fn godot_program(args: &[String], cwd: &Path) -> i32 {
     }
     let host = if let Some(project) = godot_project_dir(&file) {
         match install_godot_host(&project.join("bin")) {
-            Ok(path) => path,
+            Ok(path) => {
+                let addon = project.join("addons").join("rosegold");
+                if addon.join("plugin.cfg").is_file() {
+                    if let Err(err) = install_godot_host(&addon.join("bin")) {
+                        eprintln!("{err}");
+                        return 1;
+                    }
+                }
+                path
+            }
             Err(err) => {
                 eprintln!("{err}");
                 return 1;

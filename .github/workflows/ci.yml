@@ -124,6 +124,17 @@ jobs:
           fi
           test -f "$HOST"
           test -f "$LIB"
+          test -f "godot/demo/addons/rosegold/bin/$(basename "$HOST")"
+          DBG="${RUNNER_TEMP:-/tmp}/rosegold_debug_test"
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            DBG="${DBG}.exe"
+          fi
+          clang -std=c11 -Wall -Wextra -Werror -I godot/src -o "$DBG" godot/src/rosegold_debug_test.c
+          "$DBG"
+          if [ "${RUNNER_OS}" != "Windows" ]; then
+            python3 scripts/package_godot_addon.py --out "${RUNNER_TEMP:-/tmp}/rg-godot-addon" --smoke
+            python3 scripts/test_package_godot_addon.py
+          fi
           if [ "${RUNNER_OS}" = "Windows" ]; then
             clang -std=c11 -Wall -Wextra -Werror -shared -I godot/include -o "$HOST.check" godot/src/rosegold_language.c
           else

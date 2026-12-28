@@ -9,6 +9,10 @@
 godot/demo/.godot/*
 !godot/demo/.godot/extension_list.cfg
 godot/demo/bin/
+godot/addons/rosegold/bin/
+godot/demo/addons/rosegold/bin/
+*.uid
+scripts/__pycache__/
 
 # Build / native artifacts
 *.o

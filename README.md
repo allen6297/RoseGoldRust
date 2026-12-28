@@ -63,7 +63,7 @@ godot --path godot/demo
 
 The in-repo demo attaches `godot/demo/player.rg` to a `Node2D`. Play the scene to move the node along `x`. `godot/demo/face.rg` is a second script that extends `Control`. `rg llvm --godot` is the lower-level form of the same script-library build.
 
-The `.gdextension` file lists Linux, Windows, and macOS host libraries (`.so`, `.dll`, `.dylib`). CI builds the host on Ubuntu and Windows. A full editor plugin, debugger, and packaged Asset Library addon are listed as remaining work in [`docs/rust-toolchain-plan.md`](docs/rust-toolchain-plan.md). Details: [`godot/README.md`](godot/README.md).
+The `.gdextension` file lists Linux, Windows, and macOS host libraries (`.so`, `.dll`, `.dylib`). CI builds the host on Ubuntu and Windows. The editor plugin, method-entry debugger, and Asset Library addon live in [`godot/addons/rosegold`](godot/addons/rosegold). Package the addon with `python scripts/package_godot_addon.py --smoke`. Details: [`godot/README.md`](godot/README.md).
 
 ## FFI: C and Lua
 
@@ -247,7 +247,7 @@ The VS Code / Cursor extension in [`vscode/`](vscode/) provides highlighting and
 | `builtin/std` | Standard library, including `std` (`UUID`) and TerraLite APIs |
 | `builtin/godot` | Generated Godot engine stubs |
 | `native/` | C runtime and vendored Lua 5.4.7 linked by `rg llvm --link` / `--run` |
-| `godot/` | Godot 4 GDExtension host and `godot/demo` project |
+| `godot/` | Godot 4 GDExtension host, `godot/addons/rosegold` editor addon, and `godot/demo` project |
 | `examples/` | In-repo samples (`project.json`, `hello.rg`, `examples/ffi`) |
 | `tests/pass`, `tests/fail` | In-repo conformance suite (`cargo test --workspace`, `rg test tests`) |
 | `vscode/` | VS Code / Cursor extension |

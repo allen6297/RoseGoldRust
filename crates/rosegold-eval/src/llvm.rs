@@ -4154,6 +4154,18 @@ fn host_stamp(src: &Path, clang: &Path, compiler: Option<&Path>) -> String {
             }
         }
     }
+    if let Some(dir) = src.parent() {
+        let header = dir.join("rosegold_debug.h");
+        mix(&mut hash, header.to_string_lossy().as_bytes());
+        if let Ok(meta) = fs::metadata(&header) {
+            mix(&mut hash, &meta.len().to_le_bytes());
+            if let Ok(modified) = meta.modified() {
+                if let Ok(dur) = modified.duration_since(std::time::UNIX_EPOCH) {
+                    mix(&mut hash, &dur.as_millis().to_le_bytes());
+                }
+            }
+        }
+    }
     mix(&mut hash, clang.to_string_lossy().as_bytes());
     if let Some(compiler) = compiler {
         mix(&mut hash, compiler.to_string_lossy().as_bytes());
