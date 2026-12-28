@@ -53,7 +53,7 @@ The same `std.html` crate runs on `rg run`, `rg test`, and `rg llvm --run`.
 
 ## Run a program in a browser
 
-`rg web` typechecks a program, bundles its `.rg` files with the WebAssembly interpreter, and writes one HTML file. Open that file in a browser. The page runs the program and shows `print` output. Files the program writes, including HTML pages, appear under the output.
+`rg web` typechecks a program, bundles its `.rg` files with the WebAssembly interpreter, and writes one HTML file. Open that file in a browser. The page runs the program and shows `print` output. Files the program writes, including HTML pages, appear under the output. HTML previews run in a sandboxed iframe with scripts disabled.
 
 ```bash
 rustup target add wasm32-unknown-unknown

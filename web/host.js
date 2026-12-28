@@ -50,6 +50,7 @@ export function renderResult(result, stdoutEl, filesEl) {
     item.appendChild(title);
     if (file.path.endsWith(".html") || file.path.endsWith(".htm")) {
       const frame = document.createElement("iframe");
+      frame.setAttribute("sandbox", "");
       frame.srcdoc = file.content;
       frame.title = file.path;
       item.appendChild(frame);
