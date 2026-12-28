@@ -4,6 +4,7 @@
  * d0-d3. Other platforms keep the first-argument sret trampolines.
  */
 
+#include <stddef.h>
 #include <stdint.h>
 
 #if defined(__aarch64__)
