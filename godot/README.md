@@ -31,3 +31,21 @@ godot --path godot/demo
 ```
 
 The main scene attaches `player.rg` to a `Node2D`. Play the scene to move the node along `x`. Reloading a script shells out to `rg` (`ROSEGOLD_RG`, or the compiler path baked in when the host was built).
+
+## Editor plugin, debugger, and Asset Library addon
+
+The installable addon is `godot/addons/rosegold`. The demo project already vendors a copy at `godot/demo/addons/rosegold` and enables it in `project.godot`.
+
+1. Build the host and demo script with `rg godot godot/demo/player.rg`. That command also copies the host library into `godot/demo/addons/rosegold/bin`.
+2. Open `godot/demo/project.godot` in Godot 4.4+.
+3. Enable **RoseGold** under Project Settings → Plugins if it is not already enabled.
+4. Use the RoseGold dock to check, build, and format `.rg` scripts. Set `ROSEGOLD_RG` when `rg` is not on `PATH`.
+5. Play the scene from the editor. The Debugger panel gets a **RoseGold** tab. Breakpoints fire when a script method starts. The tab shows the call stack, script members, and the last script error.
+
+Package an Asset Library zip:
+
+```bash
+python scripts/package_godot_addon.py --build --smoke
+```
+
+The archive root contains `addons/rosegold/plugin.cfg`. Copy that `addons/` folder into another Godot project, drop the host library into `addons/rosegold/bin`, and enable the plugin.

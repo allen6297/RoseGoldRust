@@ -102,7 +102,16 @@ fn godot_demo_builds_shared_library_and_exports_entry() {
     let demo = root.join("godot").join("demo");
     assert!(demo.join("project.godot").is_file());
     assert!(demo.join("player.rg").is_file());
-    assert!(demo.join("rosegold.gdextension").is_file());
+    assert!(demo
+        .join("addons")
+        .join("rosegold")
+        .join("rosegold.gdextension")
+        .is_file());
+    assert!(demo
+        .join("addons")
+        .join("rosegold")
+        .join("plugin.cfg")
+        .is_file());
 
     let dir = std::env::temp_dir().join(format!("rg-godot-demo-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -135,6 +144,16 @@ fn godot_demo_builds_shared_library_and_exports_entry() {
         installed.is_file(),
         "rg godot did not install {}\nstdout={stdout}",
         installed.display()
+    );
+    let addon_host = demo
+        .join("addons")
+        .join("rosegold")
+        .join("bin")
+        .join(host_library_name());
+    assert!(
+        addon_host.is_file(),
+        "rg godot did not install {}\nstdout={stdout}",
+        addon_host.display()
     );
     assert!(
         entry_symbol_present(&installed),
@@ -320,6 +339,94 @@ int main(int argc, char **argv) {
         String::from_utf8_lossy(&ran.stdout).contains("survived"),
         "stdout={}",
         String::from_utf8_lossy(&ran.stdout)
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn addon_files() -> [&'static str; 7] {
+    [
+        "plugin.cfg",
+        "plugin.gd",
+        "dock.gd",
+        "debugger_plugin.gd",
+        "debugger_tab.gd",
+        "rosegold.gdextension",
+        "README.md",
+    ]
+}
+
+#[test]
+fn godot_editor_addon_matches_demo_copy() {
+    let root = repo_root();
+    let canonical = root.join("godot").join("addons").join("rosegold");
+    let demo = root
+        .join("godot")
+        .join("demo")
+        .join("addons")
+        .join("rosegold");
+    for name in addon_files() {
+        let left = canonical.join(name);
+        let right = demo.join(name);
+        assert!(left.is_file(), "missing {}", left.display());
+        assert!(right.is_file(), "missing {}", right.display());
+        assert_eq!(
+            fs::read_to_string(&left).unwrap(),
+            fs::read_to_string(&right).unwrap(),
+            "{name} differs between godot/addons and the demo copy"
+        );
+    }
+    let cfg = fs::read_to_string(canonical.join("plugin.cfg")).unwrap();
+    for key in ["name=", "description=", "author=", "version=", "script="] {
+        assert!(cfg.contains(key), "plugin.cfg missing {key}");
+    }
+    let plugin = fs::read_to_string(canonical.join("plugin.gd")).unwrap();
+    assert!(plugin.contains("extends EditorPlugin"));
+    let debugger = fs::read_to_string(canonical.join("debugger_plugin.gd")).unwrap();
+    assert!(debugger.contains("extends EditorDebuggerPlugin"));
+}
+
+#[test]
+fn godot_debugger_stack_unit_test() {
+    if !clang_available() {
+        eprintln!("skipping godot_debugger_stack_unit_test: clang not on PATH");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("rg-godot-debug-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let exe = dir.join(if cfg!(windows) {
+        "rosegold_debug_test.exe"
+    } else {
+        "rosegold_debug_test"
+    });
+    let compiled = Command::new("clang")
+        .arg("-std=c11")
+        .arg("-Wall")
+        .arg("-Wextra")
+        .arg("-Werror")
+        .arg("-I")
+        .arg(repo_root().join("godot").join("src"))
+        .arg("-o")
+        .arg(&exe)
+        .arg(
+            repo_root()
+                .join("godot")
+                .join("src")
+                .join("rosegold_debug_test.c"),
+        )
+        .output()
+        .expect("spawn clang debug test");
+    assert!(
+        compiled.status.success(),
+        "debug stack test compile failed:\n{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let ran = Command::new(&exe).output().expect("run debug stack test");
+    assert!(
+        ran.status.success(),
+        "debug stack test failed:\n{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
     );
     let _ = fs::remove_dir_all(&dir);
 }

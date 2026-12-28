@@ -16,7 +16,7 @@ Shipped and covered by the in-repo suite, CI, or both:
 | `rg repl` | Persistent session, multiline input, `:help` / `:reset` / `:type` / `:quit` |
 | `rg fmt` | `--check` is enforced in CI over `builtin/`, `tests/pass/`, `examples/`, and `godot/demo/`. A file or directory is rewritten only with `--write` |
 | `rg ide` + VS Code | JSON service (`ping`, `check`, `hover`, `complete`, `goto`, `signature`, `usages`, `rename`, `format`, `inlays`, `tests`, `code_actions`). Protocol offsets and columns are UTF-16. Check, hover, usages, rename, and from-import completion read unsaved open buffers. Format uses the `rosegold-syntax` formatter. Extension in `vscode/` |
-| Godot 4 | GDExtension host in `godot/`, demo `godot/demo/player.rg`, `rg godot` |
+| Godot 4 | GDExtension host in `godot/`, editor addon in `godot/addons/rosegold`, demo `godot/demo/player.rg`, `rg godot` |
 | Releases | Tagged `v*` builds publish Linux (`x86_64-unknown-linux-gnu`), Windows (`x86_64-pc-windows-msvc`), and macOS (`aarch64-apple-darwin`, `x86_64-apple-darwin`) archives with `SHA256SUMS.txt` |
 | CI | Ubuntu and Windows: `cargo check`, `cargo test`, `rg fmt --check`, CLI examples, LLVM conformance, and the Godot host build |
 
@@ -136,7 +136,7 @@ The CLI binary is `rg` from `crates/rosegold-cli`. Commands: `check`, `run`, `re
 
 `ide` is a line-delimited JSON service on stdin. Methods: `ping`, `check`, `hover`, `complete`, `goto`, `signature`, `usages`, `rename`, `format`, `inlays`, `tests`, `code_actions`. Editor offsets, columns, and ranges are UTF-16 code units. Requests may include unsaved open buffers; check, hover, usages, rename, and from-import completion read those buffers. Format uses the same `rosegold-syntax` formatter as `rg fmt`. The VS Code extension in `vscode/` talks to `rg ide`.
 
-The Godot host is `godot/src/rosegold_language.c`. It compiles against the in-tree `godot/include/gdextension_interface.h`. `rg godot godot/demo/player.rg` builds the host and the demo script libraries. `rg godot --run` starts Godot when the editor is on `PATH` or `GODOT` is set. See `godot/README.md`.
+The Godot host is `godot/src/rosegold_language.c`. It compiles against the in-tree `godot/include/gdextension_interface.h`. `rg godot godot/demo/player.rg` builds the host and the demo script libraries. `rg godot --run` starts Godot when the editor is on `PATH` or `GODOT` is set. The editor plugin, debugger, and Asset Library layout live in `godot/addons/rosegold`. See `godot/README.md`.
 
 Tagged releases ship `rg` / `rg.exe` with `builtin/` and `native/`. Keep those directories next to the binary. Local dry-run packaging: `python scripts/package_release.py --smoke` after `cargo build --release -p rosegold-cli`.
 
@@ -177,4 +177,4 @@ TerraLite loads RoseGold through the Rust interpreter (`rosegold-eval::Session`)
 These items are still open. They are not required for the current `rg run` / `rg test` / `rg llvm --run` / `rg godot` workflows on Linux, Windows, and macOS.
 
 - **Tree-walk fallback.** A function with no bytecode path still walks the AST. The pass suite and examples currently lower, including FFI; a new construct can still miss an opcode until compile/VM/LLVM catch up.
-- **Godot editor product.** The GDExtension host loads a compiled script library and the demo runs. A full editor plugin, debugger, and packaged Asset Library addon are not in this repository.
+- **Godot editor product.** The Asset Library addon, editor dock, and method-entry debugger are in `godot/addons/rosegold`. Breakpoints fire when a script method starts. Line-by-line stepping inside a method still needs per-statement debug hooks in the compiled script library.
