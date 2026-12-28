@@ -3365,6 +3365,7 @@ pub fn link_and_run(
             .arg(ll.display().to_string())
             .arg(runtime.display().to_string());
         add_ffi_link_inputs(&mut cmd, &native, checker_uses_ffi(checker));
+        add_macos_ui_link(&mut cmd, &native);
         if cfg!(windows) {
             cmd.args([
                 "-luser32",
@@ -3559,6 +3560,7 @@ pub fn link_godot(checker: &Checker, output: Option<&Path>, cwd: &Path) -> Nativ
             .arg(native.join("runtime.c").display().to_string())
             .arg(host.display().to_string());
         add_ffi_link_inputs(&mut cmd, &native, checker_uses_ffi(checker));
+        add_macos_ui_link(&mut cmd, &native);
         if !cfg!(windows) {
             cmd.arg("-fPIC");
         }
@@ -3689,6 +3691,27 @@ fn add_unix_dl(cmd: &mut Command) {
     }
 }
 
+fn add_macos_ui_link(cmd: &mut Command, native: &Path) {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let source = native.join("host_cocoa.m");
+    cmd.arg("-fobjc-arc")
+        .arg("-x")
+        .arg("objective-c")
+        .arg(source.display().to_string())
+        .arg("-x")
+        .arg("none")
+        .args([
+            "-framework",
+            "AppKit",
+            "-framework",
+            "Foundation",
+            "-framework",
+            "CoreGraphics",
+        ]);
+}
+
 fn checker_uses_ffi(checker: &Checker) -> bool {
     let is_extern = |func: &FnRc| func.is_extern();
     if checker.fns.borrow().values().any(is_extern) {
@@ -3736,6 +3759,8 @@ fn godot_stamp(ir: &str, native: &Path, clang: &Path, ffi: bool) -> String {
     for name in [
         "runtime.c",
         "host_ui.c",
+        "host_cocoa.m",
+        "host_cocoa.h",
         "host_img.c",
         "stb_image.h",
         "host_godot.c",
@@ -4357,6 +4382,8 @@ fn link_stamp(ir: &str, test: bool, native: &Path, clang: &Path, ffi: bool) -> S
     for name in [
         "runtime.c",
         "host_ui.c",
+        "host_cocoa.m",
+        "host_cocoa.h",
         "host_img.c",
         "stb_image.h",
         "host_rest.c",
@@ -4486,6 +4513,8 @@ fn resolve_native_dir(cwd: &Path) -> PathBuf {
 fn is_native_dir(dir: &Path) -> bool {
     dir.join("runtime.c").is_file()
         && dir.join("host_ui.c").is_file()
+        && dir.join("host_cocoa.m").is_file()
+        && dir.join("host_cocoa.h").is_file()
         && dir.join("host_img.c").is_file()
         && dir.join("rg_value.h").is_file()
 }

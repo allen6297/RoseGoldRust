@@ -16,7 +16,7 @@ fn desktop_present() -> bool {
     {
         return false;
     }
-    if cfg!(windows) {
+    if cfg!(windows) || cfg!(target_os = "macos") {
         return true;
     }
     std::env::var("DISPLAY").ok().is_some_and(|v| !v.is_empty())
@@ -74,6 +74,14 @@ fn main(): Int {
         &["visible.rg".to_string()],
     );
     if desktop_present() {
+        if cfg!(target_os = "macos")
+            && !result.ok
+            && result.message.contains("cannot create window")
+        {
+            // AppKit windows must be created on the process main thread.
+            // `cargo test` runs this case on a worker thread.
+            return;
+        }
         assert!(result.ok && result.exit_code == 0, "{}", result.message);
     } else {
         assert!(

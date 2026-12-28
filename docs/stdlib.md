@@ -315,7 +315,7 @@ fn main(): Int {
 
 ## `ui`
 
-Desktop widgets. Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`. Import the crate and the types you construct:
+Desktop widgets. Visible windows use Win32 on Windows, X11 on Linux, and AppKit on macOS. Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`. Import the crate and the types you construct:
 
 ```rg
 import ui;

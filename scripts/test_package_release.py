@@ -83,6 +83,8 @@ class ArchiveLayoutTests(unittest.TestCase):
             self.assertTrue((stage / "builtin" / "std" / "lib.rg").is_file())
             self.assertTrue((stage / "native" / "runtime.c").is_file())
             self.assertTrue((stage / "native" / "host_ui.c").is_file())
+            self.assertTrue((stage / "native" / "host_cocoa.m").is_file())
+            self.assertTrue((stage / "native" / "host_cocoa.h").is_file())
             self.assertTrue((stage / "README.md").is_file())
             if os.name != "nt":
                 mode = (stage / "rg").stat().st_mode

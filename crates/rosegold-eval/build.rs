@@ -18,6 +18,27 @@ fn main() {
     let dir = Path::new(&out_dir);
     fs::write(dir.join("ffi_cb.rs"), generate()).expect("write ffi_cb.rs");
     fs::write(dir.join("ffi_call.rs"), generate_calls()).expect("write ffi_call.rs");
+    compile_macos_ui();
+}
+
+fn compile_macos_ui() {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+        return;
+    }
+    let manifest = env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+    let native = Path::new(&manifest).join("../../native");
+    let source = native.join("host_cocoa.m");
+    let header = native.join("host_cocoa.h");
+    println!("cargo:rerun-if-changed={}", source.display());
+    println!("cargo:rerun-if-changed={}", header.display());
+    cc::Build::new()
+        .file(&source)
+        .include(&native)
+        .flag("-fobjc-arc")
+        .compile("rg_cocoa");
+    println!("cargo:rustc-link-lib=framework=AppKit");
+    println!("cargo:rustc-link-lib=framework=Foundation");
+    println!("cargo:rustc-link-lib=framework=CoreGraphics");
 }
 
 fn generate() -> String {
