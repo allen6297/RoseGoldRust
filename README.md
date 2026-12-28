@@ -63,7 +63,7 @@ godot --path godot/demo
 
 The in-repo demo attaches `godot/demo/player.rg` to a `Node2D`. Play the scene to move the node along `x`. `godot/demo/face.rg` is a second script that extends `Control`. `rg llvm --godot` is the lower-level form of the same script-library build.
 
-The `.gdextension` file lists Linux, Windows, and macOS host libraries (`.so`, `.dll`, `.dylib`). CI builds the host on Ubuntu and Windows. The editor plugin, method-entry debugger, and Asset Library addon live in [`godot/addons/rosegold`](godot/addons/rosegold). Package the addon with `python scripts/package_godot_addon.py --smoke`. Details: [`godot/README.md`](godot/README.md).
+The `.gdextension` file lists Linux, Windows, and macOS host libraries (`.so`, `.dll`, `.dylib`). CI builds the host on Ubuntu, Windows, and macOS. The editor plugin, method-entry debugger, and Asset Library addon live in [`godot/addons/rosegold`](godot/addons/rosegold). Package the addon with `python scripts/package_godot_addon.py --smoke`. Details: [`godot/README.md`](godot/README.md).
 
 ## FFI: C and Lua
 
