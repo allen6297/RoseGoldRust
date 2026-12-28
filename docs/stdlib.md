@@ -186,20 +186,39 @@ import io;
 fn main(): Int {
     try io.write_text("note.txt", "hi");
     checks.eq_string(try io.read_text("note.txt"), "hi");
+    try io.mkdir("notes");
+    try io.copy("note.txt", "notes/note.txt");
+    try io.write_bytes("notes/blob.bin", [104, 105]);
+    checks.that(try io.read_bytes("notes/blob.bin") == [104, 105]);
+    io.remove("notes/blob.bin");
+    io.remove("notes/note.txt");
+    io.remove("notes");
     io.remove("note.txt");
     return 0;
 }
 ```
 
+Binary data uses `Array[Int]`. Each element is one byte in `0 .. 255`. The language has no separate byte type; `Int` is the existing integer type. `write_bytes` throws `io.write_bytes byte out of range` when a value is outside that range.
+
+`list_dir` returns the names in a directory, sorted, without `.` or `..`. `mkdir` creates the directory and any missing parents. `copy` copies one file and creates missing destination parents. `rename` renames or moves a file or directory and creates missing destination parents. Those operations use the same sandbox as the text APIs, including both paths of a copy or rename.
+
+`rg web` runs against an in-memory virtual filesystem, not the browser user's disk. The same `io` calls work on that virtual filesystem. The page lists written files as text, so binary contents may not display as raw bytes.
+
 | Name | Role |
 | --- | --- |
 | `exists(path)` | True when the path exists |
-| `remove(path)` | Delete a file. False when it was already missing |
+| `remove(path)` | Delete a file or empty directory. False when it was already missing |
 | `read_text(path) throws` | Whole file as a string |
 | `read_lines(path) throws` | Lines without terminators. Empty file is `[]` |
 | `write_text(path, content) throws` | Create parent directories and write |
 | `write_lines(path, lines) throws` | Join with `\n` and write |
 | `append_text(path, content) throws` | Read existing text when present, then write |
+| `list_dir(path) throws` | Sorted names in a directory |
+| `mkdir(path) throws` | Create a directory and missing parents |
+| `copy(src, dst) throws` | Copy one file |
+| `rename(src, dst) throws` | Rename or move a file or directory |
+| `read_bytes(path) throws` | Whole file as `Array[Int]` bytes |
+| `write_bytes(path, bytes) throws` | Write `Array[Int]` bytes |
 
 ## `path`
 

@@ -2194,11 +2194,11 @@ impl<'a> TypeChecker<'a> {
                 _ => miss(self),
             },
             "__io" => match name {
-                "write_text" => {
+                "write_text" | "copy" | "rename" | "write_bytes" => {
                     self.check_arity(&label, 2, n, line, col);
                     self.require_try(true, name, line, col);
                 }
-                "read_text" | "read_lines" => {
+                "read_text" | "read_lines" | "list_dir" | "mkdir" | "read_bytes" => {
                     self.check_arity(&label, 1, n, line, col);
                     self.require_try(true, name, line, col);
                 }
@@ -4938,7 +4938,8 @@ fn host_return(module: &str, name: &str) -> String {
         "__io" => match name {
             "exists" | "remove" => "Bool".into(),
             "read_text" => "String".into(),
-            "read_lines" => "Array[String]".into(),
+            "read_lines" | "list_dir" => "Array[String]".into(),
+            "read_bytes" => "Array[Int]".into(),
             _ => "Void".into(),
         },
         "__uuid" => {

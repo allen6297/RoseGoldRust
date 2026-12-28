@@ -1711,7 +1711,17 @@ fn is_host_call(module: &str, name: &str) -> bool {
         "__path" => matches!(name, "join" | "parent" | "stem"),
         "__io" => matches!(
             name,
-            "exists" | "remove" | "read_text" | "read_lines" | "write_text"
+            "exists"
+                | "remove"
+                | "read_text"
+                | "read_lines"
+                | "write_text"
+                | "list_dir"
+                | "mkdir"
+                | "copy"
+                | "rename"
+                | "read_bytes"
+                | "write_bytes"
         ),
         "__json" => matches!(name, "parse" | "valid" | "stringify"),
         "__regex" => matches!(

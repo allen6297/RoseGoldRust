@@ -39,3 +39,27 @@ fn append_text(path: String, content: String) throws {
     }
     try write_text(path, prev + content);
 }
+
+fn list_dir(path: String) throws: Array[String] {
+    return try __io.list_dir(path);
+}
+
+fn mkdir(path: String) throws {
+    try __io.mkdir(path);
+}
+
+fn copy(src: String, dst: String) throws {
+    try __io.copy(src, dst);
+}
+
+fn rename(src: String, dst: String) throws {
+    try __io.rename(src, dst);
+}
+
+fn read_bytes(path: String) throws: Array[Int] {
+    return try __io.read_bytes(path);
+}
+
+fn write_bytes(path: String, bytes: Array[Int]) throws {
+    try __io.write_bytes(path, bytes);
+}

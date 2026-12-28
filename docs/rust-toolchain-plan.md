@@ -118,7 +118,7 @@ Host calls go through the interpreter host modules `checks`, `process`, `__math`
 | `math` | `abs`, `sign`, `min`, `max`, `clamp`, `gcd`, `pow`, and the rest of the numeric helpers |
 | `str` | `contains`, `starts_with`, `ends_with`, `length`, `repeat`, `upper`, `lower`, `trim`, `slice`, `split`, `replace`, `find` |
 | `collections` | `contains`, `index_of`, `count`, `sum`, `min`, `max`, `join`, `reversed` |
-| `io` | sandboxed `exists`, `remove`, `read_text`, `read_lines`, `write_text` |
+| `io` | sandboxed `exists`, `remove`, `read_text`, `read_lines`, `write_text`, `list_dir`, `mkdir`, `copy`, `rename`, `read_bytes`, `write_bytes` |
 | `path` | `join`, `parent`, `stem` |
 | `json` | `parse`, `stringify`, `valid` |
 | `regex` | `valid`, `is_match`, `find`, `find_match`, `captures`, `findall`, `replace`, `split` |

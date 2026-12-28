@@ -5027,6 +5027,166 @@ impl Interp {
                     )),
                 }
             }
+            "list_dir" => {
+                if args.len() != 1 {
+                    return Err(self.runtime("io.list_dir takes 1 argument", line, col));
+                }
+                let path =
+                    self.sandbox_path(&need_string(self, args, 0, "__io.list_dir", line, col)?, line, col)?;
+                match list_dir_names(&path) {
+                    Ok(names) => Ok(Value::array(
+                        names.into_iter().map(Value::String).collect(),
+                    )),
+                    Err(_) => Err(self.io_throw(
+                        &format!("cannot list '{}'", generic_path(&path)),
+                        line,
+                        col,
+                    )),
+                }
+            }
+            "mkdir" => {
+                if args.len() != 1 {
+                    return Err(self.runtime("io.mkdir takes 1 argument", line, col));
+                }
+                let path =
+                    self.sandbox_path(&need_string(self, args, 0, "__io.mkdir", line, col)?, line, col)?;
+                let made = if rosegold_check::vfs_active() {
+                    rosegold_check::vfs_mkdir(&path)
+                } else if path.is_file() {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::AlreadyExists,
+                        "file exists",
+                    ))
+                } else {
+                    fs::create_dir_all(&path)
+                };
+                match made {
+                    Ok(()) => Ok(Value::Void),
+                    Err(_) => Err(self.io_throw(
+                        &format!("cannot mkdir '{}'", generic_path(&path)),
+                        line,
+                        col,
+                    )),
+                }
+            }
+            "copy" => {
+                if args.len() != 2 {
+                    return Err(self.runtime("io.copy takes 2 arguments", line, col));
+                }
+                let src =
+                    self.sandbox_path(&need_string(self, args, 0, "__io.copy", line, col)?, line, col)?;
+                let dst =
+                    self.sandbox_path(&need_string(self, args, 1, "__io.copy", line, col)?, line, col)?;
+                let copied = if rosegold_check::vfs_active() {
+                    rosegold_check::vfs_copy(&src, &dst)
+                } else {
+                    copy_sandboxed_file(&src, &dst)
+                };
+                match copied {
+                    Ok(()) => Ok(Value::Void),
+                    Err(_) => Err(self.io_throw(
+                        &format!(
+                            "cannot copy '{}' to '{}'",
+                            generic_path(&src),
+                            generic_path(&dst)
+                        ),
+                        line,
+                        col,
+                    )),
+                }
+            }
+            "rename" => {
+                if args.len() != 2 {
+                    return Err(self.runtime("io.rename takes 2 arguments", line, col));
+                }
+                let src = self.sandbox_path(
+                    &need_string(self, args, 0, "__io.rename", line, col)?,
+                    line,
+                    col,
+                )?;
+                let dst = self.sandbox_path(
+                    &need_string(self, args, 1, "__io.rename", line, col)?,
+                    line,
+                    col,
+                )?;
+                let moved = if rosegold_check::vfs_active() {
+                    rosegold_check::vfs_rename(&src, &dst)
+                } else {
+                    rename_sandboxed_path(&src, &dst)
+                };
+                match moved {
+                    Ok(()) => Ok(Value::Void),
+                    Err(_) => Err(self.io_throw(
+                        &format!(
+                            "cannot rename '{}' to '{}'",
+                            generic_path(&src),
+                            generic_path(&dst)
+                        ),
+                        line,
+                        col,
+                    )),
+                }
+            }
+            "read_bytes" => {
+                if args.len() != 1 {
+                    return Err(self.runtime("io.read_bytes takes 1 argument", line, col));
+                }
+                let path = self.sandbox_path(
+                    &need_string(self, args, 0, "__io.read_bytes", line, col)?,
+                    line,
+                    col,
+                )?;
+                let bytes = if rosegold_check::vfs_active() {
+                    rosegold_check::vfs_read_bytes(&path)
+                } else {
+                    fs::read(&path)
+                };
+                match bytes {
+                    Ok(bytes) => Ok(Value::array(
+                        bytes.into_iter().map(|b| Value::Int(b as i64)).collect(),
+                    )),
+                    Err(_) => Err(self.io_throw(
+                        &format!("cannot read '{}'", generic_path(&path)),
+                        line,
+                        col,
+                    )),
+                }
+            }
+            "write_bytes" => {
+                if args.len() != 2 {
+                    return Err(self.runtime("io.write_bytes takes 2 arguments", line, col));
+                }
+                let bytes = bytes_from_value(self, &args[1], line, col)?;
+                let path = self.sandbox_path(
+                    &need_string(self, args, 0, "__io.write_bytes", line, col)?,
+                    line,
+                    col,
+                )?;
+                if !rosegold_check::vfs_active() {
+                    if let Some(parent) = path.parent() {
+                        if !parent.as_os_str().is_empty() && fs::create_dir_all(parent).is_err() {
+                            return Err(self.io_throw(
+                                &format!("cannot write '{}'", generic_path(&path)),
+                                line,
+                                col,
+                            ));
+                        }
+                    }
+                }
+                let wrote = if rosegold_check::vfs_active() {
+                    rosegold_check::vfs_write_bytes(&path, &bytes)
+                } else {
+                    fs::write(&path, bytes)
+                };
+                match wrote {
+                    Ok(()) => Ok(Value::Void),
+                    Err(_) => Err(self.io_throw(
+                        &format!("cannot write '{}'", generic_path(&path)),
+                        line,
+                        col,
+                    )),
+                }
+            }
             _ => Err(self.runtime(&format!("unknown function __io.{name}"), line, col)),
         }
     }
@@ -6561,6 +6721,69 @@ fn remove_path(path: &Path) -> bool {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
         Err(_) => fs::remove_dir(path).is_ok(),
     }
+}
+
+fn list_dir_names(path: &Path) -> std::io::Result<Vec<String>> {
+    if rosegold_check::vfs_active() {
+        return rosegold_check::vfs_list_dir(path);
+    }
+    if !path.is_dir() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "not a directory",
+        ));
+    }
+    let mut names = Vec::new();
+    for entry in fs::read_dir(path)? {
+        names.push(entry?.file_name().to_string_lossy().into_owned());
+    }
+    names.sort();
+    Ok(names)
+}
+
+fn copy_sandboxed_file(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if src.is_dir() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "is a directory",
+        ));
+    }
+    if let Some(parent) = dst.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    fs::copy(src, dst)?;
+    Ok(())
+}
+
+fn rename_sandboxed_path(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if let Some(parent) = dst.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    if dst.is_file() && src != dst {
+        let _ = fs::remove_file(dst);
+    }
+    fs::rename(src, dst)
+}
+
+fn bytes_from_value(ip: &Interp, value: &Value, line: u32, col: u32) -> Result<Vec<u8>, Halt> {
+    let Value::Array(items) = value else {
+        return Err(ip.runtime("io.write_bytes expects Array[Int]", line, col));
+    };
+    let mut out = Vec::new();
+    for item in items.borrow().iter() {
+        let Value::Int(n) = item else {
+            return Err(ip.runtime("io.write_bytes expects Array[Int]", line, col));
+        };
+        if *n < 0 || *n > 255 {
+            return Err(ip.io_throw("io.write_bytes byte out of range", line, col));
+        }
+        out.push(*n as u8);
+    }
+    Ok(out)
 }
 
 fn generic_path(path: &Path) -> String {
