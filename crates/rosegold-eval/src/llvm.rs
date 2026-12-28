@@ -28,6 +28,8 @@ declare void @rg_set_int(ptr, i64)
 declare void @rg_set_float(ptr, double)
 declare void @rg_set_string(ptr, ptr)
 declare void @rg_copy(ptr, ptr)
+declare void @rg_drop(ptr)
+declare void @rg_zero(ptr, i32)
 declare void @rg_print(ptr, i32)
 declare i64 @rg_to_exit(ptr)
 declare i32 @rg_truthy(ptr)
@@ -416,13 +418,13 @@ fn emit_mode(checker: &Checker, test: bool, godot: bool) -> String {
         ir.push_str("  call void @rg_set_argv(i32 %argc, ptr %argv)\n");
         emit_ffi_init(&mut ir, checker, &mut strings);
         ir.push_str("  %ret = alloca %RGValue\n");
-        ir.push_str("  call void @rg_set_void(ptr %ret)\n");
+        ir.push_str("  call void @rg_zero(ptr %ret, i32 1)\n");
         if need_init {
             ir.push_str("  call void @rg_init_methods()\n");
         }
         if is_async(checker, "main") {
             ir.push_str("  %fut = alloca %RGValue\n");
-            ir.push_str("  call void @rg_set_void(ptr %fut)\n");
+            ir.push_str("  call void @rg_zero(ptr %fut, i32 1)\n");
             ir.push_str("  call void @rg_spawn(ptr %fut, ptr @rg_fn_main, ptr null, i32 0)\n");
             ir.push_str("  call void @rg_await(ptr %ret, ptr %fut)\n");
         } else {
@@ -468,6 +470,7 @@ fn emit_fn(
     ir.push_str("entry:\n");
     ir.push_str(&format!("  %regs = alloca [{nregs} x %RGValue]\n"));
     attach_dbg(ir, dbg, sp, src_line, 1);
+    ir.push_str(&format!("  call void @rg_zero(ptr %regs, i32 {nregs})\n"));
     let copy = ncopy.max(0).min(nregs as i32);
     for i in 0..copy {
         ir.push_str(&format!(
@@ -486,6 +489,7 @@ fn emit_fn(
             let msg = deprecated_text(&func.name);
             let id = intern(strings, &msg);
             ir.push_str("  %depwarn = alloca %RGValue\n");
+            ir.push_str("  call void @rg_zero(ptr %depwarn, i32 1)\n");
             ir.push_str(&format!(
                 "  call void @rg_set_string(ptr %depwarn, ptr @str{id})\n"
             ));
@@ -545,6 +549,7 @@ fn emit_fn(
     if !terminated {
         ir.push_str("  call void @rg_set_void(ptr %out)\n");
         attach_dbg(ir, dbg, sp, src_line, 1);
+        emit_drop_regs(ir, nregs, &mut tmp);
         ir.push_str("  ret void\n");
         attach_dbg(ir, dbg, sp, src_line, 1);
     }
@@ -1049,11 +1054,13 @@ fn emit_inst(
         Op::Ret => {
             let src = slot(ir, nregs, inst.a, tmp);
             ir.push_str(&format!("  call void @rg_copy(ptr %out, ptr {src})\n"));
+            emit_drop_regs(ir, nregs, tmp);
             ir.push_str("  ret void\n");
             true
         }
         Op::RetVoid => {
             ir.push_str("  call void @rg_set_void(ptr %out)\n");
+            emit_drop_regs(ir, nregs, tmp);
             ir.push_str("  ret void\n");
             true
         }
@@ -1156,6 +1163,17 @@ fn emit_throw_edge(
     true
 }
 
+fn emit_drop_regs(ir: &mut String, nregs: usize, tmp: &mut i32) {
+    for i in 0..nregs {
+        let id = *tmp;
+        *tmp += 1;
+        ir.push_str(&format!(
+            "  %d{id} = getelementptr inbounds [{nregs} x %RGValue], ptr %regs, i32 0, i32 {i}\n"
+        ));
+        ir.push_str(&format!("  call void @rg_drop(ptr %d{id})\n"));
+    }
+}
+
 fn emit_catch_pads(
     ir: &mut String,
     func: &BcFn,
@@ -1179,6 +1197,7 @@ fn emit_catch_pads(
     }
     if propagate {
         ir.push_str("propagate:\n");
+        emit_drop_regs(ir, nregs, tmp);
         ir.push_str("  ret void\n");
         attach_dbg(ir, dbg, sp, src_line, 1);
     }
@@ -2078,12 +2097,12 @@ fn emit_test_main(
     ir.push_str("  call void @rg_set_argv(i32 %argc, ptr %argv)\n");
     emit_ffi_init(ir, checker, strings);
     ir.push_str("  %ret = alloca %RGValue\n  %err = alloca %RGValue\n  %failed = alloca i32\n");
-    ir.push_str("  call void @rg_set_void(ptr %ret)\n  store i32 0, ptr %failed\n");
+    ir.push_str("  call void @rg_zero(ptr %ret, i32 1)\n  call void @rg_zero(ptr %err, i32 1)\n  store i32 0, ptr %failed\n");
     if need_init {
         ir.push_str("  call void @rg_init_methods()\n");
     }
     if any_async {
-        ir.push_str("  %fut = alloca %RGValue\n  call void @rg_set_void(ptr %fut)\n");
+        ir.push_str("  %fut = alloca %RGValue\n  call void @rg_zero(ptr %fut, i32 1)\n");
     }
     for (i, name) in tests.iter().enumerate() {
         let sid = intern(strings, name);
@@ -3101,6 +3120,10 @@ fn emit_godot_struct(
         "  {slots} = alloca [{} x %RGValue]\n",
         fields.len()
     ));
+    ir.push_str(&format!(
+        "  call void @rg_zero(ptr {slots}, i32 {})\n",
+        fields.len()
+    ));
     let defaults = checker
         .field_defaults
         .borrow()
@@ -3123,6 +3146,13 @@ fn emit_godot_struct(
         "  call void @rg_struct(ptr {dest}, ptr @str{type_id}, ptr {slots}, i32 {}, ptr {field_ptr}, i32 {is_data})\n",
         fields.len()
     ));
+    for i in 0..fields.len() {
+        ir.push_str(&format!(
+            "  %gd{slots_n}_{i} = getelementptr inbounds [{} x %RGValue], ptr {slots}, i32 0, i32 {i}\n",
+            fields.len()
+        ));
+        ir.push_str(&format!("  call void @rg_drop(ptr %gd{slots_n}_{i})\n"));
+    }
 }
 
 fn struct_lit_field<'a>(lit: Option<&'a Expr>, field: &str) -> Option<&'a Expr> {

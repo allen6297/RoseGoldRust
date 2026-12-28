@@ -17,6 +17,9 @@ fn main(): Int {
     checks.eq(math.sqrt(9.0), 3.0);
     checks.eq(math.powf(2.0, 3.0), 8.0);
     checks.eq(math.to_int(3.9), 3);
+    checks.eq(math.to_int(-3.9), -3);
+    checks.eq(math.to_int(100000000000000000000.0), 9223372036854775807);
+    checks.eq(math.to_int(-100000000000000000000.0), math.int_min());
     checks.eq(math.to_float(3), 3.0);
     checks.eq(math.floor(3.9), 3.0);
     checks.eq(math.ceil(3.1), 4.0);

@@ -88,6 +88,7 @@ typedef struct ScriptApi {
     uint32_t (*fn_hash)(const RGValue *v);
     void (*get)(RGValue *self, const char *field, RGValue *dest);
     void (*set)(RGValue *self, const char *field, const RGValue *value);
+    void (*drop)(RGValue *v);
     void (*set_signal)(RGGodotSignalFn fn);
     void (*set_slots)(RGSlotGet get, RGSlotPut put, RGSlotDel del);
     void (*slot_put)(int64_t id, void *ptr);
@@ -264,9 +265,10 @@ static GDExtensionObjectPtr g_language;
 static GDExtensionObjectPtr g_loader;
 static GDObjectInstanceID g_language_id;
 static GDObjectInstanceID g_loader_id;
-static GDObjectInstanceID g_script_ids[64];
-static ScriptData *g_script_data[64];
+static GDObjectInstanceID *g_script_ids;
+static ScriptData **g_script_data;
 static int g_nscript_ids;
+static int g_script_cap;
 static GDExtensionObjectPtr g_saver;
 static GDObjectInstanceID g_saver_id;
 static Slot *g_slots;
@@ -4588,7 +4590,12 @@ static void virt_script(GDExtensionClassInstancePtr inst, const GDExtensionConst
         }
         if (var != NULL && var->exported && (var->has_number || (var->init != NULL && var->init[0] != 0))) {
             void *value = member_default(var);
-            memcpy(ret, value, 24);
+            if (variant_new_copy != NULL) {
+                variant_new_copy(ret, value);
+            } else {
+                variant_nil(ret);
+            }
+            variant_destroy(value);
             vfree(value);
         } else {
             variant_nil(ret);
@@ -4936,10 +4943,25 @@ static GDExtensionObjectPtr create_script_obj(void *userdata, GDExtensionBool no
     obj = make_object("ScriptExtension", "RoseGoldScript", KIND_SCRIPT, data, notify);
     data->godot = obj;
     g_last_script = data;
-    if (obj != NULL && object_get_id != NULL && g_nscript_ids < 64) {
-        g_script_ids[g_nscript_ids] = object_get_id(obj);
-        g_script_data[g_nscript_ids] = data;
-        g_nscript_ids++;
+    if (obj != NULL && object_get_id != NULL) {
+        if (g_nscript_ids >= g_script_cap) {
+            int cap = g_script_cap < 64 ? 64 : g_script_cap * 2;
+            GDObjectInstanceID *ids = (GDObjectInstanceID *) realloc(g_script_ids, (size_t) cap * sizeof(GDObjectInstanceID));
+            ScriptData **items = (ScriptData **) realloc(g_script_data, (size_t) cap * sizeof(ScriptData *));
+            if (ids != NULL && items != NULL) {
+                g_script_ids = ids;
+                g_script_data = items;
+                g_script_cap = cap;
+            } else {
+                free(ids);
+                free(items);
+            }
+        }
+        if (g_nscript_ids < g_script_cap) {
+            g_script_ids[g_nscript_ids] = object_get_id(obj);
+            g_script_data[g_nscript_ids] = data;
+            g_nscript_ids++;
+        }
     }
     return obj;
 }
@@ -5052,15 +5074,30 @@ typedef struct ResData {
     GDObjectInstanceID id;
 } ResData;
 
-static ResData *g_res[256];
-static GDObjectInstanceID g_res_ids[256];
+static ResData **g_res;
+static GDObjectInstanceID *g_res_ids;
 static int g_nres;
-static GDObjectInstanceID g_owned_ids[256];
+static int g_res_cap;
+static GDObjectInstanceID *g_owned_ids;
 static int g_nowned;
+static int g_owned_cap;
 
 static void res_track(ResData *res, GDExtensionObjectPtr obj) {
-    if (res == NULL || obj == NULL || object_get_id == NULL || g_nres >= 256) {
+    if (res == NULL || obj == NULL || object_get_id == NULL) {
         return;
+    }
+    if (g_nres >= g_res_cap) {
+        int cap = g_res_cap < 256 ? 256 : g_res_cap * 2;
+        ResData **items = (ResData **) realloc(g_res, (size_t) cap * sizeof(ResData *));
+        GDObjectInstanceID *ids = (GDObjectInstanceID *) realloc(g_res_ids, (size_t) cap * sizeof(GDObjectInstanceID));
+        if (items == NULL || ids == NULL) {
+            free(items);
+            free(ids);
+            return;
+        }
+        g_res = items;
+        g_res_ids = ids;
+        g_res_cap = cap;
     }
     res->id = object_get_id(obj);
     g_res_ids[g_nres] = res->id;
@@ -7908,11 +7945,20 @@ static void own_returned_object(void *ret) {
     vfree(ok);
     variant_destroy(self);
     vfree(self);
-    if (err.error != 0 || object_get_id == NULL || g_nowned >= 256) {
+    if (err.error != 0 || object_get_id == NULL) {
         return;
     }
     id = (int64_t) object_get_id(obj);
     if (id != 0) {
+        if (g_nowned >= g_owned_cap) {
+            int cap = g_owned_cap < 256 ? 256 : g_owned_cap * 2;
+            GDObjectInstanceID *ids = (GDObjectInstanceID *) realloc(g_owned_ids, (size_t) cap * sizeof(GDObjectInstanceID));
+            if (ids == NULL) {
+                return;
+            }
+            g_owned_ids = ids;
+            g_owned_cap = cap;
+        }
         g_owned_ids[g_nowned++] = id;
     }
 }
@@ -8621,6 +8667,7 @@ static GDExtensionBool inst_set(GDExtensionScriptInstanceDataPtr p, GDExtensionC
     unsigned char str[16];
     char *field;
     RGValue rg;
+    memset(&rg, 0, sizeof(rg));
     if (run == NULL || run->library == NULL || run->api.set == NULL) {
         return 0;
     }
@@ -8640,6 +8687,9 @@ static GDExtensionBool inst_set(GDExtensionScriptInstanceDataPtr p, GDExtensionC
     run->api.set(&run->self, field, &rg);
     report_script_error(&run->api);
     dbg_leave();
+    if (run->api.drop != NULL) {
+        run->api.drop(&rg);
+    }
     free(field);
     return 1;
 }
@@ -8651,6 +8701,7 @@ static GDExtensionBool inst_get(GDExtensionScriptInstanceDataPtr p, GDExtensionC
     char *field;
     RGValue rg;
     void *boxed;
+    memset(&rg, 0, sizeof(rg));
     if (run == NULL || run->library == NULL || run->api.get == NULL) {
         return 0;
     }
@@ -8670,8 +8721,16 @@ static GDExtensionBool inst_get(GDExtensionScriptInstanceDataPtr p, GDExtensionC
     run->api.get(&run->self, field, &rg);
     boxed = variant_from_rg(&rg);
     dbg_leave();
-    memcpy(ret, boxed, 24);
+    if (variant_new_copy != NULL) {
+        variant_new_copy(ret, boxed);
+    } else {
+        variant_nil(ret);
+    }
+    variant_destroy(boxed);
     vfree(boxed);
+    if (run->api.drop != NULL) {
+        run->api.drop(&rg);
+    }
     free(field);
     return 1;
 }
@@ -8685,6 +8744,8 @@ static void inst_call(GDExtensionScriptInstanceDataPtr p, GDExtensionConstString
     RGValue out;
     int n;
     int i;
+    memset(stack, 0, sizeof(stack));
+    memset(&out, 0, sizeof(out));
     if (err != NULL) {
         memset(err, 0, sizeof(*err));
     }
@@ -8727,8 +8788,20 @@ static void inst_call(GDExtensionScriptInstanceDataPtr p, GDExtensionConstString
     if (ret != NULL) {
         void *boxed = variant_from_rg(&out);
         variant_destroy(ret);
-        memcpy(ret, boxed, 24);
+        if (variant_new_copy != NULL) {
+            variant_new_copy(ret, boxed);
+        } else {
+            variant_nil(ret);
+        }
+        variant_destroy(boxed);
         vfree(boxed);
+    }
+    if (run->api.drop != NULL) {
+        int i;
+        run->api.drop(&out);
+        for (i = 0; i < n; i++) {
+            run->api.drop(&stack[i]);
+        }
     }
     free(name);
 }
@@ -8776,6 +8849,9 @@ static void inst_free(GDExtensionScriptInstanceDataPtr p) {
         run->api.slot_del(run->id);
     }
     slot_del(run->id);
+    if (run->api.drop != NULL) {
+        run->api.drop(&run->self);
+    }
     lib_release(run->library);
     free(run);
 }
@@ -9480,6 +9556,7 @@ static int load_library(ScriptData *script, const char *dll_path) {
     api.fn_hash = sym(lib, "rg_script_fn_hash");
     api.get = sym(lib, "rg_script_get");
     api.set = sym(lib, "rg_script_set");
+    api.drop = sym(lib, "rg_script_drop");
     api.set_signal = sym(lib, "rg_script_set_signal");
     api.set_slots = sym(lib, "rg_script_set_slots");
     api.slot_put = sym(lib, "rg_script_slot_put");
@@ -10072,7 +10149,7 @@ static void deinitialize(void *userdata, GDExtensionInitializationLevel level) {
     unsigned char sn[16];
     void *var;
     const void *args[1];
-    GDObjectInstanceID pending[64];
+    GDObjectInstanceID *pending;
     int pending_count;
     int i;
     (void) userdata;
@@ -10084,43 +10161,46 @@ static void deinitialize(void *userdata, GDExtensionInitializationLevel level) {
     free_callables();
     val_shutdown();
     {
-        GDObjectInstanceID held[256];
         int held_count = g_nres;
         int h;
-        if (held_count > 256) {
-            held_count = 256;
-        }
-        for (h = 0; h < held_count; h++) {
-            held[h] = g_res_ids[h];
-        }
-        for (h = 0; h < held_count; h++) {
-            drop_one_ref(still_alive(held[h]));
+        GDObjectInstanceID *held = held_count > 0 ? (GDObjectInstanceID *) malloc((size_t) held_count * sizeof(GDObjectInstanceID)) : NULL;
+        if (held != NULL) {
+            for (h = 0; h < held_count; h++) {
+                held[h] = g_res_ids[h];
+            }
+            for (h = 0; h < held_count; h++) {
+                drop_one_ref(still_alive(held[h]));
+            }
+            free(held);
         }
     }
     {
-        GDObjectInstanceID held[256];
         int held_count = g_nowned;
         int h;
-        if (held_count > 256) {
-            held_count = 256;
-        }
-        for (h = 0; h < held_count; h++) {
-            held[h] = g_owned_ids[h];
+        GDObjectInstanceID *held = held_count > 0 ? (GDObjectInstanceID *) malloc((size_t) held_count * sizeof(GDObjectInstanceID)) : NULL;
+        if (held != NULL) {
+            for (h = 0; h < held_count; h++) {
+                held[h] = g_owned_ids[h];
+            }
         }
         g_nowned = 0;
-        for (h = 0; h < held_count; h++) {
-            drop_one_ref(still_alive(held[h]));
+        if (held != NULL) {
+            for (h = 0; h < held_count; h++) {
+                drop_one_ref(still_alive(held[h]));
+            }
+            free(held);
         }
     }
     pending_count = g_nscript_ids;
-    if (pending_count > 64) {
-        pending_count = 64;
-    }
-    for (i = 0; i < pending_count; i++) {
-        pending[i] = g_script_ids[i];
-    }
-    for (i = 0; i < pending_count; i++) {
-        drop_one_ref(still_alive(pending[i]));
+    pending = pending_count > 0 ? (GDObjectInstanceID *) malloc((size_t) pending_count * sizeof(GDObjectInstanceID)) : NULL;
+    if (pending != NULL) {
+        for (i = 0; i < pending_count; i++) {
+            pending[i] = g_script_ids[i];
+        }
+        for (i = 0; i < pending_count; i++) {
+            drop_one_ref(still_alive(pending[i]));
+        }
+        free(pending);
     }
     obj = still_alive(g_loader_id);
     if (obj != NULL) {

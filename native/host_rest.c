@@ -72,8 +72,10 @@ static char *rg_buf_take(RGBuf *b) {
 
 static void rg_throw_str(const char *msg) {
     RGValue err;
+    memset(&err, 0, sizeof(err));
     rg_set_string(&err, msg);
     rg_throw(&err);
+    rg_drop(&err);
 }
 
 static int rg_canonicalize_path(const char *in, char *out, size_t n);
@@ -453,7 +455,7 @@ static char *rg_read_file(const char *path, int throwing) {
         if (throwing) {
             char msg[RG_PATH_MAX + 32];
             snprintf(msg, sizeof(msg), "cannot read '%s'", path);
-            rg_throw_str(rg_strdup(msg));
+            rg_throw_str(msg);
         }
         return NULL;
     }
@@ -462,7 +464,7 @@ static char *rg_read_file(const char *path, int throwing) {
         if (throwing) {
             char msg[RG_PATH_MAX + 32];
             snprintf(msg, sizeof(msg), "cannot read '%s'", path);
-            rg_throw_str(rg_strdup(msg));
+            rg_throw_str(msg);
         }
         return NULL;
     }
@@ -472,7 +474,7 @@ static char *rg_read_file(const char *path, int throwing) {
         if (throwing) {
             char msg[RG_PATH_MAX + 32];
             snprintf(msg, sizeof(msg), "cannot read '%s'", path);
-            rg_throw_str(rg_strdup(msg));
+            rg_throw_str(msg);
         }
         return NULL;
     }
@@ -488,7 +490,7 @@ static char *rg_read_file(const char *path, int throwing) {
         if (throwing) {
             char msg[RG_PATH_MAX + 32];
             snprintf(msg, sizeof(msg), "cannot read '%s'", path);
-            rg_throw_str(rg_strdup(msg));
+            rg_throw_str(msg);
         }
         return NULL;
     }
@@ -549,6 +551,7 @@ static void rg_io_call(RGValue *dest, const char *name, RGValue *args, int32_t a
             return;
         }
         rg_set_string(dest, text);
+        free(text);
         free(path);
         return;
     }
@@ -578,6 +581,7 @@ static void rg_io_call(RGValue *dest, const char *name, RGValue *args, int32_t a
             const char *nl = strchr(p, '\n');
             size_t n;
             RGValue row;
+            memset(&row, 0, sizeof(row));
             char *line;
             if (nl == NULL && p[0] == '\0') {
                 break;
@@ -588,7 +592,9 @@ static void rg_io_call(RGValue *dest, const char *name, RGValue *args, int32_t a
             }
             line = rg_strndup(p, n);
             rg_set_string(&row, line);
+            free(line);
             arr = rg_array_push(arr, &row);
+            rg_drop(&row);
             if (nl == NULL) {
                 break;
             }
@@ -622,7 +628,7 @@ static void rg_io_call(RGValue *dest, const char *name, RGValue *args, int32_t a
         if (f == NULL) {
             char msg[RG_PATH_MAX + 32];
             snprintf(msg, sizeof(msg), "cannot write '%s'", path);
-            rg_throw_str(rg_strdup(msg));
+            rg_throw_str(msg);
             rg_set_void(dest);
             free(path);
             return;
@@ -632,7 +638,7 @@ static void rg_io_call(RGValue *dest, const char *name, RGValue *args, int32_t a
             fclose(f);
             char msg[RG_PATH_MAX + 32];
             snprintf(msg, sizeof(msg), "cannot write '%s'", path);
-            rg_throw_str(rg_strdup(msg));
+            rg_throw_str(msg);
             rg_set_void(dest);
             free(path);
             return;
@@ -889,7 +895,7 @@ static int json_value(JsonP *p, RGValue *dest, int depth) {
     json_skip(p);
     c = json_peek(p);
     if (c == '"') {
-        rg_set_string(dest, json_string(p));
+        rg_set_string_take(dest, json_string(p));
         return json_ok(p);
     }
     if (c == '{') {
@@ -905,6 +911,7 @@ static int json_value(JsonP *p, RGValue *dest, int depth) {
         while (json_ok(p)) {
             char *key;
             RGValue val;
+            memset(&val, 0, sizeof(val));
             json_skip(p);
             if (json_peek(p) != '"') {
                 json_fail(p, "invalid JSON");
@@ -921,6 +928,7 @@ static int json_value(JsonP *p, RGValue *dest, int depth) {
                 return 0;
             }
             rg_map_put(m, key, &val);
+            rg_drop(&val);
             free(key);
             json_skip(p);
             c = json_getc(p);
@@ -947,6 +955,7 @@ static int json_value(JsonP *p, RGValue *dest, int depth) {
         }
         while (json_ok(p)) {
             RGValue item;
+            memset(&item, 0, sizeof(item));
             rg_set_void(&item);
             if (!json_value(p, &item, depth + 1)) {
                 return 0;
@@ -1203,6 +1212,7 @@ static void rg_json_call(RGValue *dest, const char *name, RGValue *args, int32_t
     }
     if (strcmp(name, "valid") == 0) {
         RGValue tmp;
+        memset(&tmp, 0, sizeof(tmp));
         const char *s;
         if (argc != 1) {
             rg_fail("__json.valid takes 1 argument");
@@ -1226,7 +1236,7 @@ static void rg_json_call(RGValue *dest, const char *name, RGValue *args, int32_t
             rg_fail(err);
             return;
         }
-        rg_set_string(dest, rg_buf_take(&b));
+        rg_set_string_take(dest, rg_buf_take(&b));
         return;
     }
     rg_fail("unknown function __json");
@@ -1819,7 +1829,7 @@ static void rg_regex_call(RGValue *dest, const char *name, RGValue *args, int32_
                 rg_set_string(dest, "");
                 return;
             }
-            rg_set_string(dest, re_slice(text, m.caps[0], m.caps[1]));
+            rg_set_string_take(dest, re_slice(text, m.caps[0], m.caps[1]));
             return;
         }
         if (strcmp(name, "captures") == 0) {
@@ -1833,7 +1843,7 @@ static void rg_regex_call(RGValue *dest, const char *name, RGValue *args, int32_
             for (g = 0; g <= ngroups; g++) {
                 int a = m.caps[g * 2];
                 int e = m.caps[g * 2 + 1];
-                rg_set_string(&arr->items[g], re_slice(text, a, e));
+                rg_set_string_take(&arr->items[g], re_slice(text, a, e));
             }
             rg_set_array(dest, arr);
             return;
@@ -1877,12 +1887,16 @@ static void rg_regex_call(RGValue *dest, const char *name, RGValue *args, int32_
                 any = 1;
                 if (strcmp(name, "findall") == 0) {
                     RGValue item;
-                    rg_set_string(&item, re_slice(text, (int) pos, (int) end));
+                    memset(&item, 0, sizeof(item));
+                    rg_set_string_take(&item, re_slice(text, (int) pos, (int) end));
                     arr = rg_array_push(arr, &item);
+                    rg_drop(&item);
                 } else if (strcmp(name, "split") == 0) {
                     RGValue item;
-                    rg_set_string(&item, re_slice(text, (int) last, (int) pos));
+                    memset(&item, 0, sizeof(item));
+                    rg_set_string_take(&item, re_slice(text, (int) last, (int) pos));
                     arr = rg_array_push(arr, &item);
+                    rg_drop(&item);
                     last = end;
                 } else {
                     rg_buf_add(&b, text + last, pos - last);
@@ -1903,14 +1917,16 @@ static void rg_regex_call(RGValue *dest, const char *name, RGValue *args, int32_
             }
             if (strcmp(name, "split") == 0) {
                 RGValue item;
-                rg_set_string(&item, re_slice(text, (int) last, (int) n));
+                memset(&item, 0, sizeof(item));
+                rg_set_string_take(&item, re_slice(text, (int) last, (int) n));
                 arr = rg_array_push(arr, &item);
+                rg_drop(&item);
                 rg_set_array(dest, arr);
                 (void) any;
                 return;
             }
             rg_buf_add(&b, text + last, n - last);
-            rg_set_string(dest, rg_buf_take(&b));
+            rg_set_string_take(dest, rg_buf_take(&b));
             return;
         }
     }

@@ -96,6 +96,8 @@ void rg_set_int(RGValue *v, int64_t n);
 void rg_set_float(RGValue *v, double x);
 void rg_set_string(RGValue *v, const char *s);
 void rg_copy(RGValue *dst, const RGValue *src);
+void rg_drop(RGValue *v);
+void rg_zero(RGValue *v, int32_t n);
 void rg_print(RGValue *base, int32_t argc);
 void rg_set_print(RGPrintFn fn);
 int64_t rg_to_exit(const RGValue *v);

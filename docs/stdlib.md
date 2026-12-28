@@ -66,7 +66,7 @@ Integer helpers use checked `Int`. `abs(int_min())` and `gcd(int_min(), 0)` retu
 | `sqrt(n)` | Square root. `n` must be `>= 0` |
 | `hypot(a, b)` | `sqrt(a*a + b*b)` |
 | `powf(a, b)` | Float power |
-| `to_int(n)` | Truncate toward zero |
+| `to_int(n)` | Truncate toward zero. `NaN` becomes `0`. Values outside the `Int` range saturate |
 | `to_float(n)` | `Int` to `Float` |
 | `floor` / `ceil` / `round` | Float rounding. `round` is half away from zero |
 | `fabs` / `minf` / `maxf` / `clampf` | Float versions of `abs` / `min` / `max` / `clamp` |
