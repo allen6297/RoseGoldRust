@@ -139,11 +139,11 @@ The checker knows `Int`, `Float`, `String`, `Bool`, `Void`, `Ptr`, `Array[T]`, `
 
 | Path | What runs |
 | --- | --- |
-| Tree-walk interpreter | Complete semantics for every checked construct. A function that cannot be lowered stays here |
+| Tree-walk interpreter | Complete semantics for every checked construct. Used as the VM parity oracle and by `rg repl` statements |
 | Bytecode VM | Default `rg run` / `rg test` path. Functions compile to register bytecode, including `extern` FFI |
 | LLVM native | `rg llvm --run` emits IR, invokes `clang`, links `native/`, and executes. Linking needs every function to lower |
 
-`rg ir` prints bytecode IR. Functions that stay on the tree walk are marked `{ tree-walk }`. The LLVM backend lowers the in-repo `tests/pass` suite and the `examples/` programs, including `examples/ffi`, control flow, closures, f-strings, collections, structs/classes/enums, `match`/`switch`, `try`/`throw`/`catch`, macros, the standard library, and `extern` FFI.
+`rg ir` prints bytecode IR. Functions that did not lower are marked `{ tree-walk }`. The LLVM backend lowers the in-repo `tests/pass` suite and the `examples/` programs, including `examples/ffi`, control flow, closures, f-strings, collections, structs/classes/enums, `match`/`switch`, `try`/`throw`/`catch`, macros, the standard library, and `extern` FFI.
 
 ## Quickstart
 

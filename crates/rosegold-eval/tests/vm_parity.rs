@@ -441,3 +441,55 @@ fn extern_ffi_calls_keep_vm_parity() {
         "extern functions should compile to bytecode"
     );
 }
+
+#[test]
+fn default_arguments_use_callee_bindings_on_the_vm() {
+    let _cwd = cwd_lock();
+    assert_source_parity(
+        "fn add(a: Int, b: Int = a): Int { return a + b; }\nfn main(): Int {\n    var a = 100;\n    print(add(3));\n    print(add(3, 4));\n    return 0;\n}\n",
+        "default_callee_param.rg",
+    );
+    let out = run_source(
+        "fn add(a: Int, b: Int = a): Int { return a + b; }\nfn main(): Int {\n    var a = 100;\n    print(add(3));\n    print(add(3, 4));\n    return 0;\n}\n",
+        "default_callee_param.rg",
+        &["default_callee_param.rg".into()],
+    );
+    assert!(out.ok, "{}", out.message);
+    assert_eq!(normalize(&out.out), "6\n7\n");
+
+    assert_source_parity(
+        "fn pair(a: Int, b: Int = a, c: Int = b + 1): Int { return a + b + c; }\nfn main(): Int {\n    print(pair(2));\n    return 0;\n}\n",
+        "default_chained.rg",
+    );
+    let chained = run_source(
+        "fn pair(a: Int, b: Int = a, c: Int = b + 1): Int { return a + b + c; }\nfn main(): Int {\n    print(pair(2));\n    return 0;\n}\n",
+        "default_chained.rg",
+        &["default_chained.rg".into()],
+    );
+    assert!(chained.ok, "{}", chained.message);
+    assert_eq!(normalize(&chained.out), "7\n");
+
+    assert_source_parity(
+        "class C {\n    var n: Int = 4;\n    fn add(self, a: Int, b: Int = n): Int { return a + b; }\n    fn add_self(self, a: Int, b: Int = self.n): Int { return a + b; }\n}\nfn main(): Int {\n    var c = C {};\n    print(c.add(1));\n    print(c.add_self(1));\n    print(C {}.add(2));\n    return 0;\n}\n",
+        "default_method_field.rg",
+    );
+    let method = run_source(
+        "class C {\n    var n: Int = 4;\n    fn add(self, a: Int, b: Int = n): Int { return a + b; }\n    fn add_self(self, a: Int, b: Int = self.n): Int { return a + b; }\n}\nfn main(): Int {\n    var c = C {};\n    print(c.add(1));\n    print(c.add_self(1));\n    print(C {}.add(2));\n    return 0;\n}\n",
+        "default_method_field.rg",
+        &["default_method_field.rg".into()],
+    );
+    assert!(method.ok, "{}", method.message);
+    assert_eq!(normalize(&method.out), "5\n5\n6\n");
+
+    assert_source_parity(
+        "@ufcs\nfn add(n: Int, b: Int = n): Int { return n + b; }\nfn main(): Int {\n    print(3.add());\n    return 0;\n}\n",
+        "default_ufcs_param.rg",
+    );
+    let ufcs = run_source(
+        "@ufcs\nfn add(n: Int, b: Int = n): Int { return n + b; }\nfn main(): Int {\n    print(3.add());\n    return 0;\n}\n",
+        "default_ufcs_param.rg",
+        &["default_ufcs_param.rg".into()],
+    );
+    assert!(ufcs.ok, "{}", ufcs.message);
+    assert_eq!(normalize(&ufcs.out), "6\n");
+}
