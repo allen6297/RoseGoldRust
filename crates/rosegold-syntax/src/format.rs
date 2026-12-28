@@ -908,6 +908,7 @@ impl Printer {
         self.item_vis(e.is_pub, in_mod);
         self.write("enum ");
         self.write(&e.name);
+        self.type_params(&e.type_params);
         self.write(" {\n");
         self.indent += 1;
         for (i, v) in e.variants.iter().enumerate() {

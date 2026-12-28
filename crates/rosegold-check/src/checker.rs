@@ -596,6 +596,8 @@ impl Checker {
     }
 
     pub fn find_enum(&self, name: &str) -> Option<EnumRc> {
+        let name = type_head(name);
+        let name = name.as_str();
         let cur = self.current_module();
         if !cur.is_empty() {
             if let Some(lit) = self.loaded.borrow().get(&cur).cloned() {
