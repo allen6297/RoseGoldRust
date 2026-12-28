@@ -24,9 +24,12 @@ pub use stdlib::{
 };
 pub use types::{is_host_module, type_head};
 pub use vfs::{
-    current_dir as vfs_current_dir, exists as vfs_exists, is_active as vfs_active,
-    is_dir as vfs_is_dir, is_file as vfs_is_file, mount as mount_vfs, read_to_string as vfs_read,
-    remove_file as vfs_remove, snapshot as vfs_snapshot, unmount as unmount_vfs, write as vfs_write,
+    copy_file as vfs_copy, current_dir as vfs_current_dir, exists as vfs_exists,
+    is_active as vfs_active, is_dir as vfs_is_dir, is_file as vfs_is_file,
+    list_dir as vfs_list_dir, mkdir as vfs_mkdir, mount as mount_vfs, read_bytes as vfs_read_bytes,
+    read_to_string as vfs_read, remove_file as vfs_remove, rename_path as vfs_rename,
+    snapshot as vfs_snapshot, unmount as unmount_vfs, write as vfs_write,
+    write_bytes as vfs_write_bytes,
 };
 
 pub fn check_source(source: &str, path: &str) -> Vec<rosegold_syntax::Diagnostic> {

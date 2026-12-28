@@ -2,15 +2,21 @@
 #define RG_RE_MAX_CAPS 32
 #define RG_PATH_MAX 4096
 
+#if !defined(_WIN32)
+#include <dirent.h>
+#endif
+
 #if defined(_WIN32)
 #define rg_cwd _getcwd
 #define rg_mkdir_one _mkdir
 #define rg_unlink_one _unlink
+#define rg_rmdir_one _rmdir
 #define rg_path_ncmp _strnicmp
 #else
 #define rg_cwd getcwd
 #define rg_mkdir_one(p) mkdir((p), 0777)
 #define rg_unlink_one unlink
+#define rg_rmdir_one rmdir
 #define rg_path_ncmp strncmp
 #endif
 
@@ -499,6 +505,153 @@ static char *rg_read_file(const char *path, int throwing) {
     return buf;
 }
 
+static int rg_is_dir_path(const char *path) {
+#if defined(_WIN32)
+    DWORD attr = GetFileAttributesA(path);
+    return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) != 0;
+#else
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+#endif
+}
+
+static int rg_is_file_path(const char *path) {
+#if defined(_WIN32)
+    DWORD attr = GetFileAttributesA(path);
+    return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) == 0;
+#else
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+#endif
+}
+
+static void rg_mkdirs_all(const char *path) {
+    char *tmp;
+    char *p;
+    if (path == NULL || path[0] == '\0') {
+        return;
+    }
+    tmp = rg_strdup(path);
+    for (p = tmp + 1; *p != '\0'; p++) {
+        if (*p == '/') {
+            *p = '\0';
+            if (tmp[0] != '\0') {
+                rg_mkdir_one(tmp);
+            }
+            *p = '/';
+        }
+    }
+    if (tmp[0] != '\0') {
+        rg_mkdir_one(tmp);
+    }
+    free(tmp);
+}
+
+static unsigned char *rg_read_bytes(const char *path, size_t *out_n, int throwing) {
+    FILE *f;
+    long n;
+    unsigned char *buf;
+    f = fopen(path, "rb");
+    if (f == NULL) {
+        if (throwing) {
+            char msg[RG_PATH_MAX + 32];
+            snprintf(msg, sizeof(msg), "cannot read '%s'", path);
+            rg_throw_str(msg);
+        }
+        return NULL;
+    }
+    if (fseek(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        if (throwing) {
+            char msg[RG_PATH_MAX + 32];
+            snprintf(msg, sizeof(msg), "cannot read '%s'", path);
+            rg_throw_str(msg);
+        }
+        return NULL;
+    }
+    n = ftell(f);
+    if (n < 0) {
+        fclose(f);
+        if (throwing) {
+            char msg[RG_PATH_MAX + 32];
+            snprintf(msg, sizeof(msg), "cannot read '%s'", path);
+            rg_throw_str(msg);
+        }
+        return NULL;
+    }
+    rewind(f);
+    buf = (unsigned char *) malloc((size_t) n + 1);
+    if (buf == NULL) {
+        fclose(f);
+        rg_die("out of memory");
+    }
+    if (n > 0 && fread(buf, 1, (size_t) n, f) != (size_t) n) {
+        free(buf);
+        fclose(f);
+        if (throwing) {
+            char msg[RG_PATH_MAX + 32];
+            snprintf(msg, sizeof(msg), "cannot read '%s'", path);
+            rg_throw_str(msg);
+        }
+        return NULL;
+    }
+    fclose(f);
+    if (out_n != NULL) {
+        *out_n = (size_t) n;
+    }
+    return buf;
+}
+
+static int rg_write_raw(const char *path, const unsigned char *data, size_t n) {
+    FILE *f;
+    rg_mkdirs_parent(path);
+    f = fopen(path, "wb");
+    if (f == NULL) {
+        return 0;
+    }
+    if (n > 0 && fwrite(data, 1, n, f) != n) {
+        fclose(f);
+        return 0;
+    }
+    fclose(f);
+    return 1;
+}
+
+static int rg_name_cmp(const void *a, const void *b) {
+    return strcmp(*(char *const *) a, *(char *const *) b);
+}
+
+static int rg_bytes_from_array(const RGValue *v, unsigned char **out, size_t *n) {
+    RGArray *arr;
+    int32_t i;
+    unsigned char *buf;
+    arr = rg_as_array(v);
+    if (arr == NULL) {
+        rg_fail("io.write_bytes expects Array[Int]");
+        return 0;
+    }
+    buf = (unsigned char *) malloc(arr->len > 0 ? (size_t) arr->len : 1);
+    if (buf == NULL) {
+        rg_die("out of memory");
+    }
+    for (i = 0; i < arr->len; i++) {
+        if (arr->items[i].kind != RG_INT) {
+            free(buf);
+            rg_fail("io.write_bytes expects Array[Int]");
+            return 0;
+        }
+        if (arr->items[i].i < 0 || arr->items[i].i > 255) {
+            free(buf);
+            rg_throw_str("io.write_bytes byte out of range");
+            return 0;
+        }
+        buf[i] = (unsigned char) arr->items[i].i;
+    }
+    *out = buf;
+    *n = (size_t) arr->len;
+    return 1;
+}
+
 static void rg_io_call(RGValue *dest, const char *name, RGValue *args, int32_t argc) {
     if (strcmp(name, "exists") == 0) {
         char *path;
@@ -528,6 +681,9 @@ static void rg_io_call(RGValue *dest, const char *name, RGValue *args, int32_t a
             return;
         }
         ok = rg_unlink_one(path) == 0;
+        if (!ok) {
+            ok = rg_rmdir_one(path) == 0;
+        }
         rg_set_bool(dest, ok);
         free(path);
         return;
@@ -644,6 +800,302 @@ static void rg_io_call(RGValue *dest, const char *name, RGValue *args, int32_t a
             return;
         }
         fclose(f);
+        rg_set_void(dest);
+        free(path);
+        return;
+    }
+    if (strcmp(name, "list_dir") == 0) {
+        char *path;
+        RGArray *arr;
+        char **names = NULL;
+        int32_t count = 0;
+        int32_t cap = 0;
+        int32_t i;
+        if (argc != 1) {
+            rg_fail("io.list_dir takes 1 argument");
+            return;
+        }
+        path = rg_sandbox_path(rg_arg_str(args, 0, argc, "__io.list_dir"));
+        if (path == NULL) {
+            rg_set_void(dest);
+            return;
+        }
+        if (!rg_is_dir_path(path)) {
+            char msg[RG_PATH_MAX + 32];
+            snprintf(msg, sizeof(msg), "cannot list '%s'", path);
+            rg_throw_str(msg);
+            rg_set_void(dest);
+            free(path);
+            return;
+        }
+#if defined(_WIN32)
+        {
+            char pattern[RG_PATH_MAX];
+            WIN32_FIND_DATAA fd;
+            HANDLE h;
+            int wrote = snprintf(pattern, sizeof(pattern), "%s/*", path);
+            if (wrote < 0 || (size_t) wrote >= sizeof(pattern)) {
+                char msg[RG_PATH_MAX + 32];
+                snprintf(msg, sizeof(msg), "cannot list '%s'", path);
+                rg_throw_str(msg);
+                rg_set_void(dest);
+                free(path);
+                return;
+            }
+            h = FindFirstFileA(pattern, &fd);
+            if (h == INVALID_HANDLE_VALUE) {
+                char msg[RG_PATH_MAX + 32];
+                snprintf(msg, sizeof(msg), "cannot list '%s'", path);
+                rg_throw_str(msg);
+                rg_set_void(dest);
+                free(path);
+                return;
+            }
+            do {
+                if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0) {
+                    continue;
+                }
+                if (count == cap) {
+                    char **next;
+                    cap = cap < 8 ? 8 : cap * 2;
+                    next = (char **) realloc(names, (size_t) cap * sizeof(char *));
+                    if (next == NULL) {
+                        rg_die("out of memory");
+                    }
+                    names = next;
+                }
+                names[count++] = rg_strdup(fd.cFileName);
+            } while (FindNextFileA(h, &fd));
+            FindClose(h);
+        }
+#else
+        {
+            DIR *dir = opendir(path);
+            struct dirent *ent;
+            if (dir == NULL) {
+                char msg[RG_PATH_MAX + 32];
+                snprintf(msg, sizeof(msg), "cannot list '%s'", path);
+                rg_throw_str(msg);
+                rg_set_void(dest);
+                free(path);
+                return;
+            }
+            while ((ent = readdir(dir)) != NULL) {
+                if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) {
+                    continue;
+                }
+                if (count == cap) {
+                    char **next;
+                    cap = cap < 8 ? 8 : cap * 2;
+                    next = (char **) realloc(names, (size_t) cap * sizeof(char *));
+                    if (next == NULL) {
+                        rg_die("out of memory");
+                    }
+                    names = next;
+                }
+                names[count++] = rg_strdup(ent->d_name);
+            }
+            closedir(dir);
+        }
+#endif
+        if (count > 1) {
+            qsort(names, (size_t) count, sizeof(char *), rg_name_cmp);
+        }
+        arr = rg_alloc_array(0);
+        for (i = 0; i < count; i++) {
+            RGValue row;
+            memset(&row, 0, sizeof(row));
+            rg_set_string(&row, names[i]);
+            arr = rg_array_push(arr, &row);
+            rg_drop(&row);
+            free(names[i]);
+        }
+        free(names);
+        rg_set_array(dest, arr);
+        free(path);
+        return;
+    }
+    if (strcmp(name, "mkdir") == 0) {
+        char *path;
+        if (argc != 1) {
+            rg_fail("io.mkdir takes 1 argument");
+            return;
+        }
+        path = rg_sandbox_path(rg_arg_str(args, 0, argc, "__io.mkdir"));
+        if (path == NULL) {
+            rg_set_void(dest);
+            return;
+        }
+        if (rg_is_file_path(path)) {
+            char msg[RG_PATH_MAX + 32];
+            snprintf(msg, sizeof(msg), "cannot mkdir '%s'", path);
+            rg_throw_str(msg);
+            rg_set_void(dest);
+            free(path);
+            return;
+        }
+        rg_mkdirs_all(path);
+        if (!rg_is_dir_path(path)) {
+            char msg[RG_PATH_MAX + 32];
+            snprintf(msg, sizeof(msg), "cannot mkdir '%s'", path);
+            rg_throw_str(msg);
+            rg_set_void(dest);
+            free(path);
+            return;
+        }
+        rg_set_void(dest);
+        free(path);
+        return;
+    }
+    if (strcmp(name, "copy") == 0) {
+        char *src;
+        char *dst;
+        unsigned char *buf;
+        size_t n = 0;
+        if (argc != 2) {
+            rg_fail("io.copy takes 2 arguments");
+            return;
+        }
+        src = rg_sandbox_path(rg_arg_str(args, 0, argc, "__io.copy"));
+        if (src == NULL) {
+            rg_set_void(dest);
+            return;
+        }
+        dst = rg_sandbox_path(rg_arg_str(args, 1, argc, "__io.copy"));
+        if (dst == NULL) {
+            rg_set_void(dest);
+            free(src);
+            return;
+        }
+        if (rg_is_dir_path(src)) {
+            char msg[RG_PATH_MAX + 64];
+            snprintf(msg, sizeof(msg), "cannot copy '%s' to '%s'", src, dst);
+            rg_throw_str(msg);
+            rg_set_void(dest);
+            free(src);
+            free(dst);
+            return;
+        }
+        buf = rg_read_bytes(src, &n, 0);
+        if (buf == NULL || !rg_write_raw(dst, buf, n)) {
+            char msg[RG_PATH_MAX + 64];
+            snprintf(msg, sizeof(msg), "cannot copy '%s' to '%s'", src, dst);
+            free(buf);
+            rg_throw_str(msg);
+            rg_set_void(dest);
+            free(src);
+            free(dst);
+            return;
+        }
+        free(buf);
+        rg_set_void(dest);
+        free(src);
+        free(dst);
+        return;
+    }
+    if (strcmp(name, "rename") == 0) {
+        char *src;
+        char *dst;
+        int ok;
+        if (argc != 2) {
+            rg_fail("io.rename takes 2 arguments");
+            return;
+        }
+        src = rg_sandbox_path(rg_arg_str(args, 0, argc, "__io.rename"));
+        if (src == NULL) {
+            rg_set_void(dest);
+            return;
+        }
+        dst = rg_sandbox_path(rg_arg_str(args, 1, argc, "__io.rename"));
+        if (dst == NULL) {
+            rg_set_void(dest);
+            free(src);
+            return;
+        }
+        rg_mkdirs_parent(dst);
+        if (rg_is_file_path(dst) && strcmp(src, dst) != 0) {
+            rg_unlink_one(dst);
+        }
+#if defined(_WIN32)
+        ok = MoveFileExA(src, dst, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED) != 0;
+#else
+        ok = rename(src, dst) == 0;
+#endif
+        if (!ok) {
+            char msg[RG_PATH_MAX + 64];
+            snprintf(msg, sizeof(msg), "cannot rename '%s' to '%s'", src, dst);
+            rg_throw_str(msg);
+            rg_set_void(dest);
+            free(src);
+            free(dst);
+            return;
+        }
+        rg_set_void(dest);
+        free(src);
+        free(dst);
+        return;
+    }
+    if (strcmp(name, "read_bytes") == 0) {
+        char *path;
+        unsigned char *buf;
+        size_t n = 0;
+        size_t i;
+        RGArray *arr;
+        if (argc != 1) {
+            rg_fail("io.read_bytes takes 1 argument");
+            return;
+        }
+        path = rg_sandbox_path(rg_arg_str(args, 0, argc, "__io.read_bytes"));
+        if (path == NULL) {
+            rg_set_void(dest);
+            return;
+        }
+        buf = rg_read_bytes(path, &n, 1);
+        free(path);
+        if (buf == NULL) {
+            rg_set_void(dest);
+            return;
+        }
+        arr = rg_alloc_array(0);
+        for (i = 0; i < n; i++) {
+            RGValue row;
+            memset(&row, 0, sizeof(row));
+            rg_set_int(&row, (int64_t) buf[i]);
+            arr = rg_array_push(arr, &row);
+            rg_drop(&row);
+        }
+        free(buf);
+        rg_set_array(dest, arr);
+        return;
+    }
+    if (strcmp(name, "write_bytes") == 0) {
+        char *path;
+        unsigned char *buf = NULL;
+        size_t n = 0;
+        if (argc != 2) {
+            rg_fail("io.write_bytes takes 2 arguments");
+            return;
+        }
+        if (!rg_bytes_from_array(&args[1], &buf, &n)) {
+            rg_set_void(dest);
+            return;
+        }
+        path = rg_sandbox_path(rg_arg_str(args, 0, argc, "__io.write_bytes"));
+        if (path == NULL) {
+            free(buf);
+            rg_set_void(dest);
+            return;
+        }
+        if (!rg_write_raw(path, buf, n)) {
+            char msg[RG_PATH_MAX + 32];
+            snprintf(msg, sizeof(msg), "cannot write '%s'", path);
+            free(buf);
+            rg_throw_str(msg);
+            rg_set_void(dest);
+            free(path);
+            return;
+        }
+        free(buf);
         rg_set_void(dest);
         free(path);
         return;

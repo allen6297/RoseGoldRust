@@ -674,6 +674,40 @@ fn llvm_long_sandbox_path_does_not_crash() {
 }
 
 #[test]
+fn llvm_filesystem_ops_stay_inside_sandbox() {
+    if !clang_available() {
+        eprintln!("skipping llvm_filesystem_ops_stay_inside_sandbox: clang not on PATH");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("rg-llvm-fs-{}", std::process::id()));
+    let sandbox = root.join("sandbox");
+    let outside = root.join("outside");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&sandbox).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("secret.txt"), "leaked").unwrap();
+    fs::write(
+        sandbox.join("fs.rg"),
+        "import io;\nfn main(): Int {\n    try io.mkdir(\"notes\");\n    try io.write_bytes(\"notes/blob.bin\", [0, 255, 65]);\n    var listed = try io.list_dir(\"notes\");\n    print(listed[0]);\n    try io.copy(\"notes/blob.bin\", \"notes/copy.bin\");\n    try io.rename(\"notes/copy.bin\", \"moved.bin\");\n    var bytes = try io.read_bytes(\"moved.bin\");\n    print(bytes[0]);\n    print(bytes[1]);\n    print(bytes[2]);\n    do {\n        try io.copy(\"../outside/secret.txt\", \"stolen.txt\");\n        print(\"leaked-copy\");\n    } catch err {\n        print(\"blocked-copy\");\n    }\n    do {\n        try io.rename(\"moved.bin\", \"../outside/moved.bin\");\n        print(\"leaked-rename\");\n    } catch err {\n        print(\"blocked-rename\");\n    }\n    return 0;\n}\n",
+    )
+    .unwrap();
+    assert_parity_in(&sandbox, "fs.rg");
+    let (code, stdout, stderr) = rg_in(&sandbox, &["llvm", "--run", "fs.rg"]);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(
+        normalize_stdout(&stdout),
+        "blob.bin\n0\n255\n65\nblocked-copy\nblocked-rename\n"
+    );
+    assert_eq!(
+        fs::read(sandbox.join("moved.bin")).unwrap(),
+        vec![0, 255, 65]
+    );
+    assert!(!sandbox.join("stolen.txt").exists());
+    assert!(!outside.join("moved.bin").exists());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn llvm_uncaught_runtime_error_keeps_message() {
     if !clang_available() {
         eprintln!("skipping llvm_uncaught_runtime_error_keeps_message: clang not on PATH");

@@ -719,3 +719,63 @@ fn io_sandbox_rejects_windows_trailing_space_dotdot() {
         );
     }
 }
+
+#[test]
+fn io_filesystem_ops_stay_inside_sandbox() {
+    let _cwd = cwd_mutex();
+    let root = std::env::temp_dir().join(format!("rg-eval-fs-{}", std::process::id()));
+    let sandbox = root.join("sandbox");
+    let outside = root.join("outside");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&sandbox).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("secret.txt"), "leaked").unwrap();
+    let linked = {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, sandbox.join("escape")).is_ok()
+        }
+        #[cfg(windows)]
+        {
+            std::os::windows::fs::symlink_dir(&outside, sandbox.join("escape")).is_ok()
+        }
+    };
+    std::env::set_current_dir(&sandbox).unwrap();
+    let source = "import io;\nfn main(): Int {\n    try io.mkdir(\"notes\");\n    try io.write_bytes(\"notes/blob.bin\", [0, 255, 65]);\n    var listed = try io.list_dir(\"notes\");\n    print(listed[0]);\n    try io.copy(\"notes/blob.bin\", \"notes/copy.bin\");\n    try io.rename(\"notes/copy.bin\", \"moved.bin\");\n    var bytes = try io.read_bytes(\"moved.bin\");\n    print(bytes[0]);\n    print(bytes[1]);\n    print(bytes[2]);\n    do {\n        print(try io.list_dir(\"../outside\"));\n        print(\"leaked-list\");\n    } catch err {\n        print(\"blocked-list\");\n    }\n    do {\n        try io.copy(\"../outside/secret.txt\", \"stolen.txt\");\n        print(\"leaked-copy\");\n    } catch err {\n        print(\"blocked-copy\");\n    }\n    do {\n        try io.rename(\"moved.bin\", \"../outside/moved.bin\");\n        print(\"leaked-rename\");\n    } catch err {\n        print(\"blocked-rename\");\n    }\n    do {\n        try io.write_bytes(\"../outside/pwned.bin\", [1]);\n        print(\"leaked-write\");\n    } catch err {\n        print(\"blocked-write\");\n    }\n    return 0;\n}\n";
+    let result = run_source(source, "sandbox.rg", &["sandbox.rg".to_string()]);
+    let escaped_copy = sandbox.join("stolen.txt").exists();
+    let escaped_write = outside.join("pwned.bin").exists() || outside.join("moved.bin").exists();
+    let moved = fs::read(sandbox.join("moved.bin")).unwrap_or_default();
+    if linked {
+        let escape_source = "import io;\nfn main(): Int {\n    do {\n        print(try io.list_dir(\"escape\"));\n        print(\"leaked-list\");\n    } catch err {\n        print(\"blocked-list\");\n    }\n    do {\n        var bytes = try io.read_bytes(\"escape/secret.txt\");\n        print(\"leaked-read\");\n    } catch err {\n        print(\"blocked-read\");\n    }\n    do {\n        try io.copy(\"escape/secret.txt\", \"copied.txt\");\n        print(\"leaked-copy\");\n    } catch err {\n        print(\"blocked-copy\");\n    }\n    return 0;\n}\n";
+        let escaped = run_source(escape_source, "escape.rg", &["escape.rg".to_string()]);
+        let copied = sandbox.join("copied.txt").exists();
+        let _ = std::env::set_current_dir(repo_root());
+        let _ = fs::remove_dir_all(&root);
+        assert!(result.ok, "{}", result.message);
+        assert_eq!(
+            result.out.replace("\r\n", "\n"),
+            "blob.bin\n0\n255\n65\nblocked-list\nblocked-copy\nblocked-rename\nblocked-write\n"
+        );
+        assert_eq!(moved, vec![0, 255, 65]);
+        assert!(!escaped_copy, "copy escaped the sandbox");
+        assert!(!escaped_write, "write or rename escaped the sandbox");
+        assert!(escaped.ok, "{}", escaped.message);
+        assert_eq!(
+            escaped.out.replace("\r\n", "\n"),
+            "blocked-list\nblocked-read\nblocked-copy\n"
+        );
+        assert!(!copied, "copy followed a symlink out of the sandbox");
+        return;
+    }
+    let _ = std::env::set_current_dir(repo_root());
+    let _ = fs::remove_dir_all(&root);
+    assert!(result.ok, "{}", result.message);
+    assert_eq!(
+        result.out.replace("\r\n", "\n"),
+        "blob.bin\n0\n255\n65\nblocked-list\nblocked-copy\nblocked-rename\nblocked-write\n"
+    );
+    assert_eq!(moved, vec![0, 255, 65]);
+    assert!(!escaped_copy, "copy escaped the sandbox");
+    assert!(!escaped_write, "write or rename escaped the sandbox");
+}
