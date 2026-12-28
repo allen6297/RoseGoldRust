@@ -80,22 +80,16 @@ jobs:
           "$RG" test tests
           if [ "${RUNNER_OS}" = "macOS" ]; then
             VIS="${RUNNER_TEMP:-/tmp}/rg-visible-ui.rg"
-            python3 - "$VIS" <<'PY'
-from pathlib import Path
-import sys
-Path(sys.argv[1]).write_text(
-    "import ui;\n"
-    "fn main(): Int {\n"
-    "    var w = try ui.open(\"rg-ci-visible\", 80, 60);\n"
-    "    checks.that(w.alive());\n"
-    "    print(ui.platform());\n"
-    "    print(ui.backend());\n"
-    "    w.close();\n"
-    "    return 0;\n"
-    "}\n",
-    encoding="utf-8",
-)
-PY
+            printf '%s\n' \
+              'import ui;' \
+              'fn main(): Int {' \
+              '    var w = try ui.open("rg-ci-visible", 80, 60);' \
+              '    checks.that(w.alive());' \
+              '    print(ui.platform());' \
+              '    print(ui.backend());' \
+              '    w.close();' \
+              '    return 0;' \
+              '}' > "$VIS"
             "$RG" run "$VIS"
           fi
 
@@ -134,14 +128,13 @@ PY
             clang -fobjc-arc -Wall -Wextra -c native/host_cocoa.m -I native -o "$COCOA_OBJ"
             PROBE_SRC="${RUNNER_TEMP:-/tmp}/rg_cocoa_probe.c"
             PROBE_BIN="${RUNNER_TEMP:-/tmp}/rg_cocoa_probe"
-            cat > "$PROBE_SRC" <<'EOF'
-          #include "host_cocoa.h"
-          #include <stdio.h>
-          int main(void) {
-              printf("rg_cocoa_available=%d\n", rg_cocoa_available());
-              return 0;
-          }
-          EOF
+            printf '%s\n' \
+              '#include "host_cocoa.h"' \
+              '#include <stdio.h>' \
+              'int main(void) {' \
+              '    printf("rg_cocoa_available=%d\n", rg_cocoa_available());' \
+              '    return 0;' \
+              '}' > "$PROBE_SRC"
             clang -std=c11 -I native -o "$PROBE_BIN" "$PROBE_SRC" "$COCOA_OBJ" \
               -framework AppKit -framework Foundation -framework CoreGraphics
             "$PROBE_BIN"
