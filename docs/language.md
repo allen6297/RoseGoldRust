@@ -930,7 +930,7 @@ Most commands accept a one-letter alias (`r`, `-r`, `--r` for `run`).
 
 ### `rg run`
 
-Typechecks and executes a file, or the `project.json` entry when the file is omitted. Extra arguments are available through `argv` / `argv_len`. The default path compiles each function to register bytecode and runs the VM. A function that cannot be lowered stays on the tree-walk interpreter, which is the complete semantics.
+Typechecks and executes a file, or the `project.json` entry when the file is omitted. Extra arguments are available through `argv` / `argv_len`. The default path compiles each function to register bytecode and runs the VM. A function that cannot be lowered is a runtime error.
 
 ### `rg repl`
 
@@ -964,7 +964,7 @@ Line-delimited JSON language service on stdin. Methods: `ping`, `check`, `hover`
 
 ### `rg ir`
 
-Prints bytecode IR for a file. Functions that stay on the tree walk are marked `{ tree-walk }`.
+Prints bytecode IR for a file. Functions that did not lower are marked `{ tree-walk }`.
 
 ## Program structure summary
 

@@ -1,5 +1,5 @@
 //! Lowers functions to register bytecode. A function that cannot be
-//! lowered stays on the tree-walk interpreter.
+//! lowered is left uncompiled; `rg run` reports that instead of walking the AST.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -176,6 +176,7 @@ struct Compiler<'a> {
     forced_self: Option<Option<String>>,
     match_frames: Vec<MatchFrame>,
     local_types: HashMap<String, String>,
+    default_self: Option<Option<String>>,
 }
 
 struct MatchFrame {
@@ -210,6 +211,7 @@ impl<'a> Compiler<'a> {
             forced_self,
             match_frames: Vec::new(),
             local_types: HashMap::new(),
+            default_self: None,
         };
         c.run().ok()
     }
@@ -746,7 +748,13 @@ impl<'a> Compiler<'a> {
         };
         if let Some(&slot) = self.slots.get(&stmt.name) {
             if self.out.local_const.get(slot as usize).copied() == Some(true) {
-                return Err(Skip);
+                let _ = self.compile_expr(need(stmt.expr.as_ref())?)?;
+                self.emit_runtime_throw(
+                    &format!("cannot assign to const '{}'", stmt.name),
+                    line,
+                    col,
+                );
+                return Ok(());
             }
             let mut rhs = self.compile_expr(need(stmt.expr.as_ref())?)?;
             if op != "=" {
@@ -1277,11 +1285,13 @@ impl<'a> Compiler<'a> {
         if callee.is_none() {
             if let (Some(self_slot), Some(ty)) = (self_slot, ty.clone()) {
                 if let Some(method) = self.checker.lookup_method(&ty, &e.text).1 {
-                    let full = call_args(Some(&method), &e.kids, true);
-                    let mut packed = vec![self_slot];
-                    for arg in &full {
-                        packed.push(self.compile_expr(arg)?);
-                    }
+                    let packed = self.compile_call_args(
+                        Some(&method),
+                        &e.kids,
+                        true,
+                        Some(self_slot),
+                        Some(ty.clone()),
+                    )?;
                     let base = self.pack(&packed, line, col);
                     let dest = self.alloc_temp();
                     self.emit(
@@ -1298,11 +1308,7 @@ impl<'a> Compiler<'a> {
             }
         }
         let _ = &mut callee;
-        let full = call_args(callee.as_deref(), &e.kids, false);
-        let mut args = Vec::new();
-        for arg in &full {
-            args.push(self.compile_expr(arg)?);
-        }
+        let args = self.compile_call_args(callee.as_deref(), &e.kids, false, None, None)?;
         let base = self.pack(&args, line, col);
         let dest = self.alloc_temp();
         let idx = self.emit(Op::Call, dest, base, args.len() as i32, &e.text, line, col);
@@ -1316,7 +1322,7 @@ impl<'a> Compiler<'a> {
     fn compile_lambda(&mut self, e: &Expr) -> CResult<i32> {
         let lambda = e.lambda.as_deref().ok_or(Skip)?;
         let cap_names = self.lambda_captures(lambda);
-        let code = self.lower_lambda(lambda, &cap_names);
+        let code = self.lower_lambda(lambda, &cap_names).ok_or(Skip)?;
         let mut caps = Vec::new();
         let mut names = Vec::new();
         let mut flags = Vec::new();
@@ -1335,7 +1341,7 @@ impl<'a> Compiler<'a> {
         let dest = self.alloc_temp();
         let idx = self.emit(Op::Closure, dest, base, caps.len() as i32, "", line, col);
         self.out.insts[idx].proto = Some(Rc::new(lambda.clone()));
-        self.out.insts[idx].code = code;
+        self.out.insts[idx].code = Some(code);
         self.out.insts[idx].names = names;
         self.out.insts[idx].flags = flags;
         Ok(dest)
@@ -1514,11 +1520,14 @@ impl<'a> Compiler<'a> {
         if use_ufcs {
             let ufcs = ufcs.unwrap();
             let provided: Vec<Expr> = e.kids.iter().skip(1).cloned().collect();
-            let full = call_args(Some(&ufcs), &provided, true);
-            let mut packed = vec![self.compile_expr(recv)?];
-            for arg in &full {
-                packed.push(self.compile_expr(arg)?);
-            }
+            let recv_reg = self.compile_expr(recv)?;
+            let packed = self.compile_call_args(
+                Some(&ufcs),
+                &provided,
+                true,
+                Some(recv_reg),
+                None,
+            )?;
             let base = self.pack(&packed, line, col);
             let dest = self.alloc_temp();
             let idx = self.emit(
@@ -1540,11 +1549,19 @@ impl<'a> Compiler<'a> {
                 .as_ref()
                 .and_then(|ty| self.checker.lookup_method(ty, &e.text).1)
         });
-        let full = call_args(method.as_deref(), &provided, true);
-        let mut packed = vec![self.compile_expr(recv)?];
-        for arg in &full {
-            packed.push(self.compile_expr(arg)?);
-        }
+        let recv_reg = self.compile_expr(recv)?;
+        let method_self = recv_ty.clone().or_else(|| {
+            method
+                .as_ref()
+                .and_then(|func| self.method_owner(func))
+        });
+        let packed = self.compile_call_args(
+            method.as_deref(),
+            &provided,
+            true,
+            Some(recv_reg),
+            method_self,
+        )?;
         let base = self.pack(&packed, line, col);
         let dest = self.alloc_temp();
         self.emit(
@@ -1678,11 +1695,7 @@ impl<'a> Compiler<'a> {
         let line = e.span.line;
         let col = e.span.col;
         let provided: Vec<Expr> = e.kids.iter().skip(1).cloned().collect();
-        let full = call_args(Some(func), &provided, false);
-        let mut packed = Vec::new();
-        for arg in &full {
-            packed.push(self.compile_expr(arg)?);
-        }
+        let packed = self.compile_call_args(Some(func), &provided, false, None, None)?;
         let base = self.pack(&packed, line, col);
         let dest = self.alloc_temp();
         let file = func.file.replace('\\', "/");
@@ -1725,11 +1738,17 @@ impl<'a> Compiler<'a> {
         } else {
             self.checker.lookup_method(&parent, &e.text).1
         };
-        let full = call_args(method.as_deref(), &provided, true);
-        let mut packed = vec![self_slot];
-        for arg in &full {
-            packed.push(self.compile_expr(arg)?);
-        }
+        let packed = self.compile_call_args(
+            method.as_deref(),
+            &provided,
+            true,
+            Some(self_slot),
+            if parent.is_empty() {
+                None
+            } else {
+                Some(parent.clone())
+            },
+        )?;
         let base = self.pack(&packed, line, col);
         let dest = self.alloc_temp();
         let idx = self.emit(
@@ -1754,10 +1773,21 @@ impl<'a> Compiler<'a> {
         line: u32,
         col: u32,
     ) -> CResult<i32> {
-        let mut args = Vec::new();
-        for kid in kids.iter().skip(arg_start) {
-            args.push(self.compile_expr(kid)?);
+        if let Some((parent, missing)) = parse_missing_export(module) {
+            for kid in kids.iter().skip(arg_start) {
+                self.compile_expr(kid)?;
+            }
+            let dest = self.alloc_temp();
+            self.emit_runtime_throw(
+                &format!("module '{parent}' has no export '{missing}'"),
+                line,
+                col,
+            );
+            return Ok(dest);
         }
+        let provided: Vec<Expr> = kids.iter().skip(arg_start).cloned().collect();
+        let callee = self.module_fn(module, name);
+        let args = self.compile_call_args(callee.as_deref(), &provided, false, None, None)?;
         let base = self.pack(&args, line, col);
         let dest = self.alloc_temp();
         let idx = self.emit(Op::Call, dest, base, args.len() as i32, name, line, col);
@@ -1984,7 +2014,7 @@ impl<'a> Compiler<'a> {
             } else {
                 lit.export_mods.get(&e.text).cloned()
             };
-            return hit.map(Some).ok_or(Skip);
+            return Ok(Some(hit.unwrap_or_else(|| missing_export_key(&parent, &e.text))));
         }
         Ok(None)
     }
@@ -2070,6 +2100,9 @@ impl<'a> Compiler<'a> {
     }
 
     fn self_type(&self) -> Option<String> {
+        if let Some(forced) = &self.default_self {
+            return forced.clone().filter(|s| !s.is_empty());
+        }
         if let Some(forced) = &self.forced_self {
             return forced.clone().filter(|s| !s.is_empty());
         }
@@ -2237,6 +2270,11 @@ impl<'a> Compiler<'a> {
         base
     }
 
+    fn emit_runtime_throw(&mut self, message: &str, line: u32, col: u32) {
+        let src = self.load_const(Const::Str(message.to_string()), line, col);
+        self.emit(Op::Throw, src, 0, 0, "", line, col);
+    }
+
     fn emit(&mut self, op: Op, a: i32, b: i32, c: i32, s: &str, line: u32, col: u32) -> usize {
         self.out.insts.push(Inst::new(op, a, b, c, s, line, col));
         self.out.insts.len() - 1
@@ -2327,24 +2365,96 @@ fn concat(first: &[Stmt], second: &[Stmt]) -> Vec<Stmt> {
     out
 }
 
-fn call_args(func: Option<&FnDecl>, provided: &[Expr], method: bool) -> Vec<Expr> {
-    let mut all = provided.to_vec();
-    let Some(func) = func else {
-        return all;
-    };
-    let off = if method { 1 } else { 0 };
-    let max = func.params.len().saturating_sub(off);
-    while all.len() < max {
-        match func
-            .param_defaults
-            .get(off + all.len())
-            .and_then(|d| d.clone())
-        {
-            Some(default) => all.push(default),
-            None => break,
+impl<'a> Compiler<'a> {
+    fn compile_call_args(
+        &mut self,
+        func: Option<&FnDecl>,
+        provided: &[Expr],
+        method: bool,
+        recv: Option<i32>,
+        callee_self: Option<String>,
+    ) -> CResult<Vec<i32>> {
+        let mut packed = Vec::new();
+        if method {
+            packed.push(recv.ok_or(Skip)?);
         }
+        for expr in provided {
+            packed.push(self.compile_expr(expr)?);
+        }
+        let Some(func) = func else {
+            return Ok(packed);
+        };
+        while packed.len() < func.params.len() {
+            let Some(default) = func
+                .param_defaults
+                .get(packed.len())
+                .and_then(|d| d.clone())
+            else {
+                break;
+            };
+            let mut binds = Vec::new();
+            for (i, name) in func.params.iter().enumerate().take(packed.len()) {
+                binds.push((name.clone(), packed[i]));
+            }
+            packed.push(self.compile_default(&default, &binds, callee_self.clone())?);
+        }
+        Ok(packed)
     }
-    all
+
+    fn compile_default(
+        &mut self,
+        default: &Expr,
+        binds: &[(String, i32)],
+        callee_self: Option<String>,
+    ) -> CResult<i32> {
+        let mut saved_slots = Vec::new();
+        for (name, slot) in binds {
+            saved_slots.push((name.clone(), self.slots.get(name).copied()));
+            self.slots.insert(name.clone(), *slot);
+        }
+        let prev_self = self.default_self.clone();
+        self.default_self = Some(callee_self);
+        let result = self.compile_expr(default);
+        self.default_self = prev_self;
+        for (name, prev) in saved_slots {
+            match prev {
+                Some(slot) => {
+                    self.slots.insert(name, slot);
+                }
+                None => {
+                    self.slots.remove(&name);
+                }
+            }
+        }
+        result
+    }
+
+    fn method_owner(&self, func: &FnDecl) -> Option<String> {
+        let methods = self.checker.type_methods.borrow();
+        for (ty, map) in methods.iter() {
+            for candidate in map.values() {
+                if candidate.name == func.name
+                    && candidate.file == func.file
+                    && candidate.span.offset == func.span.offset
+                    && candidate.module == func.module
+                {
+                    return Some(ty.clone());
+                }
+            }
+        }
+        None
+    }
+
+    fn module_fn(&self, module: &str, name: &str) -> Option<rosegold_check::FnRc> {
+        let loaded = self.checker.loaded.borrow();
+        let lit = loaded.get(module)?;
+        let lit = lit.borrow();
+        lit.exports
+            .get(name)
+            .cloned()
+            .or_else(|| lit.fns.get(name).cloned())
+            .or_else(|| lit.from_fns.get(name).cloned())
+    }
 }
 
 fn is_signal_await(stmt: &Stmt) -> bool {
@@ -2387,6 +2497,15 @@ fn type_of_field(st: &rosegold_syntax::StructDecl, name: &str) -> String {
         .position(|f| f == name)
         .and_then(|i| st.field_types.get(i).cloned())
         .unwrap_or_default()
+}
+
+fn missing_export_key(parent: &str, name: &str) -> String {
+    format!("\u{1}missing:{parent}:{name}")
+}
+
+fn parse_missing_export(module: &str) -> Option<(&str, &str)> {
+    let rest = module.strip_prefix("\u{1}missing:")?;
+    rest.split_once(':')
 }
 
 fn internable(value: &Const) -> bool {

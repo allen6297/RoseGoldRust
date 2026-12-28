@@ -376,6 +376,7 @@ pub struct Interp {
     settings: Vec<SettingOption>,
     host: Option<*mut WorldHost>,
     compiled: HashMap<String, Option<Rc<BcFn>>>,
+    force_tree_walk: bool,
     pub(crate) ffi: crate::ffi::Cache,
     calls: Vec<RgFrame>,
     /// Struct and array pointers already being printed by `debug`.
@@ -429,6 +430,7 @@ fn run_source_mode(source: &str, path: &str, argv: &[String], tree: bool) -> Out
     }
     let mut interp = Interp::new(checker, argv);
     if tree {
+        interp.force_tree_walk = true;
         for code in interp.compiled.values_mut() {
             *code = None;
         }
@@ -599,7 +601,7 @@ pub fn run_file_tree_walk(path: &Path, argv: &[String]) -> Outcome {
     run_source_tree_walk(&source, &display, args)
 }
 
-/// One lowered function: `compiled` is false when the VM falls back to the tree walk.
+/// One lowered function: `compiled` is false when the function has no bytecode.
 #[derive(Clone, Debug)]
 pub struct BytecodeFnStatus {
     pub name: String,
@@ -1095,6 +1097,7 @@ impl Interp {
             settings: Vec::new(),
             host: None,
             compiled,
+            force_tree_walk: false,
             ffi: crate::ffi::Cache::default(),
             calls: Vec::new(),
             debug_stack: Vec::new(),
@@ -1360,25 +1363,26 @@ impl Interp {
         if self.call_depth >= MAX_CALL_DEPTH {
             return Err(self.runtime("call stack overflow", line, col));
         }
-        if args.len() < func.params.len() {
-            for i in args.len()..func.params.len() {
-                match func.param_defaults.get(i).and_then(|d| d.as_ref()) {
-                    Some(default) => args.push(self.eval(default)?),
-                    None => break,
+        if func.is_extern() {
+            if args.len() < func.params.len() {
+                for i in args.len()..func.params.len() {
+                    match func.param_defaults.get(i).and_then(|d| d.as_ref()) {
+                        Some(default) => args.push(self.eval(default)?),
+                        None => break,
+                    }
                 }
             }
-        }
-        if args.len() != func.params.len() && !(func.is_vararg && args.len() > func.params.len()) {
-            return Err(self.runtime(
-                &format!("{} takes {} argument(s)", func.name, func.params.len()),
-                line,
-                col,
-            ));
-        }
-        if func.is_deprecated {
-            self.emit(&format!("warning: '{}' is deprecated\n", func.name));
-        }
-        if func.is_extern() {
+            if args.len() != func.params.len() && !(func.is_vararg && args.len() > func.params.len())
+            {
+                return Err(self.runtime(
+                    &format!("{} takes {} argument(s)", func.name, func.params.len()),
+                    line,
+                    col,
+                ));
+            }
+            if func.is_deprecated {
+                self.emit(&format!("warning: '{}' is deprecated\n", func.name));
+            }
             let code = code.clone().or_else(|| {
                 self.compiled
                     .get(&compile::fn_key(func))
@@ -1406,16 +1410,56 @@ impl Interp {
             }
         }
         for (i, pname) in func.params.iter().enumerate() {
-            let val = args.get(i).cloned().unwrap_or(Value::Void);
-            frame.insert(
-                pname.clone(),
-                Binding {
-                    value: val,
-                    is_const: false,
-                },
-            );
+            if let Some(val) = args.get(i).cloned() {
+                frame.insert(
+                    pname.clone(),
+                    Binding {
+                        value: val,
+                        is_const: false,
+                    },
+                );
+            }
         }
         self.env.push(frame);
+        if args.len() < func.params.len() {
+            for i in args.len()..func.params.len() {
+                match func.param_defaults.get(i).and_then(|d| d.as_ref()) {
+                    Some(default) => {
+                        let value = match self.eval(default) {
+                            Ok(value) => value,
+                            Err(err) => {
+                                self.env.pop();
+                                *self.checker.current_module.borrow_mut() = prev_module;
+                                self.call_depth -= 1;
+                                return Err(err);
+                            }
+                        };
+                        args.push(value.clone());
+                        self.env.last_mut().unwrap().insert(
+                            func.params[i].clone(),
+                            Binding {
+                                value,
+                                is_const: false,
+                            },
+                        );
+                    }
+                    None => break,
+                }
+            }
+        }
+        if args.len() != func.params.len() && !(func.is_vararg && args.len() > func.params.len()) {
+            self.env.pop();
+            *self.checker.current_module.borrow_mut() = prev_module;
+            self.call_depth -= 1;
+            return Err(self.runtime(
+                &format!("{} takes {} argument(s)", func.name, func.params.len()),
+                line,
+                col,
+            ));
+        }
+        if func.is_deprecated {
+            self.emit(&format!("warning: '{}' is deprecated\n", func.name));
+        }
         let code = code.or_else(|| {
             self.compiled
                 .get(&compile::fn_key(func))
@@ -1424,7 +1468,7 @@ impl Interp {
         let prev_file = self.enter_fn(func, line, col);
         let result = if let Some(code) = code {
             vm::exec(self, &code, &args, vm_caps.as_ref())
-        } else {
+        } else if self.force_tree_walk {
             match self.exec_block(&func.body) {
                 Ok(Flow::Throw(value, tline, tcol)) => Err(Halt::Throw {
                     value,
@@ -1440,6 +1484,12 @@ impl Interp {
                 Ok(Flow::Next) => Ok(Value::Void),
                 Err(err) => Err(err),
             }
+        } else {
+            Err(self.runtime(
+                &format!("function '{}' was not lowered to bytecode", func.name),
+                line,
+                col,
+            ))
         };
         self.leave_fn(prev_file);
         self.env.pop();
@@ -6799,6 +6849,7 @@ mod tests {
         assert!(diags.iter().all(|d| d.severity != "error"), "{diags:?}");
         let mut interp = Interp::new(checker, &[path.to_string()]);
         if tree {
+            interp.force_tree_walk = true;
             for code in interp.compiled.values_mut() {
                 *code = None;
             }
