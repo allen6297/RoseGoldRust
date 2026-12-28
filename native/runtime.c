@@ -229,6 +229,8 @@ typedef struct RGWin {
 #if defined(_WIN32)
     HWND hwnd;
     int32_t dpi;
+#elif defined(__APPLE__)
+    void *hwnd;
 #else
     unsigned long hwnd;
 #endif

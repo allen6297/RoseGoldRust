@@ -1,6 +1,6 @@
 //! Software `__ui` host. Hidden windows always succeed. A visible window uses
-//! the platform desktop (Win32 on Windows, X11 on Linux) when one exists and
-//! throws `"cannot create window"` when it does not.
+//! the platform desktop (Win32 on Windows, X11 on Linux, AppKit on macOS) when
+//! one exists and throws `"cannot create window"` when it does not.
 //! Drawing, input queues, clipboard, and image decode are part of this host.
 
 #[path = "font.rs"]
@@ -990,13 +990,20 @@ fn backend_name() -> String {
     if cfg!(windows) {
         return "win32".to_string();
     }
-    if cfg!(target_os = "macos") {
-        return "cocoa".to_string();
+    #[cfg(target_os = "macos")]
+    {
+        if native::cocoa_available() {
+            return "cocoa".to_string();
+        }
+        return "none".to_string();
     }
-    if std::env::var("DISPLAY").ok().is_some_and(|v| !v.is_empty()) {
-        return "x11".to_string();
+    #[cfg(not(target_os = "macos"))]
+    {
+        if std::env::var("DISPLAY").ok().is_some_and(|v| !v.is_empty()) {
+            return "x11".to_string();
+        }
+        "none".to_string()
     }
-    "none".to_string()
 }
 
 fn platform_name() -> String {

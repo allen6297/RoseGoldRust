@@ -560,7 +560,14 @@ fn main(): Int {
         &["visible.rg".to_string()],
     );
     if result.message.contains("cannot create window") {
-        let desktop = cfg!(windows) || std::env::var("DISPLAY").ok().is_some_and(|v| !v.is_empty());
+        let desktop = cfg!(windows)
+            || cfg!(target_os = "macos")
+            || std::env::var("DISPLAY").ok().is_some_and(|v| !v.is_empty());
+        if cfg!(target_os = "macos") {
+            // AppKit windows must be created on the process main thread.
+            // `cargo test` runs this case on a worker thread.
+            return;
+        }
         assert!(
             !desktop,
             "visible window failed even though a desktop is available: {}",

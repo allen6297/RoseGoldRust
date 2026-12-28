@@ -428,6 +428,7 @@ dependencies = [
 name = "rosegold-eval"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "indexmap",
  "jpeg-decoder",
  "libloading",

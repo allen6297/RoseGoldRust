@@ -149,6 +149,8 @@ def stage_layout(stage_root: Path, binary: Path, target: str) -> None:
         stage_root / "builtin" / "std" / "lib.rg",
         stage_root / "native" / "runtime.c",
         stage_root / "native" / "host_ui.c",
+        stage_root / "native" / "host_cocoa.m",
+        stage_root / "native" / "host_cocoa.h",
         stage_root / "native" / "host_img.c",
         stage_root / "native" / "rg_value.h",
     ]

@@ -150,7 +150,7 @@ Std children: `std.math`, `std.str`, `std.io`, `std.vec`, `std.time`, `std.path`
 
 `std.helpers` is the small mod helper (`id`, `same_id`, `holding`, `block_at`, `air`, `replace_block`, `stack_at_least`). It calls `player.held`, `world.get_block`, `world.is_air`, `world.set_block`, and `player.count`, so it only works inside a hook. `rose-kit.rg` imports it.
 
-`std.ui` and `__ui` are the desktop window host (Win32 on Windows, X11 on Linux, or a hidden software window). They are not TerraLite screens. A mod can call them. The game will not show that window as a pack screen.
+`std.ui` and `__ui` are the desktop window host (Win32 on Windows, X11 on Linux, AppKit on macOS, or a hidden software window). They are not TerraLite screens. A mod can call them. The game will not show that window as a pack screen.
 
 `__io` paths are sandboxed at the mod root. For `src/mod.rg` that root is the folder above `src`. Otherwise it is the script's folder. `Pack::builtin().load_mod_data` reads files from that root. That is pack data, not a RoseGold call.
 
