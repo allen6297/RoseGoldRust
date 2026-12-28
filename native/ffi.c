@@ -557,6 +557,22 @@ static int rg_ffi_only_float(const char *ty) {
     return n == 1 && rg_ffi_streq(slots[0], "Float");
 }
 
+static int rg_ffi_hfa_doubles(const char *ty) {
+    char slots[8][16];
+    int n = 0;
+    int i;
+    rg_ffi_flatten(ty, slots, &n, 8);
+    if (n < 3 || n > 4) {
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        if (!rg_ffi_streq(slots[i], "Float")) {
+            return 0;
+        }
+    }
+    return n;
+}
+
 static const char *rg_ffi_suffix(void) {
 #if defined(_WIN32)
     return ".dll";
@@ -1706,7 +1722,7 @@ void rg_ffi_invoke(RGValue *dest, RGValue *args, int32_t argc, const char *lang,
         } else if (slots == 2) {
             rg_ffi_dispatch_pair(fn, sid, rg_ffi_pair_class(ret), outslots, cargs);
         } else {
-            rg_ffi_dispatch_sret(fn, sid, outslots, cargs);
+            rg_ffi_dispatch_sret(fn, sid, outslots, cargs, argc, rg_ffi_hfa_doubles(ret));
         }
         rg_ffi_unpack_value(ret, outslots, dest);
         free(outslots);

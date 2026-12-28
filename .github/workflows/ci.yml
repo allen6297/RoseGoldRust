@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: [master]
   pull_request:
 
 jobs:
@@ -9,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -38,6 +39,10 @@ jobs:
               exit 0
             fi
             echo "clang is required for LLVM linking and the Godot GDExtension build" >&2
+            exit 1
+          fi
+          if [ "${RUNNER_OS}" = "macOS" ]; then
+            echo "clang is required for LLVM linking, the AppKit backend, and the Godot GDExtension build" >&2
             exit 1
           fi
           sudo apt-get update
@@ -74,6 +79,20 @@ jobs:
           "$RG" run examples/hello.rg
           "$RG" test examples
           "$RG" test tests
+          if [ "${RUNNER_OS}" = "macOS" ]; then
+            VIS="${RUNNER_TEMP:-/tmp}/rg-visible-ui.rg"
+            printf '%s\n' \
+              'import ui;' \
+              'fn main(): Int {' \
+              '    var w = try ui.open("rg-ci-visible", 80, 60);' \
+              '    checks.that(w.alive());' \
+              '    print(ui.platform());' \
+              '    print(ui.backend());' \
+              '    w.close();' \
+              '    return 0;' \
+              '}' > "$VIS"
+            "$RG" run "$VIS"
+          fi
 
       - name: LLVM conformance
         shell: bash
@@ -87,7 +106,7 @@ jobs:
             if ! command -v clang >/dev/null 2>&1 && [ -x "/c/Program Files/LLVM/bin/clang.exe" ]; then
               export PATH="/c/Program Files/LLVM/bin:$PATH"
             fi
-          elif ! command -v clang >/dev/null 2>&1; then
+          elif [ "${RUNNER_OS}" = "Linux" ] && ! command -v clang >/dev/null 2>&1; then
             sudo apt-get update
             sudo apt-get install -y clang
           fi
@@ -105,6 +124,22 @@ jobs:
             "$RG" llvm --run "$f"
           done
           clang -std=c11 -c native/runtime.c -I native -o "$OBJ"
+          if [ "${RUNNER_OS}" = "macOS" ]; then
+            COCOA_OBJ="${RUNNER_TEMP:-/tmp}/host_cocoa.o"
+            clang -fobjc-arc -Wall -Wextra -c native/host_cocoa.m -I native -o "$COCOA_OBJ"
+            PROBE_SRC="${RUNNER_TEMP:-/tmp}/rg_cocoa_probe.c"
+            PROBE_BIN="${RUNNER_TEMP:-/tmp}/rg_cocoa_probe"
+            printf '%s\n' \
+              '#include "host_cocoa.h"' \
+              '#include <stdio.h>' \
+              'int main(void) {' \
+              '    printf("rg_cocoa_available=%d\n", rg_cocoa_available());' \
+              '    return 0;' \
+              '}' > "$PROBE_SRC"
+            clang -std=c11 -I native -o "$PROBE_BIN" "$PROBE_SRC" "$COCOA_OBJ" \
+              -framework AppKit -framework Foundation -framework CoreGraphics
+            "$PROBE_BIN"
+          fi
 
       - name: Godot GDExtension demo
         shell: bash
@@ -124,6 +159,9 @@ jobs:
           if [ "${RUNNER_OS}" = "Windows" ]; then
             HOST=godot/demo/bin/rosegold_godot.dll
             LIB="$OUT.dll"
+          elif [ "${RUNNER_OS}" = "macOS" ]; then
+            HOST=godot/demo/bin/rosegold_godot.dylib
+            LIB="$OUT.dylib"
           fi
           test -f "$HOST"
           test -f "$LIB"
@@ -140,6 +178,8 @@ jobs:
           fi
           if [ "${RUNNER_OS}" = "Windows" ]; then
             clang -std=c11 -Wall -Wextra -Werror -shared -I godot/include -o "$HOST.check" godot/src/rosegold_language.c
+          elif [ "${RUNNER_OS}" = "macOS" ]; then
+            clang -std=c11 -Wall -Wextra -Werror -shared -fPIC -I godot/include -o "$HOST.check" godot/src/rosegold_language.c
           else
             clang -std=c11 -Wall -Wextra -Werror -shared -fPIC -I godot/include -o "$HOST.check" godot/src/rosegold_language.c -ldl
           fi
@@ -149,6 +189,9 @@ jobs:
               return 0
             fi
             if command -v llvm-nm >/dev/null 2>&1 && llvm-nm --defined-only "$lib" | grep -q "rosegold_library_init"; then
+              return 0
+            fi
+            if [ "${RUNNER_OS}" = "macOS" ] && command -v nm >/dev/null 2>&1 && nm -gU "$lib" | grep -q "rosegold_library_init"; then
               return 0
             fi
             if command -v nm >/dev/null 2>&1 && nm -D "$lib" | grep -q "rosegold_library_init"; then

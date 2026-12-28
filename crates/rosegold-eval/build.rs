@@ -19,6 +19,18 @@ fn main() {
     fs::write(dir.join("ffi_cb.rs"), generate()).expect("write ffi_cb.rs");
     fs::write(dir.join("ffi_call.rs"), generate_calls()).expect("write ffi_call.rs");
     compile_macos_ui();
+    compile_aarch64_sret();
+}
+
+fn compile_aarch64_sret() {
+    if env::var("CARGO_CFG_TARGET_ARCH").as_deref() != Ok("aarch64") {
+        return;
+    }
+    let manifest = env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+    let native = Path::new(&manifest).join("../../native");
+    let source = native.join("ffi_sret.c");
+    println!("cargo:rerun-if-changed={}", source.display());
+    cc::Build::new().file(&source).include(&native).compile("rg_ffi_sret");
 }
 
 fn compile_macos_ui() {

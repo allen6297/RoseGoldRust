@@ -9,7 +9,9 @@
 //! layout per item, not an inline C array. A struct or class result is
 //! returned by value: one slot in a register, two slots by the platform ABI
 //! (Windows x64 hidden pointer, System V AMD64 register pairs), and larger
-//! aggregates through a hidden result pointer. A function result is a C
+//! aggregates through a hidden result pointer (first argument on x86_64,
+//! `x8` on AArch64). Homogeneous AArch64 float returns of three or four
+//! doubles use SIMD registers. A function result is a C
 //! function pointer. A call takes at most six arguments. Callbacks take at
 //! most four arguments of `Int`, `Float`, `Ptr`, or `String`. The library path
 //! stays relative to the script and cannot contain `..`.
@@ -1010,8 +1012,87 @@ fn call_by_value(
         return value_from_slots(lay, &pair);
     }
     let mut buf = vec![0u64; slots];
-    dispatch_sret(&lib, &name, symbol, path, buf.as_mut_ptr(), args)?;
+    #[cfg(target_arch = "aarch64")]
+    {
+        call_sret_aarch64(&lib, &name, symbol, path, buf.as_mut_ptr(), args, hfa_float_count(lay))?;
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        dispatch_sret(&lib, &name, symbol, path, buf.as_mut_ptr(), args)?;
+    }
     value_from_slots(lay, &buf)
+}
+
+#[cfg(target_arch = "aarch64")]
+fn hfa_float_count(lay: &Lay) -> i32 {
+    let mut slots = Vec::new();
+    flatten_scalars(lay, &mut slots);
+    if (slots.len() == 3 || slots.len() == 4) && slots.iter().all(|ty| ty == "Float") {
+        slots.len() as i32
+    } else {
+        0
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+fn call_sret_aarch64(
+    lib: &Library,
+    name: &[u8],
+    symbol: &str,
+    path: &Path,
+    buf: *mut u64,
+    args: &Prepared,
+    hfa_n: i32,
+) -> Result<(), String> {
+    if args.items.len() > 6 {
+        return Err("ffi function takes at most 6 arguments".to_string());
+    }
+    let func = unsafe { lib.get::<unsafe extern "C" fn()>(name) }
+        .map_err(|err| missing(symbol, path, err))?;
+    let mut kinds = [0i32; 6];
+    let mut ints = [0u64; 6];
+    let mut floats = [0f64; 6];
+    for (i, item) in args.items.iter().enumerate() {
+        match item.kind {
+            Kind::Float => {
+                kinds[i] = 1;
+                floats[i] = item.float;
+            }
+            Kind::Str => {
+                kinds[i] = 2;
+                ints[i] = item.ptr as u64;
+            }
+            Kind::Int => {
+                kinds[i] = 0;
+                ints[i] = item.int as u64;
+            }
+        }
+    }
+    unsafe {
+        rg_ffi_call_sret_aarch64(
+            *func as *const () as *mut std::ffi::c_void,
+            buf,
+            args.items.len() as i32,
+            kinds.as_ptr(),
+            ints.as_ptr(),
+            floats.as_ptr(),
+            hfa_n,
+        );
+    }
+    Ok(())
+}
+
+#[cfg(target_arch = "aarch64")]
+extern "C" {
+    fn rg_ffi_call_sret_aarch64(
+        func: *mut std::ffi::c_void,
+        buf: *mut u64,
+        nargs: i32,
+        kinds: *const i32,
+        ints: *const u64,
+        floats: *const f64,
+        hfa_n: i32,
+    );
 }
 
 fn flatten_scalars(lay: &Lay, out: &mut Vec<String>) {

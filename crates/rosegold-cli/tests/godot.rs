@@ -175,6 +175,8 @@ fn godot_demo_builds_shared_library_and_exports_entry() {
 fn undefined_symbols(library: &Path) -> String {
     let tools: &[(&str, &[&str])] = if cfg!(windows) {
         &[("llvm-nm", &["--undefined-only"]), ("dumpbin", &["/imports"])]
+    } else if cfg!(target_os = "macos") {
+        &[("nm", &["-u"]), ("llvm-nm", &["--undefined-only"])]
     } else {
         &[("nm", &["-D"]), ("llvm-nm", &["--undefined-only"])]
     };
@@ -314,7 +316,7 @@ int main(int argc, char **argv) {
     let loader = dir.join(if cfg!(windows) { "loader.exe" } else { "loader" });
     let mut clang = Command::new("clang");
     clang.arg("-std=c11").arg("-o").arg(&loader).arg(&loader_src);
-    if !cfg!(windows) {
+    if !cfg!(windows) && !cfg!(target_os = "macos") {
         clang.arg("-ldl");
     }
     let compiled = clang.output().expect("spawn clang loader");
