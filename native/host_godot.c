@@ -20,17 +20,21 @@ static int g_godot_jmp_depth;
 
 static void rg_godot_throw_msg(const char *msg) {
     RGValue err;
+    memset(&err, 0, sizeof(err));
     const char *text = msg != NULL ? msg : "runtime error";
     size_t n = strlen(text);
     char *copy = (char *) malloc(n + 1);
     if (copy == NULL) {
         rg_set_string(&err, "runtime error");
         rg_throw(&err);
+        rg_drop(&err);
         return;
     }
     memcpy(copy, text, n + 1);
     rg_set_string(&err, copy);
+    free(copy);
     rg_throw(&err);
+    rg_drop(&err);
 }
 
 static void rg_godot_fatal(const char *msg) {
@@ -72,10 +76,15 @@ RG_EXPORT void rg_script_init(void) {
     rg_godot_leave();
 }
 
+RG_EXPORT void rg_script_drop(RGValue *v) {
+    rg_drop(v);
+}
+
 RG_EXPORT void rg_script_new(int64_t object_id, RGValue *dest) {
     if (dest == NULL) {
         return;
     }
+    rg_set_void(dest);
     rg_set_fatal_hook(rg_godot_fatal);
     if (g_godot_jmp_depth < RG_GODOT_JMP_MAX) {
         if (setjmp(g_godot_jmp[g_godot_jmp_depth]) != 0) {
@@ -102,7 +111,7 @@ RG_EXPORT void rg_script_call(RGValue *self, const char *method, RGValue *args, 
         argc = 0;
     }
     n = argc + 1;
-    base = (RGValue *) malloc((size_t) n * sizeof(RGValue));
+    base = (RGValue *) calloc((size_t) n, sizeof(RGValue));
     if (base == NULL) {
         rg_godot_throw_msg("out of memory");
         return;
@@ -110,6 +119,10 @@ RG_EXPORT void rg_script_call(RGValue *self, const char *method, RGValue *args, 
     rg_set_fatal_hook(rg_godot_fatal);
     if (g_godot_jmp_depth < RG_GODOT_JMP_MAX) {
         if (setjmp(g_godot_jmp[g_godot_jmp_depth]) != 0) {
+            int32_t i;
+            for (i = 0; i < n; i++) {
+                rg_drop(&base[i]);
+            }
             free(base);
             rg_set_void(dest);
             return;
@@ -121,6 +134,12 @@ RG_EXPORT void rg_script_call(RGValue *self, const char *method, RGValue *args, 
     rg_godot_props_begin();
     rg_call_method(dest, base, n, method);
     rg_godot_leave();
+    {
+        int32_t i;
+        for (i = 0; i < n; i++) {
+            rg_drop(&base[i]);
+        }
+    }
     free(base);
 }
 
@@ -146,7 +165,7 @@ RG_EXPORT void rg_script_call_val(RGValue *fn, RGValue *args, int32_t argc, RGVa
         argc = 0;
     }
     n = argc + 1;
-    base = (RGValue *) malloc((size_t) n * sizeof(RGValue));
+    base = (RGValue *) calloc((size_t) n, sizeof(RGValue));
     if (base == NULL) {
         rg_godot_throw_msg("out of memory");
         return;
@@ -154,6 +173,10 @@ RG_EXPORT void rg_script_call_val(RGValue *fn, RGValue *args, int32_t argc, RGVa
     rg_set_fatal_hook(rg_godot_fatal);
     if (g_godot_jmp_depth < RG_GODOT_JMP_MAX) {
         if (setjmp(g_godot_jmp[g_godot_jmp_depth]) != 0) {
+            int32_t i;
+            for (i = 0; i < n; i++) {
+                rg_drop(&base[i]);
+            }
             free(base);
             rg_set_void(dest);
             return;
@@ -164,6 +187,12 @@ RG_EXPORT void rg_script_call_val(RGValue *fn, RGValue *args, int32_t argc, RGVa
     rg_script_copy_args(&base[1], args, argc);
     rg_call_val(dest, base, n);
     rg_godot_leave();
+    {
+        int32_t i;
+        for (i = 0; i < n; i++) {
+            rg_drop(&base[i]);
+        }
+    }
     free(base);
 }
 
@@ -178,6 +207,7 @@ RG_EXPORT void rg_script_get(RGValue *self, const char *field, RGValue *dest) {
             return;
         }
     }
+    rg_set_void(dest);
     rg_godot_armed();
     rg_member(dest, self, field);
     rg_godot_leave();
@@ -263,6 +293,7 @@ RG_EXPORT void rg_script_new_data(RGValue *dest, const char *type, RGValue *fiel
 
 RG_EXPORT void rg_script_new_vec2(RGValue *dest, double x, double y) {
     RGValue fields[2];
+    memset(fields, 0, sizeof(fields));
     const char *names[2];
     names[0] = "x";
     names[1] = "y";
@@ -273,6 +304,7 @@ RG_EXPORT void rg_script_new_vec2(RGValue *dest, double x, double y) {
 
 RG_EXPORT void rg_script_new_vec2i(RGValue *dest, int64_t x, int64_t y) {
     RGValue fields[2];
+    memset(fields, 0, sizeof(fields));
     const char *names[2];
     names[0] = "x";
     names[1] = "y";
@@ -283,6 +315,7 @@ RG_EXPORT void rg_script_new_vec2i(RGValue *dest, int64_t x, int64_t y) {
 
 RG_EXPORT void rg_script_new_vec3(RGValue *dest, double x, double y, double z) {
     RGValue fields[3];
+    memset(fields, 0, sizeof(fields));
     const char *names[3];
     names[0] = "x";
     names[1] = "y";
@@ -295,6 +328,7 @@ RG_EXPORT void rg_script_new_vec3(RGValue *dest, double x, double y, double z) {
 
 RG_EXPORT void rg_script_new_vec4(RGValue *dest, double x, double y, double z, double w) {
     RGValue fields[4];
+    memset(fields, 0, sizeof(fields));
     const char *names[4];
     names[0] = "x";
     names[1] = "y";
@@ -309,6 +343,7 @@ RG_EXPORT void rg_script_new_vec4(RGValue *dest, double x, double y, double z, d
 
 RG_EXPORT void rg_script_new_vec3i(RGValue *dest, int64_t x, int64_t y, int64_t z) {
     RGValue fields[3];
+    memset(fields, 0, sizeof(fields));
     const char *names[3];
     names[0] = "x";
     names[1] = "y";
@@ -363,6 +398,7 @@ static void color_hsv(double r, double g, double b, double *h, double *s, double
 
 RG_EXPORT void rg_script_new_color(RGValue *dest, double r, double g, double b, double a) {
     RGValue fields[14];
+    memset(fields, 0, sizeof(fields));
     const char *names[14];
     double h;
     double s;
@@ -401,6 +437,7 @@ RG_EXPORT void rg_script_new_color(RGValue *dest, double r, double g, double b, 
 
 RG_EXPORT void rg_script_new_rect2(RGValue *dest, double px, double py, double sx, double sy) {
     RGValue fields[3];
+    memset(fields, 0, sizeof(fields));
     const char *names[3];
     names[0] = "position";
     names[1] = "size";
@@ -417,7 +454,9 @@ RG_EXPORT void rg_script_new_array(RGValue *dest) {
 
 RG_EXPORT void rg_script_array_push(RGValue *arr, const RGValue *item) {
     RGValue base[2];
+    memset(base, 0, sizeof(base));
     RGValue out;
+    memset(&out, 0, sizeof(out));
     if (arr == NULL) {
         return;
     }
@@ -428,6 +467,7 @@ RG_EXPORT void rg_script_array_push(RGValue *arr, const RGValue *item) {
 
 RG_EXPORT int32_t rg_script_len(const RGValue *v) {
     RGValue out;
+    memset(&out, 0, sizeof(out));
     rg_len(&out, v);
     if (out.kind != RG_INT || out.i < 0 || out.i > 2147483647) {
         return 0;
@@ -437,6 +477,7 @@ RG_EXPORT int32_t rg_script_len(const RGValue *v) {
 
 RG_EXPORT void rg_script_array_get(RGValue *dest, const RGValue *arr, int32_t index) {
     RGValue idx;
+    memset(&idx, 0, sizeof(idx));
     rg_set_int(&idx, index);
     rg_index_get(dest, arr, &idx);
 }
@@ -447,6 +488,7 @@ RG_EXPORT void rg_script_new_map(RGValue *dest) {
 
 RG_EXPORT void rg_script_map_put(RGValue *map, const char *key, const RGValue *value) {
     RGValue k;
+    memset(&k, 0, sizeof(k));
     if (map == NULL) {
         return;
     }
@@ -460,12 +502,14 @@ RG_EXPORT void rg_script_map_key_at(RGValue *dest, const RGValue *map, int32_t i
 
 RG_EXPORT void rg_script_map_get(RGValue *dest, const RGValue *map, const char *key) {
     RGValue k;
+    memset(&k, 0, sizeof(k));
     rg_set_string(&k, key != NULL ? key : "");
     rg_index_get(dest, map, &k);
 }
 
 RG_EXPORT void rg_script_new_transform2d(RGValue *dest, double xx, double xy, double yx, double yy, double ox, double oy) {
     RGValue fields[3];
+    memset(fields, 0, sizeof(fields));
     const char *names[3];
     names[0] = "x";
     names[1] = "y";
@@ -531,6 +575,7 @@ RG_EXPORT void rg_script_set_string(RGValue *v, const char *s) {
     }
     memcpy(copy, s, strlen(s) + 1);
     rg_set_string(v, copy);
+    free(copy);
 }
 
 RG_EXPORT double rg_script_get_float(const RGValue *v) {

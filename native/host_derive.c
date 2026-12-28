@@ -267,8 +267,8 @@ static void rg_plain_text(RGBuf *b, const RGValue *v, RGSeen *seen) {
 
 static char *rg_plain_owned(const RGValue *v) {
     RGBuf b;
-    RGSeen seen;
     memset(&b, 0, sizeof(b));
+    RGSeen seen;
     memset(&seen, 0, sizeof(seen));
     rg_plain_text(&b, v, &seen);
     free(seen.items);
@@ -281,11 +281,15 @@ static int32_t rg_format_enum_debug(RGBuf *b, const char *ty, const char *varian
 
 static int32_t rg_call_debug_method(RGBuf *b, const RGValue *v, RGFn fn) {
     RGValue arg;
+    memset(&arg, 0, sizeof(arg));
     RGValue out;
+    memset(&out, 0, sizeof(out));
     rg_copy(&arg, v);
     rg_set_void(&out);
     fn(&out, &arg, 1);
     if (rg_has_throw()) {
+        rg_drop(&arg);
+        rg_drop(&out);
         return 0;
     }
     if (out.kind == RG_STRING) {
@@ -295,6 +299,8 @@ static int32_t rg_call_debug_method(RGBuf *b, const RGValue *v, RGFn fn) {
         rg_buf_str(b, plain);
         free(plain);
     }
+    rg_drop(&arg);
+    rg_drop(&out);
     return 1;
 }
 
@@ -500,7 +506,9 @@ static int32_t rg_eq_plain_derived(const RGValue *left, const RGValue *right);
 
 static int32_t rg_call_eq_method(const RGValue *left, const RGValue *right, RGFn fn) {
     RGValue args[2];
+    memset(args, 0, sizeof(args));
     RGValue out;
+    memset(&out, 0, sizeof(out));
     rg_copy(&args[0], left);
     rg_copy(&args[1], right);
     rg_set_void(&out);
@@ -706,7 +714,7 @@ static RGSignal *rg_clone_signal(RGSignal *src) {
     sig = rg_new_signal(src->name, src->arity);
     sig->object_id = 0;
     if (src->nlisten > 0 && src->listeners != NULL) {
-        sig->listeners = (RGValue *) malloc((size_t) src->nlisten * sizeof(RGValue));
+        sig->listeners = (RGValue *) calloc((size_t) src->nlisten, sizeof(RGValue));
         sig->once = (int32_t *) malloc((size_t) src->nlisten * sizeof(int32_t));
         if (sig->listeners == NULL || sig->once == NULL) {
             rg_die("out of memory");
@@ -726,6 +734,7 @@ static int32_t rg_copy_struct_fields(RGValue *dest, RGStruct *src, RGValue *args
     int32_t n = 0;
     int32_t i;
     RGValue boxed;
+    memset(&boxed, 0, sizeof(boxed));
     if (src == NULL) {
         rg_throw_str("clone needs a struct, data, class, or enum");
         return 0;
@@ -745,6 +754,7 @@ static int32_t rg_copy_struct_fields(RGValue *dest, RGStruct *src, RGValue *args
     if (made == NULL) {
         rg_die("out of memory");
     }
+    made->refs = 1;
     made->name = rg_strdup(src->name != NULL ? src->name : "");
     made->len = 0;
     made->is_data = src->is_data;
@@ -770,6 +780,7 @@ static int32_t rg_copy_struct_fields(RGValue *dest, RGStruct *src, RGValue *args
         const char *field;
         int32_t at;
         RGValue copied;
+        memset(&copied, 0, sizeof(copied));
         if (field_at >= 0) {
             if (args[field_at + i].kind != RG_STRING) {
                 rg_throw_str("derive field name must be a string");
@@ -819,6 +830,7 @@ static int32_t rg_copy_enum_payload(RGValue *dest, RGEnum *src) {
     if (made == NULL) {
         rg_die("out of memory");
     }
+    made->refs = 1;
     made->type = rg_strdup(src->type != NULL ? src->type : "");
     made->variant = rg_strdup(src->variant != NULL ? src->variant : "");
     made->n = src->n;
@@ -837,6 +849,7 @@ static int32_t rg_copy_enum_payload(RGValue *dest, RGEnum *src) {
         }
         for (i = 0; i < src->n; i++) {
             RGValue copied;
+            memset(&copied, 0, sizeof(copied));
             rg_set_void(&copied);
             if (!rg_clone_field(&copied, &src->payload[i])) {
                 return 0;
@@ -847,6 +860,7 @@ static int32_t rg_copy_enum_payload(RGValue *dest, RGEnum *src) {
             }
         }
     }
+    rg_drop(dest);
     dest->kind = RG_ENUM;
     dest->i = 0;
     dest->p = (const char *) made;
@@ -862,6 +876,7 @@ static int32_t rg_clone_field(RGValue *dest, const RGValue *value) {
     fn = rg_value_method(value, "clone");
     if (fn != NULL) {
         RGValue arg;
+        memset(&arg, 0, sizeof(arg));
         rg_copy(&arg, value);
         fn(dest, &arg, 1);
         return !rg_has_throw();
@@ -871,6 +886,7 @@ static int32_t rg_clone_field(RGValue *dest, const RGValue *value) {
         RGArray *made = rg_alloc_array(src != NULL ? src->len : 0);
         int32_t i;
         RGValue boxed;
+        memset(&boxed, 0, sizeof(boxed));
         rg_set_array(&boxed, made);
         if (src != NULL) {
             rg_clone_store(src, &boxed);
@@ -888,11 +904,13 @@ static int32_t rg_clone_field(RGValue *dest, const RGValue *value) {
         RGMap *made = rg_alloc_map(src != NULL ? src->len : 0);
         int32_t i;
         RGValue boxed;
+        memset(&boxed, 0, sizeof(boxed));
         rg_set_map(&boxed, made);
         if (src != NULL) {
             rg_clone_store(src, &boxed);
             for (i = 0; i < src->len; i++) {
                 RGValue copied;
+                memset(&copied, 0, sizeof(copied));
                 rg_set_void(&copied);
                 if (!rg_clone_field(&copied, &src->entries[i].value)) {
                     return 0;
@@ -1023,6 +1041,7 @@ void rg_assert_src(RGValue *dest, RGValue *args, int32_t argc) {
 void rg_debug_derived(RGValue *dest, RGValue *args, int32_t argc) {
     const char *ty;
     RGBuf b;
+    memset(&b, 0, sizeof(b));
     int32_t i;
     int32_t wrote = 0;
     if (dest == NULL) {
@@ -1094,7 +1113,7 @@ void rg_debug_derived(RGValue *dest, RGValue *args, int32_t argc) {
         rg_throw_str("debug needs a struct, data, class, or enum");
         return;
     }
-    rg_set_string(dest, rg_buf_take(&b));
+    rg_set_string_take(dest, rg_buf_take(&b));
 }
 
 void rg_clone_derived(RGValue *dest, RGValue *args, int32_t argc) {

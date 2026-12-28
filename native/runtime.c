@@ -13,6 +13,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,6 +27,7 @@
 #include <io.h>
 #include <sys/stat.h>
 #else
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -36,13 +38,20 @@
 #define RG_MAX_SLEEP_MS 60000
 #define RG_MAX_REPEAT_BYTES (16L * 1024L * 1024L)
 
+typedef struct RGStr {
+    uint32_t refs;
+    char data[1];
+} RGStr;
+
 typedef struct RGArray {
+    uint32_t refs;
     int32_t len;
     int32_t cap;
     RGValue *items;
 } RGArray;
 
 typedef struct RGRange {
+    uint32_t refs;
     int64_t end;
     int32_t inclusive;
 } RGRange;
@@ -53,12 +62,16 @@ typedef struct RGMapEntry {
 } RGMapEntry;
 
 typedef struct RGMap {
+    uint32_t refs;
     int32_t len;
     int32_t cap;
     RGMapEntry *entries;
+    int32_t *index;
+    int32_t index_cap;
 } RGMap;
 
 typedef struct RGStruct {
+    uint32_t refs;
     char *name;
     int32_t len;
     int32_t is_data;
@@ -86,6 +99,7 @@ typedef struct RGParentReg {
 } RGParentReg;
 
 typedef struct RGEnum {
+    uint32_t refs;
     char *type;
     char *variant;
     int32_t n;
@@ -101,6 +115,7 @@ typedef struct RGEnumReg {
 } RGEnumReg;
 
 typedef struct RGFnVal {
+    uint32_t refs;
     RGFn fn;
     int32_t arity;
     int32_t ncaps;
@@ -109,6 +124,7 @@ typedef struct RGFnVal {
 } RGFnVal;
 
 typedef struct RGSignal {
+    uint32_t refs;
     char *name;
     int32_t arity;
     int32_t nlisten;
@@ -138,6 +154,7 @@ enum {
 };
 
 typedef struct RGFuture {
+    uint32_t refs;
     int32_t state;
     RGValue result;
     RGValue error;
@@ -206,6 +223,9 @@ typedef struct RGWin {
     int32_t fb_w;
     int32_t fb_h;
     uint32_t *fb;
+    RGValue frame_fn;
+    int32_t has_frame;
+    int32_t needs_frame;
 #if defined(_WIN32)
     HWND hwnd;
     int32_t dpi;
@@ -239,7 +259,9 @@ static int g_prop_depth;
 static RGPrintFn g_print_fn;
 static FILE *g_write_fp;
 
-void rg_set_void(RGValue *v) {
+static void rg_die(const char *msg);
+
+static void rg_clear(RGValue *v) {
     if (v == NULL) {
         return;
     }
@@ -248,10 +270,44 @@ void rg_set_void(RGValue *v) {
     v->p = NULL;
 }
 
+static RGStr *rg_str_hdr(const char *p) {
+    if (p == NULL) {
+        return NULL;
+    }
+    return (RGStr *) (void *) ((char *) p - offsetof(RGStr, data));
+}
+
+static char *rg_str_new(const char *s) {
+    size_t n;
+    RGStr *h;
+    if (s == NULL) {
+        s = "";
+    }
+    n = strlen(s);
+    h = (RGStr *) malloc(offsetof(RGStr, data) + n + 1);
+    if (h == NULL) {
+        rg_die("out of memory");
+    }
+    h->refs = 1;
+    memcpy(h->data, s, n + 1);
+    return h->data;
+}
+
+static void rg_retain(const RGValue *v);
+void rg_drop(RGValue *v);
+
+void rg_set_void(RGValue *v) {
+    if (v == NULL) {
+        return;
+    }
+    rg_drop(v);
+}
+
 void rg_set_bool(RGValue *v, int32_t b) {
     if (v == NULL) {
         return;
     }
+    rg_drop(v);
     v->kind = RG_BOOL;
     v->i = b ? 1 : 0;
     v->p = NULL;
@@ -261,6 +317,7 @@ void rg_set_int(RGValue *v, int64_t n) {
     if (v == NULL) {
         return;
     }
+    rg_drop(v);
     v->kind = RG_INT;
     v->i = n;
     v->p = NULL;
@@ -270,21 +327,33 @@ void rg_set_float(RGValue *v, double x) {
     if (v == NULL) {
         return;
     }
+    rg_drop(v);
     v->kind = RG_FLOAT;
     memcpy(&v->i, &x, sizeof(x));
     v->p = NULL;
 }
 
+
+static void rg_set_string_take(RGValue *v, char *s) {
+    rg_set_string(v, s != NULL ? s : "");
+    free(s);
+}
+
 void rg_set_string(RGValue *v, const char *s) {
+    char *owned;
     if (v == NULL) {
         return;
     }
+    owned = rg_str_new(s);
+    rg_drop(v);
     v->kind = RG_STRING;
     v->i = 0;
-    v->p = s;
+    v->p = owned;
 }
 
 void rg_copy(RGValue *dst, const RGValue *src) {
+    RGValue tmp;
+    memset(&tmp, 0, sizeof(tmp));
     if (dst == NULL) {
         return;
     }
@@ -292,7 +361,13 @@ void rg_copy(RGValue *dst, const RGValue *src) {
         rg_set_void(dst);
         return;
     }
-    *dst = *src;
+    if (dst == src) {
+        return;
+    }
+    tmp = *src;
+    rg_retain(&tmp);
+    rg_drop(dst);
+    *dst = tmp;
 }
 
 static void (*g_fatal_hook)(const char *msg);
@@ -391,11 +466,261 @@ static RGSignal *rg_as_signal(const RGValue *v) {
     return (RGSignal *) (void *) v->p;
 }
 
+static RGFuture *rg_as_future(const RGValue *v);
+
+static void rg_retain_signal(RGSignal *sig) {
+    if (sig != NULL) {
+        sig->refs++;
+    }
+}
+
+static void rg_retain_future(RGFuture *fut) {
+    if (fut != NULL) {
+        fut->refs++;
+    }
+}
+
+static void rg_drop_n(RGValue *vals, int32_t n) {
+    int32_t i;
+    if (vals == NULL) {
+        return;
+    }
+    for (i = 0; i < n; i++) {
+        rg_drop(&vals[i]);
+    }
+}
+
+static void rg_retain(const RGValue *v) {
+    if (v == NULL || v->p == NULL) {
+        return;
+    }
+    switch (v->kind) {
+        case RG_STRING: {
+            RGStr *h = rg_str_hdr(v->p);
+            if (h != NULL) {
+                h->refs++;
+            }
+            break;
+        }
+        case RG_ARRAY: {
+            RGArray *arr = (RGArray *) (void *) v->p;
+            arr->refs++;
+            break;
+        }
+        case RG_RANGE: {
+            RGRange *r = (RGRange *) (void *) v->p;
+            r->refs++;
+            break;
+        }
+        case RG_MAP: {
+            RGMap *m = (RGMap *) (void *) v->p;
+            m->refs++;
+            break;
+        }
+        case RG_STRUCT: {
+            RGStruct *s = (RGStruct *) (void *) v->p;
+            s->refs++;
+            break;
+        }
+        case RG_ENUM: {
+            RGEnum *en = (RGEnum *) (void *) v->p;
+            en->refs++;
+            break;
+        }
+        case RG_FN: {
+            RGFnVal *f = (RGFnVal *) (void *) v->p;
+            f->refs++;
+            break;
+        }
+        case RG_FUTURE: {
+            RGFuture *fut = (RGFuture *) (void *) v->p;
+            fut->refs++;
+            break;
+        }
+        case RG_SIGNAL: {
+            RGSignal *sig = (RGSignal *) (void *) v->p;
+            sig->refs++;
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+void rg_zero(RGValue *v, int32_t n) {
+    if (v == NULL || n <= 0) {
+        return;
+    }
+    memset(v, 0, (size_t) n * sizeof(RGValue));
+}
+
+void rg_drop(RGValue *v) {
+    uint8_t kind;
+    const char *p;
+    if (v == NULL) {
+        return;
+    }
+    kind = v->kind;
+    p = v->p;
+    rg_clear(v);
+    if (p == NULL) {
+        return;
+    }
+    switch (kind) {
+        case RG_STRING: {
+            RGStr *h = rg_str_hdr(p);
+            if (h != NULL && h->refs > 0) {
+                h->refs--;
+                if (h->refs == 0) {
+                    free(h);
+                }
+            }
+            break;
+        }
+        case RG_ARRAY: {
+            RGArray *arr = (RGArray *) (void *) p;
+            if (arr->refs > 0) {
+                arr->refs--;
+            }
+            if (arr->refs == 0) {
+                rg_drop_n(arr->items, arr->len);
+                free(arr->items);
+                free(arr);
+            }
+            break;
+        }
+        case RG_RANGE: {
+            RGRange *r = (RGRange *) (void *) p;
+            if (r->refs > 0) {
+                r->refs--;
+            }
+            if (r->refs == 0) {
+                free(r);
+            }
+            break;
+        }
+        case RG_MAP: {
+            RGMap *m = (RGMap *) (void *) p;
+            int32_t i;
+            if (m->refs > 0) {
+                m->refs--;
+            }
+            if (m->refs == 0) {
+                for (i = 0; i < m->len; i++) {
+                    free(m->entries[i].key);
+                    rg_drop(&m->entries[i].value);
+                }
+                free(m->entries);
+                free(m->index);
+                free(m);
+            }
+            break;
+        }
+        case RG_STRUCT: {
+            RGStruct *s = (RGStruct *) (void *) p;
+            int32_t i;
+            if (s->refs > 0) {
+                s->refs--;
+            }
+            if (s->refs == 0) {
+                for (i = 0; i < s->len; i++) {
+                    free(s->fields != NULL ? s->fields[i] : NULL);
+                    if (s->values != NULL) {
+                        rg_drop(&s->values[i]);
+                    }
+                }
+                free(s->fields);
+                free(s->values);
+                for (i = 0; i < s->nsigs; i++) {
+                    free(s->sig_names != NULL ? s->sig_names[i] : NULL);
+                    if (s->sigs != NULL && s->sigs[i] != NULL) {
+                        RGValue tmp;
+                        rg_clear(&tmp);
+                        tmp.kind = RG_SIGNAL;
+                        tmp.p = (const char *) s->sigs[i];
+                        rg_drop(&tmp);
+                    }
+                }
+                free(s->sig_names);
+                free(s->sigs);
+                free(s->name);
+                free(s);
+            }
+            break;
+        }
+        case RG_ENUM: {
+            RGEnum *en = (RGEnum *) (void *) p;
+            int32_t i;
+            if (en->refs > 0) {
+                en->refs--;
+            }
+            if (en->refs == 0) {
+                rg_drop_n(en->payload, en->n);
+                free(en->payload);
+                if (en->fields != NULL) {
+                    for (i = 0; i < en->n; i++) {
+                        free(en->fields[i]);
+                    }
+                }
+                free(en->fields);
+                free(en->type);
+                free(en->variant);
+                free(en);
+            }
+            break;
+        }
+        case RG_FN: {
+            RGFnVal *f = (RGFnVal *) (void *) p;
+            if (f->refs > 0) {
+                f->refs--;
+            }
+            if (f->refs == 0) {
+                rg_drop_n(f->caps, f->ncaps);
+                free(f->caps);
+                free(f->name);
+                free(f);
+            }
+            break;
+        }
+        case RG_FUTURE: {
+            RGFuture *fut = (RGFuture *) (void *) p;
+            if (fut->refs > 0) {
+                fut->refs--;
+            }
+            if (fut->refs == 0) {
+                rg_drop(&fut->result);
+                rg_drop(&fut->error);
+                free(fut);
+            }
+            break;
+        }
+        case RG_SIGNAL: {
+            RGSignal *sig = (RGSignal *) (void *) p;
+            if (sig->refs > 0) {
+                sig->refs--;
+            }
+            if (sig->refs == 0) {
+                rg_drop_n(sig->listeners, sig->nlisten);
+                free(sig->listeners);
+                free(sig->once);
+                free(sig->name);
+                free(sig);
+            }
+            break;
+        }
+        default:
+            break;
+    }
+}
+
 static void rg_signal_method(RGValue *dest, RGValue *base, int32_t argc, const char *name);
 static void rg_signal_emit_now(RGSignal *sig, RGValue *args, int32_t argc);
 static void rg_signal_listen_remove(RGSignal *sig, const RGValue *fn);
 static RGSignal *rg_struct_signal(RGStruct *s, const char *name);
 static RGFuture *rg_as_future(const RGValue *v);
+static RGFuture *rg_new_future(void);
+static void rg_put_future(RGValue *dest, RGFuture *fut);
+static void rg_drop_future_ptr(RGFuture *fut);
 static void rg_future_cancel(RGFuture *fut);
 static int32_t rg_ui_alive_id(int64_t id);
 static void rg_ui_call(RGValue *dest, const char *name, RGValue *args, int32_t argc);
@@ -428,13 +753,16 @@ void rg_throw(RGValue *v) {
 
 static void rg_fail(const char *msg) {
     RGValue err;
+    memset(&err, 0, sizeof(err));
     if (g_thrown) {
         return;
     }
-    rg_set_string(&err, rg_strdup(msg != NULL ? msg : "runtime error"));
+    rg_clear(&err);
+    rg_set_string(&err, msg != NULL ? msg : "runtime error");
     g_thrown = 1;
     g_runtime_throw = 1;
     rg_copy(&g_exc, &err);
+    rg_drop(&err);
 }
 
 int32_t rg_has_throw(void) {
@@ -445,7 +773,7 @@ void rg_catch(RGValue *dest) {
     rg_copy(dest, &g_exc);
     g_thrown = 0;
     g_runtime_throw = 0;
-    rg_set_void(&g_exc);
+    rg_drop(&g_exc);
 }
 
 void rg_check_uncaught(void) {
@@ -481,14 +809,59 @@ static char *rg_strndup(const char *s, size_t n) {
     return out;
 }
 
+static uint32_t rg_hash_key(const char *key) {
+    uint32_t h = 2166136261u;
+    if (key == NULL) {
+        return h;
+    }
+    for (; *key != '\0'; key++) {
+        h ^= (unsigned char) *key;
+        h *= 16777619u;
+    }
+    return h;
+}
+
+static void rg_map_reindex(RGMap *m) {
+    int32_t cap = 8;
+    int32_t i;
+    if (m == NULL) {
+        return;
+    }
+    while (cap < m->len * 2 + 1) {
+        if (cap > (1 << 30)) {
+            rg_die("out of memory");
+        }
+        cap *= 2;
+    }
+    free(m->index);
+    m->index = (int32_t *) malloc((size_t) cap * sizeof(int32_t));
+    if (m->index == NULL) {
+        rg_die("out of memory");
+    }
+    m->index_cap = cap;
+    for (i = 0; i < cap; i++) {
+        m->index[i] = -1;
+    }
+    for (i = 0; i < m->len; i++) {
+        uint32_t slot = rg_hash_key(m->entries[i].key) & (uint32_t) (cap - 1);
+        while (m->index[slot] >= 0) {
+            slot = (slot + 1) & (uint32_t) (cap - 1);
+        }
+        m->index[slot] = i;
+    }
+}
+
 static RGMap *rg_alloc_map(int32_t cap) {
     RGMap *m = (RGMap *) malloc(sizeof(RGMap));
     if (m == NULL) {
         rg_die("out of memory");
     }
+    m->refs = 1;
     m->len = 0;
     m->cap = cap < 0 ? 0 : cap;
     m->entries = NULL;
+    m->index = NULL;
+    m->index_cap = 0;
     if (m->cap > 0) {
         m->entries = (RGMapEntry *) calloc((size_t) m->cap, sizeof(RGMapEntry));
         if (m->entries == NULL) {
@@ -502,6 +875,7 @@ static void rg_set_map(RGValue *dest, RGMap *m) {
     if (dest == NULL) {
         return;
     }
+    rg_drop(dest);
     dest->kind = RG_MAP;
     dest->i = 0;
     dest->p = (const char *) m;
@@ -527,13 +901,29 @@ static void rg_map_reserve(RGMap *m, int32_t need) {
 }
 
 static int32_t rg_map_find(const RGMap *m, const char *key) {
+    uint32_t slot;
+    int32_t seen;
     if (m == NULL || key == NULL) {
         return -1;
     }
-    for (int32_t i = 0; i < m->len; i++) {
+    if (m->index == NULL || m->index_cap < 1) {
+        for (int32_t i = 0; i < m->len; i++) {
+            if (m->entries[i].key != NULL && strcmp(m->entries[i].key, key) == 0) {
+                return i;
+            }
+        }
+        return -1;
+    }
+    slot = rg_hash_key(key) & (uint32_t) (m->index_cap - 1);
+    for (seen = 0; seen < m->index_cap; seen++) {
+        int32_t i = m->index[slot];
+        if (i < 0) {
+            return -1;
+        }
         if (m->entries[i].key != NULL && strcmp(m->entries[i].key, key) == 0) {
             return i;
         }
+        slot = (slot + 1) & (uint32_t) (m->index_cap - 1);
     }
     return -1;
 }
@@ -546,8 +936,10 @@ static void rg_map_put(RGMap *m, const char *key, const RGValue *val) {
     }
     rg_map_reserve(m, m->len + 1);
     m->entries[m->len].key = rg_strdup(key);
+    rg_clear(&m->entries[m->len].value);
     rg_copy(&m->entries[m->len].value, val);
     m->len++;
+    rg_map_reindex(m);
 }
 
 static const char *rg_method_key(const RGValue *v, char *buf, size_t n) {
@@ -589,6 +981,9 @@ static RGArray *rg_array_reserve(RGArray *arr, int32_t need) {
     if (items == NULL) {
         rg_die("out of memory");
     }
+    if (cap > arr->cap) {
+        memset(items + arr->cap, 0, (size_t) (cap - arr->cap) * sizeof(RGValue));
+    }
     arr->items = items;
     arr->cap = cap;
     return arr;
@@ -616,16 +1011,14 @@ static RGArray *rg_alloc_array(int32_t n) {
     if (arr == NULL) {
         rg_die("out of memory");
     }
+    arr->refs = 1;
     arr->len = n;
     arr->cap = n;
     arr->items = NULL;
     if (n > 0) {
-        arr->items = (RGValue *) malloc((size_t) n * sizeof(RGValue));
+        arr->items = (RGValue *) calloc((size_t) n, sizeof(RGValue));
         if (arr->items == NULL) {
             rg_die("out of memory");
-        }
-        for (int32_t i = 0; i < n; i++) {
-            rg_set_void(&arr->items[i]);
         }
     }
     return arr;
@@ -635,6 +1028,7 @@ static void rg_set_array(RGValue *dest, RGArray *arr) {
     if (dest == NULL) {
         return;
     }
+    rg_drop(dest);
     dest->kind = RG_ARRAY;
     dest->i = 0;
     dest->p = (const char *) arr;
@@ -987,8 +1381,8 @@ static int32_t rg_eq_seen(const RGValue *a, const RGValue *b, RGEqSeen *seen);
 
 static int32_t rg_eq(const RGValue *a, const RGValue *b) {
     RGEqSeen seen;
-    int32_t same;
     memset(&seen, 0, sizeof(seen));
+    int32_t same;
     same = rg_eq_seen(a, b, &seen);
     free(seen.a);
     free(seen.b);
@@ -1196,7 +1590,7 @@ void rg_bin(RGValue *dest, const RGValue *a, const RGValue *b, int32_t op) {
         }
         memcpy(out, as, strlen(as));
         memcpy(out + strlen(as), bs, strlen(bs) + 1);
-        rg_set_string(dest, out);
+        rg_set_string_take(dest, out);
         return;
     }
     if (op == RG_BIN_EQ) {
@@ -1416,8 +1810,10 @@ void rg_range(RGValue *dest, const RGValue *start, const RGValue *end, int32_t i
     if (r == NULL) {
         rg_die("out of memory");
     }
+    r->refs = 1;
     r->end = end->i;
     r->inclusive = inclusive ? 1 : 0;
+    rg_drop(dest);
     dest->kind = RG_RANGE;
     dest->i = start->i;
     dest->p = (const char *) r;
@@ -1474,7 +1870,7 @@ void rg_index_get(RGValue *dest, const RGValue *obj, const RGValue *idx) {
             rg_index_oob(idx->i);
             return;
         }
-        rg_set_string(dest, ch);
+        rg_set_string_take(dest, ch);
         return;
     }
     rg_fail("cannot index value");
@@ -1529,7 +1925,7 @@ void rg_iter_items(RGValue *dest, const RGValue *iter) {
         int32_t n = m == NULL ? 0 : m->len;
         RGArray *arr = rg_alloc_array(n);
         for (int32_t i = 0; i < n; i++) {
-            rg_set_string(&arr->items[i], rg_strdup(m->entries[i].key));
+            rg_set_string(&arr->items[i], m->entries[i].key);
         }
         rg_set_array(dest, arr);
         return;
@@ -1547,7 +1943,7 @@ void rg_iter_items(RGValue *dest, const RGValue *iter) {
         }
         arr = rg_alloc_array((int32_t) n);
         for (i = 0; i < n; i++) {
-            rg_set_string(&arr->items[i], rg_utf16_from_units(&units[i], 1));
+            rg_set_string_take(&arr->items[i], rg_utf16_from_units(&units[i], 1));
         }
         free(units);
         rg_set_array(dest, arr);
@@ -1654,6 +2050,7 @@ void rg_len(RGValue *dest, const RGValue *src) {
 
 void rg_assert(RGValue *dest, RGValue *args, int32_t argc) {
     RGValue err;
+    memset(&err, 0, sizeof(err));
     if (argc != 1) {
         rg_set_string(&err, "assert takes 1 argument");
         rg_throw(&err);
@@ -1770,7 +2167,7 @@ void rg_method(RGValue *dest, RGValue *base, int32_t argc, int32_t op) {
             }
             RGArray *arr = rg_alloc_array(m->len);
             for (int32_t i = 0; i < m->len; i++) {
-                rg_set_string(&arr->items[i], rg_strdup(m->entries[i].key));
+                rg_set_string(&arr->items[i], m->entries[i].key);
             }
             rg_set_array(dest, arr);
             return;
@@ -1788,11 +2185,13 @@ void rg_method(RGValue *dest, RGValue *base, int32_t argc, int32_t op) {
                 return;
             }
             rg_copy(dest, &m->entries[i].value);
+            rg_drop(&m->entries[i].value);
             free(m->entries[i].key);
             for (int32_t j = i + 1; j < m->len; j++) {
                 m->entries[j - 1] = m->entries[j];
             }
             m->len--;
+            rg_map_reindex(m);
             return;
         }
         if (op == RG_M_INSERT) {
@@ -1841,6 +2240,7 @@ void rg_struct(RGValue *dest, const char *name, RGValue *base, int32_t n, const 
     if (s == NULL) {
         rg_die("out of memory");
     }
+    s->refs = 1;
     s->name = rg_strdup(name != NULL ? name : "");
     s->len = n;
     s->is_data = is_data ? 1 : 0;
@@ -1862,6 +2262,7 @@ void rg_struct(RGValue *dest, const char *name, RGValue *base, int32_t n, const 
             rg_copy(&s->values[i], base != NULL ? &base[i] : NULL);
         }
     }
+    rg_drop(dest);
     dest->kind = RG_STRUCT;
     dest->i = 0;
     dest->p = (const char *) s;
@@ -1871,6 +2272,7 @@ void rg_set_object(RGValue *v, int64_t object_id) {
     if (v == NULL) {
         return;
     }
+    rg_drop(v);
     v->kind = RG_OBJECT;
     v->i = object_id;
     v->p = NULL;
@@ -1960,8 +2362,6 @@ void rg_set_godot_prop(RGGodotPropFn fn) {
     g_godot_prop = fn;
 }
 
-#define RG_PROP_SLOTS 32
-
 typedef struct RGPropSlot {
     int64_t id;
     char *name;
@@ -1970,7 +2370,9 @@ typedef struct RGPropSlot {
     int used;
 } RGPropSlot;
 
-static RGPropSlot g_props[RG_PROP_SLOTS];
+static RGPropSlot *g_props;
+static int g_prop_count;
+static int g_prop_cap;
 static uint32_t g_prop_epoch;
 
 typedef struct RGLocalField {
@@ -2026,7 +2428,7 @@ void rg_register_local(const char *type, const char *field) {
 static RGPropSlot *rg_prop_find(int64_t id, const char *name, int create) {
     int i;
     int free_i = -1;
-    for (i = 0; i < RG_PROP_SLOTS; i++) {
+    for (i = 0; i < g_prop_count; i++) {
         if (!g_props[i].used) {
             if (free_i < 0) {
                 free_i = i;
@@ -2037,14 +2439,26 @@ static RGPropSlot *rg_prop_find(int64_t id, const char *name, int create) {
             return &g_props[i];
         }
     }
-    if (!create || free_i < 0 || name == NULL) {
+    if (!create || name == NULL) {
         return NULL;
+    }
+    if (free_i < 0) {
+        if (g_prop_count >= g_prop_cap) {
+            int cap = g_prop_cap < 32 ? 32 : g_prop_cap * 2;
+            RGPropSlot *next = (RGPropSlot *) realloc(g_props, (size_t) cap * sizeof(RGPropSlot));
+            if (next == NULL) {
+                return NULL;
+            }
+            g_props = next;
+            g_prop_cap = cap;
+        }
+        free_i = g_prop_count++;
     }
     g_props[free_i].used = 1;
     g_props[free_i].id = id;
     g_props[free_i].name = rg_strdup(name);
     g_props[free_i].epoch = 0;
-    rg_set_void(&g_props[free_i].value);
+    rg_clear(&g_props[free_i].value);
     return &g_props[free_i];
 }
 
@@ -2092,7 +2506,7 @@ static void rg_prop_write_struct(RGStruct *s) {
     if (g_godot_prop == NULL || s == NULL || g_prop_depth > 0) {
         return;
     }
-    for (i = 0; i < RG_PROP_SLOTS; i++) {
+    for (i = 0; i < g_prop_count; i++) {
         if (!g_props[i].used || g_props[i].value.kind != RG_STRUCT) {
             continue;
         }
@@ -2198,6 +2612,7 @@ static RGFn rg_field_accessor(const char *type, const char *kind, const char *fi
 static int rg_call_getter(RGValue *dest, const RGValue *obj, const char *type, const char *field) {
     RGFn fn;
     RGValue arg;
+    memset(&arg, 0, sizeof(arg));
     if (g_member_raw || g_accessor_depth >= 8 || dest == NULL || obj == NULL) {
         return 0;
     }
@@ -2215,7 +2630,9 @@ static int rg_call_getter(RGValue *dest, const RGValue *obj, const char *type, c
 static int rg_call_setter(const RGValue *obj, const char *type, const char *field, const RGValue *val) {
     RGFn fn;
     RGValue args[2];
+    memset(args, 0, sizeof(args));
     RGValue ignored;
+    memset(&ignored, 0, sizeof(ignored));
     if (g_field_raw || g_accessor_depth >= 8 || obj == NULL || val == NULL) {
         return 0;
     }
@@ -2260,9 +2677,11 @@ void rg_member(RGValue *dest, const RGValue *obj, const char *name) {
     if (s->object_id != 0 && !rg_local_field(s->name, name)) {
         RGSignal *live = rg_struct_signal(s, name);
         if (live != NULL) {
+            rg_drop(dest);
             dest->kind = RG_SIGNAL;
             dest->i = 0;
             dest->p = (const char *) live;
+            rg_retain_signal(live);
             return;
         }
         rg_prop_read(s->object_id, name, dest);
@@ -2278,9 +2697,11 @@ void rg_member(RGValue *dest, const RGValue *obj, const char *name) {
     }
     RGSignal *sig = rg_struct_signal(s, name);
     if (sig != NULL) {
+        rg_drop(dest);
         dest->kind = RG_SIGNAL;
         dest->i = 0;
         dest->p = (const char *) sig;
+        rg_retain_signal(sig);
         return;
     }
     {
@@ -2650,6 +3071,7 @@ void rg_enum_type(RGValue *dest, const char *name) {
     if (dest == NULL) {
         return;
     }
+    rg_drop(dest);
     dest->kind = RG_ENUM_TYPE;
     dest->i = 0;
     dest->p = name != NULL ? name : "";
@@ -2723,6 +3145,7 @@ static void rg_make_enum(RGValue *dest, const char *type, const char *variant, R
     if (en == NULL) {
         rg_die("out of memory");
     }
+    en->refs = 1;
     en->type = rg_strdup(type);
     en->variant = rg_strdup(variant);
     en->n = argc;
@@ -2746,6 +3169,7 @@ static void rg_make_enum(RGValue *dest, const char *type, const char *variant, R
             en->fields[i] = rg_strdup(reg->fields[i]);
         }
     }
+    rg_drop(dest);
     dest->kind = RG_ENUM;
     dest->i = 0;
     dest->p = (const char *) en;
@@ -2844,11 +3268,13 @@ void rg_fn_ref(RGValue *dest, void (*fn)(RGValue *, RGValue *, int32_t), int32_t
     if (f == NULL) {
         rg_die("out of memory");
     }
+    f->refs = 1;
     f->fn = fn;
     f->arity = arity < 0 ? 0 : arity;
     f->ncaps = 0;
     f->caps = NULL;
     f->name = rg_strdup(name != NULL ? name : "");
+    rg_drop(dest);
     dest->kind = RG_FN;
     dest->i = 0;
     dest->p = (const char *) f;
@@ -2867,6 +3293,7 @@ void rg_fn_host(RGValue *dest, void (*fn)(RGValue *, RGValue *, int32_t), int64_
     if (f == NULL) {
         rg_die("out of memory");
     }
+    f->refs = 1;
     f->fn = fn;
     f->arity = -1;
     f->ncaps = 1;
@@ -2901,13 +3328,14 @@ void rg_closure(RGValue *dest, void (*fn)(RGValue *, RGValue *, int32_t), int32_
     if (f == NULL) {
         rg_die("out of memory");
     }
+    f->refs = 1;
     f->fn = fn;
     f->arity = arity < 0 ? 0 : arity;
     f->ncaps = ncaps;
     f->caps = NULL;
     f->name = NULL;
     if (ncaps > 0) {
-        f->caps = (RGValue *) malloc((size_t) ncaps * sizeof(RGValue));
+        f->caps = (RGValue *) calloc((size_t) ncaps, sizeof(RGValue));
         if (f->caps == NULL) {
             rg_die("out of memory");
         }
@@ -2915,6 +3343,7 @@ void rg_closure(RGValue *dest, void (*fn)(RGValue *, RGValue *, int32_t), int32_
             rg_copy(&f->caps[i], caps != NULL ? &caps[i] : NULL);
         }
     }
+    rg_drop(dest);
     dest->kind = RG_FN;
     dest->i = 0;
     dest->p = (const char *) f;
@@ -2946,7 +3375,7 @@ void rg_call_val(RGValue *dest, RGValue *base, int32_t argc) {
     int32_t total = take + f->ncaps;
     RGValue *frame = NULL;
     if (total > 0) {
-        frame = (RGValue *) malloc((size_t) total * sizeof(RGValue));
+        frame = (RGValue *) calloc((size_t) total, sizeof(RGValue));
         if (frame == NULL) {
             rg_die("out of memory");
         }
@@ -2958,7 +3387,10 @@ void rg_call_val(RGValue *dest, RGValue *base, int32_t argc) {
         }
     }
     f->fn(dest, frame, total);
-    free(frame);
+    if (frame != NULL) {
+        rg_drop_n(frame, total);
+        free(frame);
+    }
 }
 
 
@@ -3056,6 +3488,7 @@ static void rg_check_joins(void) {
         } else if (ready == j->n) {
             RGValue *items = NULL;
             RGValue arr;
+            memset(&arr, 0, sizeof(arr));
             if (j->n > 0) {
                 items = (RGValue *) malloc((size_t) j->n * sizeof(RGValue));
                 if (items == NULL) {
@@ -3083,6 +3516,7 @@ static void rg_add_timer(RGFuture *fut, int64_t ms) {
     }
     t->deadline_ms = rg_now_ms() + ms;
     t->fut = fut;
+    rg_retain_future(fut);
     t->next = g_timers;
     g_timers = t;
 }
@@ -3090,6 +3524,7 @@ static void rg_add_timer(RGFuture *fut, int64_t ms) {
 static void rg_future_cancel(RGFuture *fut) {
     RGTimer **slot;
     RGValue err;
+    memset(&err, 0, sizeof(err));
     if (fut == NULL || fut->state != RG_FUT_PENDING) {
         return;
     }
@@ -3098,6 +3533,7 @@ static void rg_future_cancel(RGFuture *fut) {
         if ((*slot)->fut == fut) {
             RGTimer *dead = *slot;
             *slot = dead->next;
+            rg_drop_future_ptr(dead->fut);
             free(dead);
         } else {
             slot = &(*slot)->next;
@@ -3109,6 +3545,7 @@ static void rg_future_cancel(RGFuture *fut) {
             if ((*fs)->fut == fut) {
                 RGFrameJob *dead = *fs;
                 *fs = dead->next;
+                rg_drop_future_ptr(dead->fut);
                 free(dead);
             } else {
                 fs = &(*fs)->next;
@@ -3124,12 +3561,14 @@ static int32_t rg_fire_timers(int32_t may_wait) {
     int32_t fired = 0;
     RGTimer **slot = &g_timers;
     RGValue none;
+    memset(&none, 0, sizeof(none));
     rg_set_void(&none);
     while (*slot != NULL) {
         if ((*slot)->deadline_ms <= now) {
             RGTimer *dead = *slot;
             *slot = dead->next;
             rg_future_ready(dead->fut, &none);
+            rg_drop_future_ptr(dead->fut);
             free(dead);
             fired = 1;
         } else {
@@ -3167,14 +3606,18 @@ static int32_t rg_fire_timers(int32_t may_wait) {
 static int32_t rg_fire_frames(void) {
     RGFrameJob *batch = g_frames;
     RGValue alive;
+    memset(&alive, 0, sizeof(alive));
     if (batch == NULL) {
         return 0;
     }
     g_frames = NULL;
     while (batch != NULL) {
         RGFrameJob *next = batch->next;
+        rg_clear(&alive);
         rg_set_bool(&alive, rg_ui_alive_id(batch->win_id));
         rg_future_ready(batch->fut, &alive);
+        rg_drop(&alive);
+        rg_drop_future_ptr(batch->fut);
         free(batch);
         batch = next;
     }
@@ -3198,6 +3641,7 @@ static void rg_enqueue(RGTask *t) {
 static int32_t rg_pump_once(int32_t may_wait) {
     RGTask *t = g_tasks_head;
     RGValue out;
+    memset(&out, 0, sizeof(out));
     if (t != NULL) {
         g_tasks_head = t->next;
         if (g_tasks_head == NULL) {
@@ -3210,12 +3654,16 @@ static int32_t rg_pump_once(int32_t may_wait) {
         if (t->fut != NULL && t->fut->state == RG_FUT_PENDING) {
             if (rg_has_throw()) {
                 RGValue err;
+                memset(&err, 0, sizeof(err));
                 rg_catch(&err);
                 rg_future_fail(t->fut, &err);
             } else {
                 rg_future_ready(t->fut, &out);
             }
         }
+        rg_drop_n(t->args, t->argc);
+        rg_drop(&out);
+        rg_drop_future_ptr(t->fut);
         free(t->args);
         free(t);
         return 1;
@@ -3242,12 +3690,15 @@ void rg_spawn(RGValue *dest, void (*fn)(RGValue *, RGValue *, int32_t), RGValue 
     if (fut == NULL) {
         rg_die("out of memory");
     }
+    fut->refs = 1;
     fut->state = RG_FUT_PENDING;
-    rg_set_void(&fut->result);
-    rg_set_void(&fut->error);
+    rg_clear(&fut->result);
+    rg_clear(&fut->error);
+    rg_drop(dest);
     dest->kind = RG_FUTURE;
     dest->i = 0;
     dest->p = (const char *) fut;
+    rg_retain_future(fut);
     t = (RGTask *) malloc(sizeof(RGTask));
     if (t == NULL) {
         rg_die("out of memory");
@@ -3258,7 +3709,7 @@ void rg_spawn(RGValue *dest, void (*fn)(RGValue *, RGValue *, int32_t), RGValue 
     t->next = NULL;
     t->args = NULL;
     if (t->argc > 0) {
-        t->args = (RGValue *) malloc((size_t) t->argc * sizeof(RGValue));
+        t->args = (RGValue *) calloc((size_t) t->argc, sizeof(RGValue));
         if (t->args == NULL) {
             rg_die("out of memory");
         }
@@ -3360,6 +3811,7 @@ static RGSignal *rg_new_signal(const char *name, int32_t arity) {
     if (sig == NULL) {
         rg_die("out of memory");
     }
+    sig->refs = 1;
     sig->name = rg_strdup(name != NULL ? name : "");
     sig->arity = arity < 0 ? 0 : arity;
     sig->nlisten = 0;
@@ -3399,9 +3851,11 @@ void rg_signal(RGValue *dest, const char *name, int32_t arity) {
         sig = rg_new_signal(name, arity);
         g_gsigs[g_ngsigs++] = sig;
     }
+    rg_drop(dest);
     dest->kind = RG_SIGNAL;
     dest->i = 0;
     dest->p = (const char *) sig;
+    rg_retain_signal(sig);
 }
 
 static RGSignal *rg_struct_signal(RGStruct *s, const char *name) {
@@ -3484,7 +3938,7 @@ static void rg_signal_emit_now(RGSignal *sig, RGValue *args, int32_t argc) {
     copied = NULL;
     once_copy = NULL;
     if (n > 0) {
-        copied = (RGValue *) malloc((size_t) n * sizeof(RGValue));
+        copied = (RGValue *) calloc((size_t) n, sizeof(RGValue));
         if (copied == NULL) {
             rg_die("out of memory");
         }
@@ -3503,8 +3957,9 @@ static void rg_signal_emit_now(RGSignal *sig, RGValue *args, int32_t argc) {
     for (i = 0; i < n; i++) {
         RGValue *frame;
         RGValue out;
+        memset(&out, 0, sizeof(out));
         int32_t j;
-        frame = (RGValue *) malloc((size_t) (argc + 1) * sizeof(RGValue));
+        frame = (RGValue *) calloc((size_t) (argc + 1), sizeof(RGValue));
         if (frame == NULL) {
             rg_die("out of memory");
         }
@@ -3514,6 +3969,8 @@ static void rg_signal_emit_now(RGSignal *sig, RGValue *args, int32_t argc) {
         }
         rg_set_void(&out);
         rg_call_val(&out, frame, argc + 1);
+        rg_drop_n(frame, argc + 1);
+        rg_drop(&out);
         free(frame);
         if (once_copy != NULL && once_copy[i]) {
             rg_signal_listen_remove(sig, &copied[i]);
@@ -3523,6 +3980,7 @@ static void rg_signal_emit_now(RGSignal *sig, RGValue *args, int32_t argc) {
         }
     }
     g_emit_depth--;
+    rg_drop_n(copied, n);
     free(copied);
     free(once_copy);
 }
@@ -3543,6 +4001,9 @@ static void rg_signal_listen_add(RGSignal *sig, const RGValue *fn, int32_t once_
     if (sig->nlisten >= sig->clisten) {
         int32_t cap = sig->clisten < 4 ? 4 : sig->clisten * 2;
         RGValue *next = (RGValue *) realloc(sig->listeners, (size_t) cap * sizeof(RGValue));
+        if (next != NULL && cap > sig->clisten) {
+            memset(next + sig->clisten, 0, (size_t) (cap - sig->clisten) * sizeof(RGValue));
+        }
         int32_t *once_next;
         if (next == NULL) {
             rg_die("out of memory");
@@ -3752,9 +4213,10 @@ static RGFuture *rg_new_future(void) {
     if (fut == NULL) {
         rg_die("out of memory");
     }
+    fut->refs = 1;
     fut->state = RG_FUT_PENDING;
-    rg_set_void(&fut->result);
-    rg_set_void(&fut->error);
+    rg_clear(&fut->result);
+    rg_clear(&fut->error);
     return fut;
 }
 
@@ -3762,9 +4224,22 @@ static void rg_put_future(RGValue *dest, RGFuture *fut) {
     if (dest == NULL) {
         return;
     }
+    rg_drop(dest);
     dest->kind = RG_FUTURE;
     dest->i = 0;
     dest->p = (const char *) fut;
+}
+
+static void rg_drop_future_ptr(RGFuture *fut) {
+    RGValue tmp;
+    memset(&tmp, 0, sizeof(tmp));
+    if (fut == NULL) {
+        return;
+    }
+    rg_clear(&tmp);
+    tmp.kind = RG_FUTURE;
+    tmp.p = (const char *) fut;
+    rg_drop(&tmp);
 }
 
 static void rg_host_future_join(RGValue *dest, RGValue *args, int32_t argc, int32_t race) {
@@ -3791,10 +4266,12 @@ static void rg_host_future_join(RGValue *dest, RGValue *args, int32_t argc, int3
         rg_put_future(dest, out);
         if (race) {
             RGValue err;
+            memset(&err, 0, sizeof(err));
             rg_set_string(&err, "Future.race on empty Array");
             rg_future_fail(out, &err);
         } else {
             RGValue empty;
+            memset(&empty, 0, sizeof(empty));
             rg_array(&empty, NULL, 0);
             rg_future_ready(out, &empty);
         }
@@ -3808,12 +4285,14 @@ static void rg_host_future_join(RGValue *dest, RGValue *args, int32_t argc, int3
     j->done = 0;
     j->n = arr->len;
     j->out = rg_new_future();
+    rg_retain_future(j->out);
     j->ins = (RGFuture **) malloc((size_t) j->n * sizeof(RGFuture *));
     if (j->ins == NULL) {
         rg_die("out of memory");
     }
     for (i = 0; i < j->n; i++) {
         j->ins[i] = rg_as_future(&arr->items[i]);
+        rg_retain_future(j->ins[i]);
     }
     j->next = g_joins;
     g_joins = j;
@@ -3879,6 +4358,49 @@ static uint32_t rg_rand32(void) {
         g_rng_seeded = 1;
     }
     return ((uint32_t) rand() << 16) ^ (uint32_t) rand();
+}
+
+static int32_t rg_rand_bytes(unsigned char *out, size_t n) {
+    if (out == NULL || n == 0) {
+        return 0;
+    }
+#if defined(_WIN32)
+    {
+        HMODULE bcrypt = LoadLibraryW(L"bcrypt.dll");
+        typedef LONG (WINAPI *GenFn)(void *, unsigned char *, unsigned long, unsigned long);
+        GenFn gen;
+        LONG st;
+        if (bcrypt == NULL) {
+            return 0;
+        }
+        gen = (GenFn) GetProcAddress(bcrypt, "BCryptGenRandom");
+        if (gen == NULL) {
+            FreeLibrary(bcrypt);
+            return 0;
+        }
+        st = gen(NULL, out, (unsigned long) n, 2u);
+        FreeLibrary(bcrypt);
+        return st >= 0;
+    }
+#else
+    {
+        int fd = open("/dev/urandom", O_RDONLY);
+        size_t got = 0;
+        if (fd < 0) {
+            return 0;
+        }
+        while (got < n) {
+            ssize_t r = read(fd, out + got, n - got);
+            if (r <= 0) {
+                close(fd);
+                return 0;
+            }
+            got += (size_t) r;
+        }
+        close(fd);
+        return 1;
+    }
+#endif
 }
 
 static const char *rg_arg_str(RGValue *args, int32_t i, int32_t argc, const char *who) {
@@ -4149,6 +4671,18 @@ static void rg_math_call(RGValue *dest, const char *name, RGValue *args, int32_t
             rg_set_float(dest, ceil(n));
             return;
         }
+        if (isnan(n)) {
+            rg_set_int(dest, 0);
+            return;
+        }
+        if (n >= 9223372036854775808.0) {
+            rg_set_int(dest, INT64_MAX);
+            return;
+        }
+        if (n <= -9223372036854775808.0) {
+            rg_set_int(dest, INT64_MIN);
+            return;
+        }
         rg_set_int(dest, (int64_t) n);
         return;
     }
@@ -4328,7 +4862,7 @@ static void rg_str_call(RGValue *dest, const char *name, RGValue *args, int32_t 
             memcpy(out + (size_t) i * slen, s, slen);
         }
         out[total] = '\0';
-        rg_set_string(dest, out);
+        rg_set_string_take(dest, out);
         return;
     }
     if (strcmp(name, "upper") == 0 || strcmp(name, "lower") == 0) {
@@ -4349,7 +4883,7 @@ static void rg_str_call(RGValue *dest, const char *name, RGValue *args, int32_t 
             unsigned char c = (unsigned char) out[i];
             out[i] = (char) (up ? toupper(c) : tolower(c));
         }
-        rg_set_string(dest, out);
+        rg_set_string_take(dest, out);
         return;
     }
     if (strcmp(name, "trim") == 0) {
@@ -4367,7 +4901,7 @@ static void rg_str_call(RGValue *dest, const char *name, RGValue *args, int32_t 
         while (end > s && (unsigned char) end[-1] <= ' ') {
             end--;
         }
-        rg_set_string(dest, rg_strndup(s, (size_t) (end - s)));
+        rg_set_string_take(dest, rg_strndup(s, (size_t) (end - s)));
         return;
     }
     if (strcmp(name, "slice") == 0) {
@@ -4381,7 +4915,7 @@ static void rg_str_call(RGValue *dest, const char *name, RGValue *args, int32_t 
         s = rg_arg_str(args, 0, argc, "__str.slice");
         start = rg_arg_int(args, 1, argc, "__str.slice");
         end = rg_arg_int(args, 2, argc, "__str.slice");
-        rg_set_string(dest, rg_utf16_slice(s, start, end));
+        rg_set_string_take(dest, rg_utf16_slice(s, start, end));
         return;
     }
     if (strcmp(name, "split") == 0) {
@@ -4409,7 +4943,7 @@ static void rg_str_call(RGValue *dest, const char *name, RGValue *args, int32_t 
             nparts = (int32_t) nunits;
             arr = rg_alloc_array(nparts);
             for (i = 0; i < nparts; i++) {
-                rg_set_string(&arr->items[i], rg_utf16_from_units(&units[i], 1));
+                rg_set_string_take(&arr->items[i], rg_utf16_from_units(&units[i], 1));
             }
             free(units);
             rg_set_array(dest, arr);
@@ -4430,10 +4964,10 @@ static void rg_str_call(RGValue *dest, const char *name, RGValue *args, int32_t 
             for (i = 0; i < nparts; i++) {
                 const char *hit = i + 1 == nparts ? NULL : strstr(p, sep);
                 if (hit == NULL) {
-                    rg_set_string(&arr->items[i], rg_strdup(p));
+                    rg_set_string(&arr->items[i], p);
                     break;
                 }
-                rg_set_string(&arr->items[i], rg_strndup(p, (size_t) (hit - p)));
+                rg_set_string_take(&arr->items[i], rg_strndup(p, (size_t) (hit - p)));
                 p = hit + nsep;
             }
         }
@@ -4445,7 +4979,7 @@ static void rg_str_call(RGValue *dest, const char *name, RGValue *args, int32_t 
             rg_fail("str.replace takes 3 arguments");
             return;
         }
-        rg_set_string(dest, rg_str_replace(
+        rg_set_string_take(dest, rg_str_replace(
                 rg_arg_str(args, 0, argc, "__str.replace"),
                 rg_arg_str(args, 1, argc, "__str.replace"),
                 rg_arg_str(args, 2, argc, "__str.replace")));
@@ -4476,17 +5010,27 @@ static void rg_uuid_call(RGValue *dest, const char *name, RGValue *args, int32_t
             rg_fail("__uuid.v4 takes 0 arguments");
             return;
         }
-        for (i = 0; i < 32; i++) {
-            int n = (int) (rg_rand32() & 15u);
-            if (i == 12) {
-                n = 4;
-            } else if (i == 16) {
-                n = (n & 3) | 8;
+        {
+            unsigned char raw[16];
+            int32_t have = rg_rand_bytes(raw, sizeof(raw));
+            for (i = 0; i < 32; i++) {
+                int n;
+                if (have) {
+                    unsigned char b = raw[i / 2];
+                    n = (i % 2) == 0 ? (int) (b >> 4) : (int) (b & 15u);
+                } else {
+                    n = (int) (rg_rand32() & 15u);
+                }
+                if (i == 12) {
+                    n = 4;
+                } else if (i == 16) {
+                    n = (n & 3) | 8;
+                }
+                hex[i] = digits[n];
             }
-            hex[i] = digits[n];
         }
         hex[32] = '\0';
-        rg_set_string(dest, rg_uuid_dash(hex));
+        rg_set_string_take(dest, rg_uuid_dash(hex));
         return;
     }
     if (strcmp(name, "parse") == 0 || strcmp(name, "valid") == 0) {
@@ -4505,6 +5049,7 @@ static void rg_uuid_call(RGValue *dest, const char *name, RGValue *args, int32_t
             }
             {
                 RGValue err;
+                memset(&err, 0, sizeof(err));
                 rg_set_string(&err, "invalid UUID");
                 rg_throw(&err);
                 rg_set_void(dest);
@@ -4516,7 +5061,7 @@ static void rg_uuid_call(RGValue *dest, const char *name, RGValue *args, int32_t
             rg_set_bool(dest, 1);
             return;
         }
-        rg_set_string(dest, rg_uuid_dash(hex));
+        rg_set_string_take(dest, rg_uuid_dash(hex));
         free(hex);
         return;
     }
@@ -4542,12 +5087,12 @@ static void rg_path_call(RGValue *dest, const char *name, RGValue *args, int32_t
         rg_slash(b);
         if (rg_path_abs(b) || a[0] == '\0') {
             free(a);
-            rg_set_string(dest, b);
+            rg_set_string_take(dest, b);
             return;
         }
         if (b[0] == '\0') {
             free(b);
-            rg_set_string(dest, a);
+            rg_set_string_take(dest, a);
             return;
         }
         na = strlen(a);
@@ -4564,7 +5109,7 @@ static void rg_path_call(RGValue *dest, const char *name, RGValue *args, int32_t
         memcpy(out + na + (size_t) slash, b, nb + 1);
         free(a);
         free(b);
-        rg_set_string(dest, out);
+        rg_set_string_take(dest, out);
         return;
     }
     if (strcmp(name, "parent") == 0) {
@@ -4594,11 +5139,11 @@ static void rg_path_call(RGValue *dest, const char *name, RGValue *args, int32_t
                 return;
             }
             p[1] = '\0';
-            rg_set_string(dest, p);
+            rg_set_string_take(dest, p);
             return;
         }
         *slash = '\0';
-        rg_set_string(dest, p);
+        rg_set_string_take(dest, p);
         return;
     }
     if (strcmp(name, "stem") == 0) {
@@ -4622,7 +5167,7 @@ static void rg_path_call(RGValue *dest, const char *name, RGValue *args, int32_t
         if (dot != NULL && dot != leaf) {
             *dot = '\0';
         }
-        rg_set_string(dest, rg_strdup(leaf));
+        rg_set_string(dest, leaf);
         free(p);
         return;
     }
