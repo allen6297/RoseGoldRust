@@ -135,6 +135,17 @@ The checker knows `Int`, `Float`, `String`, `Bool`, `Void`, `Ptr`, `Array[T]`, `
 
 `std.ui` opens a Win32 window on Windows, an X11 window on Linux when `DISPLAY` is set (including XWayland), and an AppKit window on macOS. Hidden windows work on those hosts. A visible `ui.open` throws `cannot create window` when no desktop is available, or when `RG_UI_HEADLESS=1`.
 
+## HTML, CSS, and the web
+
+`import html` builds HTML and CSS documents. `html.page` returns a full page; `html.write` saves it. `rg web` packs a program and the WebAssembly interpreter into one HTML file that a browser can run.
+
+```bash
+./target/debug/rg run examples/web/page.rg
+./target/debug/rg web examples/web/hello.rg -o hello.html
+```
+
+Open `page.html` to see the generated page. Open `hello.html` to run the program in the browser. Details: [`docs/web.md`](docs/web.md).
+
 ## Execution backends
 
 | Path | What runs |
@@ -188,6 +199,7 @@ Godot host sources live in `godot/` in this repository. Build Godot scripts from
 cargo build --release -p rosegold-cli
 ./target/release/rg version
 ./target/release/rg run examples/hello.rg
+./target/release/rg run examples/web/page.rg
 ```
 
 On Windows the release binary is `target\release\rg.exe`. Local dry-run packaging: `python scripts/package_release.py --smoke` after the release build.
@@ -208,6 +220,7 @@ rg ide
 rg ir [file]
 rg llvm --run [file] [args...]
 rg godot [file] [-o out]
+rg web [file] [-o out.html]
 rg version
 ```
 
@@ -225,6 +238,8 @@ rg test tests
 rg llvm --run examples/hello.rg
 rg llvm --run tests/pass/macros.rg
 rg godot godot/demo/player.rg
+rg run examples/web/page.rg
+rg web examples/web/hello.rg -o hello.html
 rg fmt --check builtin
 rg fmt --check tests/pass
 rg fmt --check examples
@@ -244,6 +259,7 @@ The VS Code / Cursor extension in [`vscode/`](vscode/) provides highlighting and
 | `crates/rosegold-eval` | Interpreter, bytecode VM, FFI, LLVM/`clang` link |
 | `crates/rosegold-ide` | Completions, hover, goto, format, code actions (`rg ide`) |
 | `crates/rosegold-cli` | `rg` binary |
+| `crates/rosegold-wasm` | Browser interpreter (`wasm32-unknown-unknown`) |
 | `builtin/std` | Standard library, including `std` (`UUID`) and TerraLite APIs |
 | `builtin/godot` | Generated Godot engine stubs |
 | `native/` | C runtime and vendored Lua 5.4.7 linked by `rg llvm --link` / `--run` |
@@ -278,6 +294,7 @@ If that directory is absent, the matching test skips. The Windows sibling path `
 | Document | Contents |
 | --- | --- |
 | [`docs/language.md`](docs/language.md) | Syntax, types, Godot forms, `extern` FFI, CLI |
+| [`docs/web.md`](docs/web.md) | Build HTML/CSS pages and run programs in a browser |
 | [`docs/stdlib.md`](docs/stdlib.md) | Standard library APIs |
 | [`docs/rust-toolchain-plan.md`](docs/rust-toolchain-plan.md) | Toolchain status and remaining work |
 | [`godot/README.md`](godot/README.md) | GDExtension demo build and Godot 4 open steps |

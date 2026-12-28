@@ -7,6 +7,7 @@ mod stdlib;
 mod typecheck;
 mod types;
 mod unused;
+mod vfs;
 
 pub use overlay::{clear as clear_source_overlay, set_open as set_source_overlay};
 
@@ -22,6 +23,11 @@ pub use stdlib::{
     normalize_abs, same_rg_file, stdlib_children, weakly_canonical, ExportIndex, StdlibExport,
 };
 pub use types::{is_host_module, type_head};
+pub use vfs::{
+    current_dir as vfs_current_dir, exists as vfs_exists, is_active as vfs_active,
+    is_dir as vfs_is_dir, is_file as vfs_is_file, mount as mount_vfs, read_to_string as vfs_read,
+    remove_file as vfs_remove, snapshot as vfs_snapshot, unmount as unmount_vfs, write as vfs_write,
+};
 
 pub fn check_source(source: &str, path: &str) -> Vec<rosegold_syntax::Diagnostic> {
     let (program, mut diags) = rosegold_syntax::parse_source(source, path);

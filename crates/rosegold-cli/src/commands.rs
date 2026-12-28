@@ -66,12 +66,15 @@ pub fn execute(args: &[String], cwd: &Path, stdin: &str) -> i32 {
     if is_command(cmd, "godot") {
         return godot_program(rest, cwd);
     }
+    if is_command(cmd, "web") {
+        return crate::web::web_program(rest, cwd);
+    }
     if is_command(cmd, "version") {
         println!("version : {VERSION}");
         return 0;
     }
     eprintln!("Unknown command: {cmd}");
-    eprintln!("Commands: check, run, repl, test, fmt, new, ide, ir, llvm, godot, version, help");
+    eprintln!("Commands: check, run, repl, test, fmt, new, ide, ir, llvm, godot, web, version, help");
     2
 }
 
@@ -902,6 +905,8 @@ fn print_help() {
     print_aliases("godot");
     println!("      godot [file] [-o out]");
     println!("      godot --run [file]");
+    print_aliases("web");
+    println!("      web [file] [-o out.html] [--serve]");
     print_aliases("version");
     println!("      version");
 }

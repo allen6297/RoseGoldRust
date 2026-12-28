@@ -6,6 +6,7 @@ import regex;
 import collections;
 import helpers;
 import io;
+import html;
 import path;
 import time;
 import ui;
@@ -327,6 +328,12 @@ fn test_vec() {
     checks.eq(v.normalized().length(), 1.0);
 }
 
+fn test_html() {
+    checks.eq_string(html.escape("a&b"), "a&amp;b");
+    var doc = html.page("Hi", html.rule("body", "margin: 0;"), html.tag("p", {}, html.text("ok")));
+    checks.that(str.contains(doc, "<title>Hi</title>"));
+}
+
 fn test_ui() {
     checks.eq(Color.Red.value(), 16711680);
     checks.eq(ui.rgb(1, 2, 3).value(), 66051);
@@ -370,6 +377,7 @@ fn main(): Int {
     test_path();
     test_io();
     test_time();
+    test_html();
     test_vec();
     test_ui();
     test_terralite();

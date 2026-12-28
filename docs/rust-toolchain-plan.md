@@ -17,6 +17,7 @@ Shipped and covered by the in-repo suite, CI, or both:
 | `rg fmt` | `--check` is enforced in CI over `builtin/`, `tests/pass/`, `examples/`, and `godot/demo/`. A file or directory is rewritten only with `--write` |
 | `rg ide` + VS Code | JSON service (`ping`, `check`, `hover`, `complete`, `goto`, `signature`, `usages`, `rename`, `format`, `inlays`, `tests`, `code_actions`). Protocol offsets and columns are UTF-16. Check, hover, usages, rename, and from-import completion read unsaved open buffers. Format uses the `rosegold-syntax` formatter. Extension in `vscode/` |
 | Godot 4 | GDExtension host in `godot/`, editor addon in `godot/addons/rosegold`, demo `godot/demo/player.rg`, `rg godot` |
+| Web | `std.html` builds pages. `rg web` runs a program in the browser through `crates/rosegold-wasm` |
 | Releases | Tagged `v*` builds publish Linux (`x86_64-unknown-linux-gnu`), Windows (`x86_64-pc-windows-msvc`), and macOS (`aarch64-apple-darwin`, `x86_64-apple-darwin`) archives with `SHA256SUMS.txt` |
 | CI | Ubuntu and Windows: `cargo check`, `cargo test`, `rg fmt --check`, CLI examples, LLVM conformance, and the Godot host build |
 
@@ -109,7 +110,7 @@ Host calls go through the interpreter host modules `checks`, `process`, `__math`
 
 ## Standard library
 
-`builtin/std` is RoseGold source plus those host modules. Children include `math`, `str`, `io`, `vec`, `time`, `path`, `json`, `regex`, `collections`, `helpers`, `ui`, and the TerraLite crates (`ConfigAPI`, `GUIAPI`, `SettingsAPI`, `ModAPI`, and the rest). The root crate `std` defines `UUID` (`nil`, `v4`, `valid`, `parse`) on top of `__uuid`. See [`stdlib.md`](stdlib.md).
+`builtin/std` is RoseGold source plus those host modules. Children include `math`, `str`, `io`, `vec`, `time`, `path`, `json`, `regex`, `html`, `collections`, `helpers`, `ui`, and the TerraLite crates (`ConfigAPI`, `GUIAPI`, `SettingsAPI`, `ModAPI`, and the rest). The root crate `std` defines `UUID` (`nil`, `v4`, `valid`, `parse`) on top of `__uuid`. See [`stdlib.md`](stdlib.md).
 
 | Crate | Role |
 | --- | --- |
@@ -123,6 +124,7 @@ Host calls go through the interpreter host modules `checks`, `process`, `__math`
 | `regex` | `valid`, `is_match`, `find`, `find_match`, `captures`, `findall`, `replace`, `split` |
 | `time` | `now`, `sleep`, `async delay` |
 | `vec` | `Vec2` and `Vec3` |
+| `html` | HTML/CSS page builder. `html.page` returns a document; `html.write` saves it |
 | `ui` | Desktop widget tree. Checking `builtin/std/ui/lib.rg` loads the sibling `widgets.rg` and `color.rg` files as one crate. Visible windows use Win32 on Windows, X11 on Linux, and AppKit on macOS; hidden windows work headless |
 | `ConfigAPI` | `ConfigAPI.define(name, value)` for TerraLite mods |
 
@@ -132,7 +134,7 @@ Host calls go through the interpreter host modules `checks`, `process`, `__math`
 
 ## Tools
 
-The CLI binary is `rg` from `crates/rosegold-cli`. Commands: `check`, `run`, `repl`, `test`, `fmt`, `new`, `ide`, `ir`, `llvm`, `godot`, `version`, `help`. `check --json` prints diagnostics. `fmt` can `--check`, `--write`, `--compact`, and `--no-comments`. Without `--write`, `fmt` prints formatted source and leaves files unchanged, including when the path is a directory. `test` runs `@test` functions, a `project.json` test entry, or `pass` / `fail` directories. `llvm --run` and `godot` need `clang` on `PATH`.
+The CLI binary is `rg` from `crates/rosegold-cli`. Commands: `check`, `run`, `repl`, `test`, `fmt`, `new`, `ide`, `ir`, `llvm`, `godot`, `web`, `version`, `help`. `rg web` writes a browser bundle. See [`web.md`](web.md). `check --json` prints diagnostics. `fmt` can `--check`, `--write`, `--compact`, and `--no-comments`. Without `--write`, `fmt` prints formatted source and leaves files unchanged, including when the path is a directory. `test` runs `@test` functions, a `project.json` test entry, or `pass` / `fail` directories. `llvm --run` and `godot` need `clang` on `PATH`.
 
 `ide` is a line-delimited JSON service on stdin. Methods: `ping`, `check`, `hover`, `complete`, `goto`, `signature`, `usages`, `rename`, `format`, `inlays`, `tests`, `code_actions`. Editor offsets, columns, and ranges are UTF-16 code units. Requests may include unsaved open buffers; check, hover, usages, rename, and from-import completion read those buffers. Format uses the same `rosegold-syntax` formatter as `rg fmt`. The VS Code extension in `vscode/` talks to `rg ide`.
 

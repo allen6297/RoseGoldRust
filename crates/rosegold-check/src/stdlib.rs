@@ -21,6 +21,7 @@ const CHILDREN: &[&str] = &[
     "path",
     "json",
     "regex",
+    "html",
     "ui",
     "GUIAPI",
     "SettingsAPI",
@@ -61,9 +62,7 @@ fn abs_path(p: &Path) -> PathBuf {
     if p.is_absolute() {
         p.to_path_buf()
     } else {
-        std::env::current_dir()
-            .unwrap_or_else(|_| PathBuf::from("."))
-            .join(p)
+        crate::vfs::current_dir().join(p)
     }
 }
 
@@ -126,7 +125,7 @@ pub fn same_rg_file(a: &str, b: &str) -> bool {
     }
     let pa = Path::new(a);
     let pb = Path::new(b);
-    if pa.is_file() && pb.is_file() {
+    if crate::vfs::is_file(pa) && crate::vfs::is_file(pb) {
         if same_file(pa, pb) {
             return true;
         }
@@ -158,7 +157,7 @@ fn walk_for_stdlib(start: &Path) -> Option<PathBuf> {
     let mut p = abs_path(start);
     loop {
         let cand = p.join("builtin").join("std");
-        if cand.is_dir() {
+        if crate::vfs::is_dir(&cand) {
             return Some(cand);
         }
         if !p.pop() {
@@ -178,7 +177,7 @@ fn rosegold_home() -> Option<PathBuf> {
 
 fn stdlib_under(home: &Path) -> Option<PathBuf> {
     let cand = home.join("builtin").join("std");
-    if cand.is_dir() {
+    if crate::vfs::is_dir(&cand) {
         Some(cand)
     } else {
         None
@@ -207,7 +206,7 @@ fn bundled_stdlib_root() -> Option<PathBuf> {
         return Some(root);
     }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../builtin/std");
-    if root.is_dir() {
+    if crate::vfs::is_dir(&root) {
         Some(root)
     } else {
         None
@@ -218,7 +217,7 @@ pub fn godot_stub_dir(from_file: &str) -> Option<PathBuf> {
     let std_root = find_stdlib_root(from_file)?;
     let parent = std_root.parent()?;
     let dir = parent.join("godot");
-    if dir.is_dir() && dir.join("lib.rg").is_file() {
+    if crate::vfs::is_dir(&dir) && crate::vfs::is_file(dir.join("lib.rg")) {
         Some(dir)
     } else {
         None
@@ -279,7 +278,7 @@ fn terralite_api_file(root: &Path, child: &str) -> Option<PathBuf> {
         _ => return None,
     };
     let file = root.join("TerraLite").join(format!("{name}.rg"));
-    if file.is_file() {
+    if crate::vfs::is_file(&file) {
         Some(file)
     } else {
         None
@@ -288,7 +287,7 @@ fn terralite_api_file(root: &Path, child: &str) -> Option<PathBuf> {
 
 fn bundled_ui_dir() -> Option<PathBuf> {
     let dir = bundled_stdlib_root()?.join("ui");
-    if dir.join("lib.rg").is_file() {
+    if crate::vfs::is_file(dir.join("lib.rg")) {
         Some(dir)
     } else {
         None
@@ -307,6 +306,14 @@ pub fn project_module(name: &str, from_file: &str) -> Option<PathBuf> {
 
 pub fn list_rg_files(dir: &Path) -> Vec<PathBuf> {
     let mut paths = Vec::new();
+    if crate::vfs::is_active() {
+        for path in crate::vfs::list_files(dir) {
+            if path.extension().and_then(|e| e.to_str()) == Some("rg") {
+                paths.push(path);
+            }
+        }
+        return paths;
+    }
     if !dir.is_dir() {
         return paths;
     }
@@ -324,6 +331,9 @@ pub fn list_rg_files(dir: &Path) -> Vec<PathBuf> {
 }
 
 pub fn list_child_dirs(dir: &Path) -> Vec<String> {
+    if crate::vfs::is_active() {
+        return crate::vfs::list_child_dirs(dir);
+    }
     let mut kids = Vec::new();
     if !dir.is_dir() {
         return kids;
@@ -495,7 +505,7 @@ fn project_export_index(from_file: &str) -> ExportIndex {
     }
     let mut idx = ExportIndex::default();
     for (crate_name, mapped) in &project.modules {
-        if mapped.is_file() {
+        if crate::vfs::is_file(mapped) {
             if let Ok(src) = crate::overlay::read_to_string(mapped) {
                 index_source(&src, crate_name, &mut idx);
             }
@@ -604,7 +614,7 @@ pub fn files_for_crate(crate_name: &str, from_file: &str) -> Vec<PathBuf> {
             None => return local_module_files(crate_name, from_file),
         },
     };
-    if dir.is_file() {
+    if crate::vfs::is_file(&dir) {
         files.push(normalize_abs(&dir));
         return files;
     }
@@ -628,7 +638,7 @@ fn local_module_files(name: &str, from_file: &str) -> Vec<PathBuf> {
             .unwrap_or_else(|| PathBuf::from("."));
         bases.push(parent);
     } else {
-        bases.push(std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        bases.push(crate::vfs::current_dir());
     }
     let dotted = name.replace('.', std::path::MAIN_SEPARATOR_STR);
     let first = name.split('.').next().unwrap_or(name);
@@ -638,7 +648,7 @@ fn local_module_files(name: &str, from_file: &str) -> Vec<PathBuf> {
         if dotted != name {
             push_local_dir(&base.join(&dotted), &mut files, &mut seen);
         }
-        if base.is_dir() {
+        if crate::vfs::is_dir(base) {
             for path in list_rg_files(base) {
                 if let Ok(text) = crate::overlay::read_to_string(&path) {
                     if file_has_mod_named(&text, first) || file_has_mod_named(&text, name) {
@@ -661,7 +671,7 @@ fn push_local_dir(dir: &Path, files: &mut Vec<PathBuf>, seen: &mut HashSet<Strin
 }
 
 fn push_local_file(path: &Path, files: &mut Vec<PathBuf>, seen: &mut HashSet<String>) {
-    if !path.is_file() {
+    if !crate::vfs::is_file(path) {
         return;
     }
     let abs = normalize_abs(path);

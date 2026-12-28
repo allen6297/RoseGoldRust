@@ -25,6 +25,9 @@ pub fn read_to_string(path: impl AsRef<Path>) -> std::io::Result<String> {
     if let Some(text) = lookup(path) {
         return Ok(text);
     }
+    if crate::vfs::is_active() {
+        return crate::vfs::read_to_string(path);
+    }
     std::fs::read_to_string(path)
 }
 

@@ -17,7 +17,7 @@ impl Project {
         let Some(file) = locate(start) else {
             return Ok(None);
         };
-        let source = std::fs::read_to_string(&file).map_err(|_| {
+        let source = crate::overlay::read_to_string(&file).map_err(|_| {
             Diagnostic::new(
                 file.display().to_string(),
                 1,
@@ -48,15 +48,13 @@ impl Project {
 
 pub fn locate(start: &Path) -> Option<PathBuf> {
     let mut p = if start.as_os_str().is_empty() {
-        std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+        crate::vfs::current_dir()
     } else if start.is_absolute() {
         start.to_path_buf()
     } else {
-        std::env::current_dir()
-            .unwrap_or_else(|_| PathBuf::from("."))
-            .join(start)
+        crate::vfs::current_dir().join(start)
     };
-    if p.is_file() {
+    if crate::vfs::is_file(&p) {
         if p.file_name().and_then(|n| n.to_str()) == Some(PROJECT_FILE) {
             return Some(lexical_abs(&p));
         }
@@ -64,7 +62,7 @@ pub fn locate(start: &Path) -> Option<PathBuf> {
     }
     loop {
         let cand = p.join(PROJECT_FILE);
-        if cand.is_file() {
+        if crate::vfs::is_file(&cand) {
             return Some(lexical_abs(&cand));
         }
         if !p.pop() {

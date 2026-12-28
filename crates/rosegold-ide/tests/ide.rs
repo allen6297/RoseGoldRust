@@ -877,6 +877,7 @@ fn main(): Int {
         "path",
         "json",
         "regex",
+        "html",
         "ConfigAPI",
     ] {
         assert!(has(&labels, name), "{labels:?}");

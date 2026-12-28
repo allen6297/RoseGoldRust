@@ -1,0 +1,14 @@
+[package]
+name = "rosegold-wasm"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Browser runtime for RoseGold programs"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rosegold-syntax = { path = "../rosegold-syntax" }
+rosegold-check = { path = "../rosegold-check" }
+rosegold-eval = { path = "../rosegold-eval" }

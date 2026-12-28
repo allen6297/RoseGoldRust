@@ -1955,7 +1955,7 @@ impl Checker {
         let mut out = Vec::new();
         let mut seen = HashSet::new();
         let add = |p: &Path, out: &mut Vec<String>, seen: &mut HashSet<String>| {
-            if !p.is_file() {
+            if !crate::vfs::is_file(p) {
                 return;
             }
             let id = generic(&stdlib::weakly_canonical(p));
@@ -1983,7 +1983,7 @@ impl Checker {
             let dir = stdlib::crate_dir(&stem, &self.file)
                 .or_else(|| stdlib::crate_dir(&stem, from_file));
             if let Some(dir) = dir {
-                if dir.is_file() {
+                if crate::vfs::is_file(&dir) {
                     add(&dir, &mut out, &mut seen);
                 } else {
                     add_dir(&dir, &mut out, &mut seen);
@@ -1995,7 +1995,7 @@ impl Checker {
         }
         if let Some(proj) = self.project_of() {
             if let Some(mapped) = proj.module_path(&stem) {
-                if mapped.is_dir() {
+                if crate::vfs::is_dir(&mapped) {
                     add_dir(&mapped, &mut out, &mut seen);
                 } else {
                     add(&mapped, &mut out, &mut seen);
@@ -2039,7 +2039,7 @@ impl Checker {
             if dotted != stem {
                 add_dir(&base.join(&dotted), &mut out, &mut seen);
             }
-            if base.is_dir() {
+            if crate::vfs::is_dir(base) {
                 for path in stdlib::list_rg_files(base) {
                     if let Ok(text) = crate::overlay::read_to_string(&path) {
                         if file_has_mod(&text, &stem) {
@@ -2097,7 +2097,7 @@ impl Checker {
         let Some(dir) = stdlib::crate_dir(parent, &self.file) else {
             return;
         };
-        if !dir.is_dir() {
+        if !crate::vfs::is_dir(&dir) {
             return;
         }
         let kids = stdlib::list_child_dirs(&dir);

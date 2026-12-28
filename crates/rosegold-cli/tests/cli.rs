@@ -107,7 +107,7 @@ fn new_check_run_test_fmt() {
 
     let (code, stdout, stderr) = rg(&dir, &["help"]);
     assert_eq!(code, 0, "{stderr}");
-    for word in ["check", "run", "repl", "test", "fmt", "new", "ide", "--native", "--stdin"] {
+    for word in ["check", "run", "repl", "test", "fmt", "new", "ide", "web", "--native", "--stdin"] {
         assert!(stdout.contains(word), "{stdout}");
     }
 
@@ -228,6 +228,36 @@ fn call_stack_overflow_reports_without_crashing() {
         text.contains("call stack overflow"),
         "stdout={stdout} stderr={stderr}"
     );
+}
+
+#[test]
+fn web_bundle_writes_html() {
+    let root = repo_root();
+    let wasm = root
+        .join("target")
+        .join("wasm32-unknown-unknown")
+        .join("release")
+        .join("rosegold_wasm.wasm");
+    if !wasm.is_file() {
+        eprintln!("skipping web_bundle_writes_html: wasm runtime is not built");
+        return;
+    }
+    let dir = temp("rg-web");
+    let out = dir.join("hello.html");
+    let (code, stdout, stderr) = rg(
+        &root,
+        &[
+            "web",
+            "examples/web/hello.rg",
+            "-o",
+            out.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+    let html = fs::read_to_string(&out).unwrap();
+    assert!(html.contains("rg_run"), "{html:.200}");
+    assert!(html.contains("/app/hello.rg"), "{html:.400}");
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

@@ -3,10 +3,12 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Tree-walk frames are large. Windows main threads default to 1 MiB, which
 /// overflows before `MAX_CALL_DEPTH` can report `call stack overflow`.
+#[cfg(not(target_arch = "wasm32"))]
 const INTERP_STACK: usize = 16 * 1024 * 1024;
 
 fn on_interp_stack<T, F>(f: F) -> T
@@ -14,15 +16,49 @@ where
     T: Send,
     F: FnOnce() -> T + Send,
 {
-    std::thread::scope(|scope| {
-        std::thread::Builder::new()
-            .name("rosegold-interp".into())
-            .stack_size(INTERP_STACK)
-            .spawn_scoped(scope, f)
-            .expect("spawn interpreter thread")
-            .join()
-            .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
-    })
+    #[cfg(target_arch = "wasm32")]
+    {
+        f()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .name("rosegold-interp".into())
+                .stack_size(INTERP_STACK)
+                .spawn_scoped(scope, f)
+                .expect("spawn interpreter thread")
+                .join()
+                .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+        })
+    }
+}
+
+fn host_unix_ms() -> i64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        crate::wasm_host::now_ms()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0)
+    }
+}
+
+fn host_sleep_ms(ms: u64) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let start = host_unix_ms();
+        let wait = ms as i64;
+        while host_unix_ms() < start + wait {}
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::thread::sleep(Duration::from_millis(ms));
+    }
 }
 
 use regex::Regex;
@@ -315,10 +351,9 @@ struct Rng(u64);
 
 impl Rng {
     fn new() -> Self {
-        let seed = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64)
-            .unwrap_or(0x1234_5678_9abc_def0);
+        let seed = (host_unix_ms() as u64)
+            .wrapping_mul(1_000_000)
+            .wrapping_add(0x1234_5678_9abc_def0);
         Self(seed | 1)
     }
 
@@ -362,7 +397,10 @@ pub struct Interp {
     ui: ui::HostUi,
     out: String,
     sandbox_root: PathBuf,
+    #[cfg(not(target_arch = "wasm32"))]
     start: Instant,
+    #[cfg(target_arch = "wasm32")]
+    start_ms: i64,
     game_hooks: Vec<GameHook>,
     /// `block.register` and `item.register` calls from `main`, as `(kind, namespace, path)`.
     registrations: Vec<(String, String, String)>,
@@ -1088,7 +1126,10 @@ impl Interp {
             ui: ui::HostUi::new(),
             out: String::new(),
             sandbox_root: sandbox_root(),
+            #[cfg(not(target_arch = "wasm32"))]
             start: Instant::now(),
+            #[cfg(target_arch = "wasm32")]
+            start_ms: host_unix_ms(),
             game_hooks: Vec::new(),
             registrations: Vec::new(),
             attachments: Vec::new(),
@@ -1271,7 +1312,14 @@ impl Interp {
     }
 
     fn now_ms(&self) -> i64 {
-        self.start.elapsed().as_millis() as i64
+        #[cfg(target_arch = "wasm32")]
+        {
+            host_unix_ms() - self.start_ms
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.start.elapsed().as_millis() as i64
+        }
     }
 
     fn call_named(&mut self, name: &str) -> Result<Value, Halt> {
@@ -3679,7 +3727,7 @@ impl Interp {
                 break;
             }
             let wait = (next - now).max(1) as u64;
-            std::thread::sleep(Duration::from_millis(wait));
+            host_sleep_ms(wait);
         }
         let now = self.now_ms();
         let mut due = Vec::new();
@@ -4871,6 +4919,9 @@ impl Interp {
                     return Err(self.runtime("io.exists takes 1 argument", line, col));
                 }
                 let path = self.sandbox_path(&need_string(self, args, 0, "__io.exists", line, col)?, line, col)?;
+                if rosegold_check::vfs_active() {
+                    return Ok(Value::Bool(rosegold_check::vfs_exists(&path)));
+                }
                 Ok(Value::Bool(path.exists()))
             }
             "remove" => {
@@ -4878,6 +4929,9 @@ impl Interp {
                     return Err(self.runtime("io.remove takes 1 argument", line, col));
                 }
                 let path = self.sandbox_path(&need_string(self, args, 0, "__io.remove", line, col)?, line, col)?;
+                if rosegold_check::vfs_active() {
+                    return Ok(Value::Bool(rosegold_check::vfs_remove(&path)));
+                }
                 Ok(Value::Bool(remove_path(&path)))
             }
             "read_text" => {
@@ -4886,7 +4940,12 @@ impl Interp {
                 }
                 let path =
                     self.sandbox_path(&need_string(self, args, 0, "__io.read_text", line, col)?, line, col)?;
-                match fs::read_to_string(&path) {
+                let text = if rosegold_check::vfs_active() {
+                    rosegold_check::vfs_read(&path)
+                } else {
+                    fs::read_to_string(&path)
+                };
+                match text {
                     Ok(text) => Ok(Value::String(text)),
                     Err(_) => Err(self.io_throw(
                         &format!("cannot read '{}'", generic_path(&path)),
@@ -4901,7 +4960,12 @@ impl Interp {
                 }
                 let path =
                     self.sandbox_path(&need_string(self, args, 0, "__io.read_lines", line, col)?, line, col)?;
-                let text = match fs::read_to_string(&path) {
+                let text = if rosegold_check::vfs_active() {
+                    rosegold_check::vfs_read(&path)
+                } else {
+                    fs::read_to_string(&path)
+                };
+                let text = match text {
                     Ok(text) => text,
                     Err(_) => {
                         return Err(self.io_throw(
@@ -4922,16 +4986,23 @@ impl Interp {
                 };
                 let path =
                     self.sandbox_path(&need_string(self, args, 0, "__io.write_text", line, col)?, line, col)?;
-                if let Some(parent) = path.parent() {
-                    if !parent.as_os_str().is_empty() && fs::create_dir_all(parent).is_err() {
-                        return Err(self.io_throw(
-                            &format!("cannot write '{}'", generic_path(&path)),
-                            line,
-                            col,
-                        ));
+                if !rosegold_check::vfs_active() {
+                    if let Some(parent) = path.parent() {
+                        if !parent.as_os_str().is_empty() && fs::create_dir_all(parent).is_err() {
+                            return Err(self.io_throw(
+                                &format!("cannot write '{}'", generic_path(&path)),
+                                line,
+                                col,
+                            ));
+                        }
                     }
                 }
-                match fs::write(&path, text) {
+                let wrote = if rosegold_check::vfs_active() {
+                    rosegold_check::vfs_write(&path, text)
+                } else {
+                    fs::write(&path, text)
+                };
+                match wrote {
                     Ok(()) => Ok(Value::Void),
                     Err(_) => Err(self.io_throw(
                         &format!("cannot write '{}'", generic_path(&path)),
@@ -5006,11 +5077,7 @@ impl Interp {
             if !args.is_empty() {
                 return Err(self.runtime("__time.now takes 0 arguments", line, col));
             }
-            let ms = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_millis() as i64)
-                .unwrap_or(0);
-            return Ok(Value::Int(ms));
+            return Ok(Value::Int(host_unix_ms()));
         }
         if name == "sleep" || name == "delay" {
             if args.len() != 1 {
@@ -5031,7 +5098,7 @@ impl Interp {
                 });
                 return Ok(Value::Future(fut));
             }
-            std::thread::sleep(Duration::from_millis(ms as u64));
+            host_sleep_ms(ms as u64);
             return Ok(Value::Void);
         }
         Err(self.runtime(&format!("unknown function __time.{name}"), line, col))
@@ -5242,6 +5309,9 @@ impl Interp {
         let canon = normalize_abs(&joined);
         if !within(&root, &canon) {
             return Err(self.runtime(&format!("path outside sandbox '{raw}'"), line, col));
+        }
+        if rosegold_check::vfs_active() {
+            return Ok(canon);
         }
         let root_real = canonicalize_existing(&root).unwrap_or_else(|| root.clone());
         let resolved = resolve_sandbox_target(&canon)
@@ -6482,7 +6552,7 @@ fn generic_path(path: &Path) -> String {
 }
 
 fn sandbox_root() -> PathBuf {
-    normalize_abs(&std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+    normalize_abs(&rosegold_check::vfs_current_dir())
 }
 
 fn normalize_abs(path: &Path) -> PathBuf {

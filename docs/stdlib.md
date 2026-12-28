@@ -313,6 +313,30 @@ fn main(): Int {
 
 `normalized` of a zero vector returns the zero vector.
 
+## `html`
+
+Build HTML and CSS pages. Full notes: [`web.md`](web.md).
+
+```rg
+import html;
+
+fn main(): Int {
+    var css = html.rule("body", "margin: 2rem;");
+    var body = html.tag("h1", {}, html.text("Hello"));
+    print(html.page("Hello", css, body));
+    return 0;
+}
+```
+
+| Name | Role |
+| --- | --- |
+| `escape(s)` / `text(s)` | Escape HTML text |
+| `attr(name, value)` | Escaped attribute |
+| `tag` / `void_tag` | Elements. `tag` leaves `inner` unescaped so nested markup works |
+| `rule` / `sheet` / `style_attr` | CSS helpers |
+| `page(title, css, body)` | Full HTML document |
+| `write(path, html)` | Save a document through sandboxed IO |
+
 ## `ui`
 
 Desktop widgets. Visible windows use Win32 on Windows, X11 on Linux, and AppKit on macOS. Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`. Import the crate and the types you construct:
