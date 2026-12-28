@@ -131,7 +131,7 @@ fn main(): Int {
 
 The checker knows `Int`, `Float`, `String`, `Bool`, `Void`, `Ptr`, `Array[T]`, `Map`, `Range`, and `Future[T]`, plus every `struct`, `data`, `class`, `enum`, and `trait` the program defines. The language includes f-strings, closures, UFCS, `match` / `switch`, `try` / `throw` / `catch`, `async` / `await`, macros (`print!`, `assert!`, `vec!`, `@derive`), and modules. Full syntax: [`docs/language.md`](docs/language.md). Standard library: [`docs/stdlib.md`](docs/stdlib.md).
 
-`import std` loads `builtin/std/lib.rg` (`UUID`, `v4`, `nil`, `parse`, `valid`). Child crates load by short name (`import math`) or dotted name (`import std.math`). TerraLite mods can `import ConfigAPI`, `import GUIAPI`, and the other crates under `builtin/std/TerraLite/`. A project is a directory with `project.json`.
+`import std` loads `builtin/std/lib.rg` (`UUID`, `v4`, `nil`, `parse`, `valid`). Child crates load by short name (`import math`) or dotted name (`import std.math`). TerraLite mods can `import ConfigAPI`, `import GUIAPI`, `import helpers`, and the other crates under `builtin/TerraLite/`. A project is a directory with `project.json`.
 
 `std.ui` opens a Win32 window on Windows, an X11 window on Linux when `DISPLAY` is set (including XWayland), and an AppKit window on macOS. Hidden windows work on those hosts. A visible `ui.open` throws `cannot create window` when no desktop is available, or when `RG_UI_HEADLESS=1`.
 
@@ -248,7 +248,7 @@ rg fmt --check godot/demo
 
 ## Editor
 
-The VS Code / Cursor extension in [`vscode/`](vscode/) provides highlighting and snippets for `.rg` files. Diagnostics, completion, hover, go to definition, references, rename, signature help, format, and quick fixes talk to `rg ide`. Commands: **RoseGold: Run File**, **RoseGold: Run Project**, **RoseGold: Test File**, **RoseGold: Restart Language Service**. Point **RoseGold: Rg** (`rosegold.rg`) at the `rg` executable. An empty setting uses `target/debug/rg` or `target/release/rg` in the workspace, then the same folders next to the extension, then `rg` on `PATH`. See [`vscode/README.md`](vscode/README.md).
+The VS Code / Cursor extension in [`vscode/`](vscode/) provides highlighting and snippets for `.rg` files. Diagnostics, completion, hover, go to definition, references, rename, signature help, format, and quick fixes talk to `rg ide`. Commands: **RoseGold: Run File**, **RoseGold: Run Project**, **RoseGold: Test File**, **RoseGold: Check File**, **RoseGold: Web File**, **RoseGold: Restart Language Service**. Point **RoseGold: Rg** (`rosegold.rg`) at the `rg` executable. An empty setting uses `target/debug/rg` or `target/release/rg` in the workspace, then the same folders next to the extension, then `rg` on `PATH`. See [`vscode/README.md`](vscode/README.md).
 
 ## Workspace
 
@@ -260,7 +260,8 @@ The VS Code / Cursor extension in [`vscode/`](vscode/) provides highlighting and
 | `crates/rosegold-ide` | Completions, hover, goto, format, code actions (`rg ide`) |
 | `crates/rosegold-cli` | `rg` binary |
 | `crates/rosegold-wasm` | Browser interpreter (`wasm32-unknown-unknown`) |
-| `builtin/std` | Standard library, including `std` (`UUID`) and TerraLite APIs |
+| `builtin/std` | Standard library, including `std` (`UUID`) |
+| `builtin/TerraLite` | TerraLite APIs (`ConfigAPI`, `GUIAPI`, `helpers`, and the rest) |
 | `builtin/godot` | Generated Godot engine stubs |
 | `native/` | C runtime and vendored Lua 5.4.7 linked by `rg llvm --link` / `--run` |
 | `godot/` | Godot 4 GDExtension host, `godot/addons/rosegold` editor addon, and `godot/demo` project |

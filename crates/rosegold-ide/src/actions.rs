@@ -15,7 +15,7 @@ use crate::walk::parse_quiet;
 
 const BUILTIN_FNS: &[&str] = &["print", "assert", "len", "argv", "argv_len"];
 const BUILTIN_TYPES: &[&str] = &[
-    "Int", "Float", "String", "Bool", "Void", "Array", "Map", "Range",
+    "Int", "Float", "String", "Str", "Bool", "Void", "Ptr", "Array", "Map", "Range", "Future",
 ];
 
 #[derive(Clone, Debug)]

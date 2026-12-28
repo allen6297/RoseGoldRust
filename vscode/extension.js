@@ -65,7 +65,9 @@ function activate(ctx) {
     vscode.commands.registerCommand("rosegold.restart", restart),
     vscode.commands.registerCommand("rosegold.runFile", () => runCli("run")),
     vscode.commands.registerCommand("rosegold.runProject", runProject),
-    vscode.commands.registerCommand("rosegold.testFile", runTest)
+    vscode.commands.registerCommand("rosegold.testFile", runTest),
+    vscode.commands.registerCommand("rosegold.checkFile", () => runCli("check")),
+    vscode.commands.registerCommand("rosegold.webFile", runWeb)
   );
 
   for (const doc of vscode.workspace.textDocuments) {
@@ -565,6 +567,9 @@ async function provideCompletionItems(doc, position) {
   return remote.map((item) => {
     const done = new vscode.CompletionItem(item.label, COMPLETION_KIND[item.kind] || vscode.CompletionItemKind.Text);
     done.detail = item.detail || item.kind;
+    if (item.detail) {
+      done.documentation = item.detail;
+    }
     return done;
   });
 }
@@ -962,6 +967,17 @@ async function runCli(command) {
   const folder = vscode.workspace.getWorkspaceFolder(doc.uri);
   const cwd = folder ? folder.uri.fsPath : path.dirname(doc.uri.fsPath);
   await spawnRg([command, doc.uri.fsPath], cwd);
+}
+
+async function runWeb() {
+  const doc = activeRose();
+  if (!doc) {
+    return;
+  }
+  const folder = vscode.workspace.getWorkspaceFolder(doc.uri);
+  const cwd = folder ? folder.uri.fsPath : path.dirname(doc.uri.fsPath);
+  const out = doc.uri.fsPath.replace(/\.rg$/i, ".html");
+  await spawnRg(["web", doc.uri.fsPath, "-o", out], cwd);
 }
 
 async function spawnRg(args, cwd) {

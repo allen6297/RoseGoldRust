@@ -56,6 +56,14 @@
       {
         "command": "rosegold.testFile",
         "title": "RoseGold: Test File"
+      },
+      {
+        "command": "rosegold.checkFile",
+        "title": "RoseGold: Check File"
+      },
+      {
+        "command": "rosegold.webFile",
+        "title": "RoseGold: Web File"
       }
     ],
     "configuration": {
