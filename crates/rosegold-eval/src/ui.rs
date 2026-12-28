@@ -774,27 +774,35 @@ impl Interp {
     }
 
     fn ui_native_run(&mut self) {
-        let started = std::time::Instant::now();
-        let mut next_tick = started;
-        loop {
-            let alive_native = self.ui.wins.values().any(|w| w.alive && w.hwnd != 0);
-            if !alive_native {
-                self.ui_native_poll();
-                return;
-            }
-            if next_tick <= std::time::Instant::now() {
-                for win in self.ui.wins.values_mut() {
-                    if win.alive && win.hwnd != 0 {
-                        win.needs_frame = true;
-                    }
-                }
-                next_tick = std::time::Instant::now() + std::time::Duration::from_millis(500);
-            }
+        #[cfg(target_arch = "wasm32")]
+        {
             self.ui_native_poll();
-            if !self.ui.wins.values().any(|w| w.alive && w.hwnd != 0) {
-                return;
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let started = std::time::Instant::now();
+            let mut next_tick = started;
+            loop {
+                let alive_native = self.ui.wins.values().any(|w| w.alive && w.hwnd != 0);
+                if !alive_native {
+                    self.ui_native_poll();
+                    return;
+                }
+                if next_tick <= std::time::Instant::now() {
+                    for win in self.ui.wins.values_mut() {
+                        if win.alive && win.hwnd != 0 {
+                            win.needs_frame = true;
+                        }
+                    }
+                    next_tick = std::time::Instant::now() + std::time::Duration::from_millis(500);
+                }
+                self.ui_native_poll();
+                if !self.ui.wins.values().any(|w| w.alive && w.hwnd != 0) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(16));
             }
-            std::thread::sleep(std::time::Duration::from_millis(16));
         }
     }
 
@@ -984,6 +992,9 @@ fn wheel_pixels(win: &mut Win, delta: i32) -> i32 {
 }
 
 fn backend_name() -> String {
+    if cfg!(target_arch = "wasm32") {
+        return "canvas".to_string();
+    }
     if native::forced_headless() {
         return "none".to_string();
     }
@@ -1007,7 +1018,9 @@ fn backend_name() -> String {
 }
 
 fn platform_name() -> String {
-    if cfg!(windows) {
+    if cfg!(target_arch = "wasm32") {
+        "web".to_string()
+    } else if cfg!(windows) {
         "windows".to_string()
     } else if cfg!(target_os = "macos") {
         "macos".to_string()

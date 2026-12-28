@@ -923,6 +923,7 @@ rg ide
 rg ir [file]
 rg llvm --run [file] [args...]
 rg godot [file] [-o out]
+rg web [file] [-o out.html]
 rg version
 ```
 
@@ -953,6 +954,10 @@ Pretty-prints `.rg` files. Default is stdout. `--write` / `-w` updates files. A 
 Emits LLVM IR. `--run` invokes `clang`, links `native/`, and executes. `--link` writes a native binary. `--test` runs `@test` functions. `--godot` builds a Godot script library. Linking requires every function to lower; a leftover `{ not lowered to llvm }` is an error. `rg llvm --run` needs `clang` on `PATH`.
 
 The LLVM backend lowers the in-repo `tests/pass` suite, the `examples/` programs, and `examples/ffi`, including control flow, closures, f-strings, collections, structs/classes/enums, `match`/`switch`, `try`/`throw`/`catch`, macros, `@derive`, the standard library, and `extern` FFI. Native string length, indexing, slicing, and search use UTF-16 code units, matching the interpreter.
+
+### `rg web`
+
+Typechecks a program and writes one HTML file that embeds the program and the WebAssembly interpreter. Open that file in a browser to run the program. `-o` sets the output path. `--serve` hosts the file on a local HTTP URL. Building the runtime needs the `wasm32-unknown-unknown` target. See [`web.md`](web.md).
 
 ### `rg godot`
 

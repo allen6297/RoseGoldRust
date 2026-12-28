@@ -1,0 +1,72 @@
+# HTML, CSS, and the web
+
+RoseGold can do two web jobs:
+
+1. Build an HTML/CSS page from a RoseGold program.
+2. Run a RoseGold program in a browser.
+
+## Build a page
+
+Import `html` and assemble a document. `html.page` returns a full HTML string with a doctype, charset, viewport, title, optional CSS, and body. `html.write` saves that string through the sandboxed `io` crate.
+
+```rg
+import html;
+
+fn main(): Int {
+    var css = html.rule("body", "font-family: Georgia, serif; margin: 2rem;");
+    css = css + html.rule("h1", "color: #b76e79;");
+    var body = html.tag("h1", {"class": "title"}, html.text("RoseGold"));
+    body = body + html.tag("p", {}, html.text("Built in RoseGold."));
+    var doc = html.page("RoseGold page", css, body);
+    try html.write("page.html", doc);
+    print(doc);
+    return 0;
+}
+```
+
+From the repository root:
+
+```bash
+cargo build -p rosegold-cli
+./target/debug/rg run examples/web/page.rg
+```
+
+That writes `page.html` in the current directory and prints the same document. Open `page.html` in a browser.
+
+| Name | Role |
+| --- | --- |
+| `escape(s)` | Escape `&`, `<`, `>`, `"`, and `'` |
+| `text(s)` | Escaped text node |
+| `attr(name, value)` | One escaped attribute |
+| `tag(name, attrs, inner)` | Element with a raw HTML body |
+| `void_tag(name, attrs)` | Element with no closing tag |
+| `rule(selector, body)` | One CSS rule |
+| `sheet(rules)` | Join CSS rules |
+| `style_attr(decls)` | Inline `style` value from a map |
+| `page(title, css, body)` | Full HTML document |
+| `write(path, html)` | Write the document with `io.write_text` |
+| `comment(s)` | HTML comment |
+
+`tag` does not escape `inner`, so nested markup stays markup. Pass user text through `html.text` or `html.escape`. Attribute maps are `Map` values with string keys and string values.
+
+The same `std.html` crate runs on `rg run`, `rg test`, and `rg llvm --run`.
+
+## Run a program in a browser
+
+`rg web` typechecks a program, bundles its `.rg` files with the WebAssembly interpreter, and writes one HTML file. Open that file in a browser. The page runs the program and shows `print` output. Files the program writes, including HTML pages, appear under the output. HTML previews run in a sandboxed iframe with scripts disabled.
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo build -p rosegold-cli
+cargo build -p rosegold-wasm --target wasm32-unknown-unknown --release
+./target/debug/rg web examples/web/hello.rg -o hello.html
+./target/debug/rg web examples/web/browser.rg -o browser.html
+```
+
+Open `hello.html` or `browser.html`. `examples/web/browser.rg` prints a line, uses `std.math`, and writes `from_browser.html` into the page.
+
+`rg web --serve` writes the bundle and serves it at a local `http://127.0.0.1` URL.
+
+The browser runtime is the same parser, checker, and bytecode VM as `rg run`. It embeds `builtin/std`. `extern` FFI, Lua, Godot, and visible desktop windows are not available in the browser. Hidden `std.ui` windows still use the software framebuffer. `ui.platform()` is `web` and `ui.kind()` is `web`. `time.sleep` busy-waits on the browser clock.
+
+`rg web` looks for the runtime in this order: `ROSEGOLD_WASM`, `rosegold.wasm` next to `rg`, then `target/wasm32-unknown-unknown/release/rosegold_wasm.wasm`. If none of those exist and this repository is the working tree, it builds the wasm crate.

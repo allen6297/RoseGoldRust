@@ -4,6 +4,7 @@ mod project;
 mod repl;
 mod scaffold;
 mod suite;
+mod web;
 
 pub use commands::{execute, fmt_program, VERSION};
 pub use format::{format_source, list_rg_files, FormatResult, Options};

@@ -5,6 +5,13 @@
 # LLVM link cache
 .rosegold/
 
+# Generated web pages
+/hello.html
+/browser.html
+/page.html
+/from_browser.html
+/rosegold-web.html
+
 # Godot editor cache (keep the demo extension list)
 godot/demo/.godot/*
 !godot/demo/.godot/extension_list.cfg

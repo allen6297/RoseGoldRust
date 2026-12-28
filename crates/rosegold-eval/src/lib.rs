@@ -1,9 +1,15 @@
 mod bytecode;
+#[cfg(not(target_arch = "wasm32"))]
+mod ffi;
+#[cfg(target_arch = "wasm32")]
+#[path = "ffi_wasm.rs"]
 mod ffi;
 mod interp;
 mod json;
 mod repl;
 mod value;
+#[cfg(target_arch = "wasm32")]
+mod wasm_host;
 
 pub use bytecode::Fn as ByteFn;
 
