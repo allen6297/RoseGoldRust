@@ -363,7 +363,38 @@ impl<'a> TypeChecker<'a> {
         if got == "Void" && expect != "Void" && !expect.is_empty() {
             return self.godot_object(expect);
         }
-        self.compatible(expect, got) || self.class_ancestor(expect, got)
+        if self.compatible(expect, got) || self.class_ancestor(expect, got) {
+            return true;
+        }
+        // A generic enum constructor such as `Maybe.None` may not infer type
+        // arguments. The bare enum name is still assignable to `Maybe[Int]`.
+        if types::type_arg_list(got).is_empty()
+            && type_head(expect) == type_head(got)
+            && self
+                .env
+                .find_enum(got)
+                .is_some_and(|en| !en.type_params.is_empty())
+        {
+            return true;
+        }
+        false
+    }
+
+    fn eq_compatible(&self, a: &str, b: &str) -> bool {
+        if is_numeric(a) && is_numeric(b) {
+            return true;
+        }
+        if self.compatible(a, b) || self.compatible(b, a) {
+            return true;
+        }
+        if self.class_ancestor(a, b) || self.class_ancestor(b, a) {
+            return true;
+        }
+        if (a == "Void" && self.godot_object(b)) || (b == "Void" && self.godot_object(a)) {
+            return true;
+        }
+        type_head(a) == type_head(b)
+            && (types::type_arg_list(a).is_empty() || types::type_arg_list(b).is_empty())
     }
 
     fn class_ancestor(&self, expect: &str, got: &str) -> bool {
@@ -903,8 +934,10 @@ impl<'a> TypeChecker<'a> {
             {
                 return "Int".into();
             }
-            if recv.kind == ExprKind::Var && self.env.find_enum(&recv.text).is_some() {
-                return recv.text.clone();
+            if recv.kind == ExprKind::Var {
+                if let Some(en) = self.env.find_enum(&recv.text) {
+                    return self.infer_enum_value(&en, &e.text, &[], &[]);
+                }
             }
         }
         let obj = e.kids.first().map(|k| self.infer(k)).unwrap_or_default();
@@ -980,6 +1013,47 @@ impl<'a> TypeChecker<'a> {
             args.push(it);
         }
         types::type_apply(&e.text, &args)
+    }
+
+    fn enum_ctor_env(
+        &mut self,
+        en: &EnumDecl,
+        patterns: &[String],
+        args: &[Expr],
+        type_args: &[String],
+    ) -> HashMap<String, String> {
+        if en.type_params.is_empty() {
+            return HashMap::new();
+        }
+        self.infer_env(&en.type_params, type_args, patterns, args)
+    }
+
+    fn infer_enum_value(
+        &mut self,
+        en: &EnumDecl,
+        variant: &str,
+        args: &[Expr],
+        type_args: &[String],
+    ) -> String {
+        if en.type_params.is_empty() {
+            return en.name.clone();
+        }
+        let patterns = en
+            .variants
+            .iter()
+            .find(|v| v.name == variant)
+            .map(|v| v.field_types.clone())
+            .unwrap_or_default();
+        let tenv = self.enum_ctor_env(en, &patterns, args, type_args);
+        let mut applied = Vec::new();
+        for p in &en.type_params {
+            let it = tenv.get(&p.name).cloned().unwrap_or_default();
+            if it.is_empty() || it == p.name || !known(&it) {
+                return en.name.clone();
+            }
+            applied.push(it);
+        }
+        types::type_apply(&en.name, &applied)
     }
 
     fn infer_method(&mut self, e: &Expr) -> String {
@@ -1065,8 +1139,8 @@ impl<'a> TypeChecker<'a> {
                     }
                 }
             }
-            if self.env.find_enum(&recv.text).is_some() {
-                return recv.text.clone();
+            if let Some(en) = self.env.find_enum(&recv.text) {
+                return self.infer_enum_value(&en, &e.text, &rest(&e.kids), &e.type_args);
             }
         }
         if let Some(mod_path) = self.try_module_path(recv) {
@@ -1225,6 +1299,16 @@ impl<'a> TypeChecker<'a> {
                     return;
                 }
                 self.fail(e.span.line, e.span.col, "bitwise operators need Int");
+            }
+            "==" | "!=" => {
+                if self.eq_compatible(&l, &r) {
+                    return;
+                }
+                self.fail(
+                    e.span.line,
+                    e.span.col,
+                    &format!("cannot compare {l} and {r}"),
+                );
             }
             _ => {}
         }
@@ -2689,8 +2773,20 @@ impl<'a> TypeChecker<'a> {
                         &format!("{}.{} takes {} argument(s)", en.name, e.text, found.arity),
                     );
                 }
+                let tenv = self.enum_ctor_env(&en, &found.field_types, &args, &e.type_args);
+                self.check_type_arg_count(
+                    &en.type_params,
+                    &e.type_args,
+                    e.span.line,
+                    e.span.col,
+                    &en.name,
+                );
+                self.check_bounds(&en.type_params, &tenv, e.span.line, e.span.col);
                 for (i, arg) in args.iter().enumerate() {
-                    let expect = found.field_types.get(i).cloned().unwrap_or_default();
+                    let expect = types::subst_type(
+                        &found.field_types.get(i).cloned().unwrap_or_default(),
+                        &tenv,
+                    );
                     let got = self.infer(arg);
                     if known(&expect) && known(&got) && !self.assignable(&expect, &got, Some(arg)) {
                         self.fail(
@@ -3408,7 +3504,7 @@ impl<'a> TypeChecker<'a> {
         let defs = self.env.field_defaults.borrow().get(&st.name).cloned();
         for field in &e.names {
             let found = self.env.lookup_field(&st.name, field);
-            if !found.defined_on.is_empty() && found.defined_on != st.name {
+            if !found.defined_on.is_empty() {
                 self.check_access(
                     found.vis,
                     "field",
@@ -3588,6 +3684,16 @@ impl<'a> TypeChecker<'a> {
                             );
                         } else if let Some(tr) = self.env.find_trait(&stmt.type_name) {
                             let params = tr.type_params.clone();
+                            let who = type_head(&stmt.type_name);
+                            self.check_type_arg_count(
+                                &params,
+                                &types::type_arg_list(&stmt.type_name),
+                                stmt.span.line,
+                                stmt.span.col,
+                                &who,
+                            );
+                        } else if let Some(en) = self.env.find_enum(&stmt.type_name) {
+                            let params = en.type_params.clone();
                             let who = type_head(&stmt.type_name);
                             self.check_type_arg_count(
                                 &params,
@@ -3837,7 +3943,18 @@ impl<'a> TypeChecker<'a> {
                     .map(|e| self.infer(e))
                     .unwrap_or_default();
                 let ret = self.current_return.clone();
-                if known(&ret) && known(&got) && !self.assignable(&ret, &got, stmt.expr.as_ref()) {
+                if stmt.expr.is_none() {
+                    if known(&ret) && ret != "Void" {
+                        self.fail(
+                            stmt.span.line,
+                            stmt.span.col,
+                            &format!("cannot return Void from {ret} function"),
+                        );
+                    }
+                } else if known(&ret)
+                    && known(&got)
+                    && !self.assignable(&ret, &got, stmt.expr.as_ref())
+                {
                     self.fail(
                         stmt.span.line,
                         stmt.span.col,
@@ -3919,6 +4036,10 @@ impl<'a> TypeChecker<'a> {
             .map(|en| en.variants.iter().map(|v| v.name.clone()).collect())
             .unwrap_or_default();
         let en_name = en.as_ref().map(|en| en.name.clone()).unwrap_or_default();
+        let enum_env = en
+            .as_ref()
+            .map(|en| types::type_env_from(&en.type_params, &types::type_arg_list(&ty)))
+            .unwrap_or_default();
         let mut covered = HashSet::new();
         let mut seen_lits = HashSet::new();
         let mut wild = false;
@@ -4001,7 +4122,7 @@ impl<'a> TypeChecker<'a> {
                                 } else {
                                     variant.field_types.get(i).cloned().unwrap_or_default()
                                 };
-                                self.bind(b, &ty);
+                                self.bind(b, &types::subst_type(&ty, &enum_env));
                             }
                         }
                     } else {
@@ -4189,6 +4310,10 @@ impl<'a> TypeChecker<'a> {
                 let params = st.borrow().type_params.clone();
                 self.push_params(&params, func.span.line);
             }
+            if let Some(en) = self.env.find_enum(self_type) {
+                let params = en.type_params.clone();
+                self.push_params(&params, func.span.line);
+            }
             let impls = self.env.trait_impls.borrow().clone();
             for im in impls {
                 if type_head(&im.type_name) == type_head(self_type) {
@@ -4234,6 +4359,15 @@ impl<'a> TypeChecker<'a> {
                             1,
                             &who,
                         );
+                    } else if let Some(en) = self.env.find_enum(&ty) {
+                        let who = type_head(&ty);
+                        self.check_type_arg_count(
+                            &en.type_params,
+                            &types::type_arg_list(&ty),
+                            func.span.line,
+                            1,
+                            &who,
+                        );
                     }
                 }
             }
@@ -4259,6 +4393,14 @@ impl<'a> TypeChecker<'a> {
         }
         let mark = self.scopes.len();
         self.walk_block(&mut func.body);
+        let ret = self.current_return.clone();
+        if known(&ret) && ret != "Void" && !block_returns(&func.body) {
+            self.fail(
+                func.span.line,
+                1,
+                &format!("missing return in {ret} function"),
+            );
+        }
         self.drain_scopes(mark);
         self.scopes.pop();
         self.generic_params = prev_params;
@@ -4297,6 +4439,18 @@ impl<'a> TypeChecker<'a> {
         }
         for c in &self.env.program.classes.clone() {
             self.check_class_fields(c);
+        }
+        for en in &self.env.program.enums.clone() {
+            let prev = self.generic_params.clone();
+            for p in &en.type_params {
+                self.generic_params.insert(p.name.clone());
+            }
+            for variant in &en.variants {
+                for ty in &variant.field_types {
+                    self.check_type_name(ty, en.span.line, 1);
+                }
+            }
+            self.generic_params = prev;
         }
         let crate_name = stdlib::crate_name_of_file(&self.env.file);
         let prev_entry = self.env.current_module();
@@ -4488,6 +4642,39 @@ fn ffi_callback_type(ty: &str) -> bool {
 
 fn known(ty: &str) -> bool {
     !ty.is_empty() && ty != "None" && ty != "Self"
+}
+
+fn block_returns(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(stmt_returns)
+}
+
+fn stmt_returns(stmt: &Stmt) -> bool {
+    match stmt.kind {
+        StmtKind::Return | StmtKind::Throw => true,
+        StmtKind::If => {
+            !stmt.else_body.is_empty()
+                && block_returns(&stmt.body)
+                && block_returns(&stmt.else_body)
+        }
+        StmtKind::Match => match_returns(stmt),
+        StmtKind::Do => {
+            block_returns(&stmt.body)
+                && (stmt.else_body.is_empty() || block_returns(&stmt.else_body))
+        }
+        _ => false,
+    }
+}
+
+fn match_returns(stmt: &Stmt) -> bool {
+    if stmt.arms.is_empty() || !stmt.arms.iter().all(|arm| block_returns(&arm.body)) {
+        return false;
+    }
+    if stmt.arms.iter().any(|arm| arm.pat == Pat::Wildcard) {
+        return true;
+    }
+    // Enum matches are exhaustive when every variant is present; the checker
+    // already reports missing variants. Literal matches still need `_`.
+    stmt.arms.iter().all(|arm| arm.pat == Pat::Variant)
 }
 
 fn builtin_head(head: &str) -> bool {

@@ -423,6 +423,7 @@ pub struct EnumVariant {
 #[derive(Clone, Debug)]
 pub struct EnumDecl {
     pub name: String,
+    pub type_params: Vec<TypeParam>,
     pub variants: Vec<EnumVariant>,
     pub is_pub: bool,
     /// Names from `@derive(...)`. `Debug` pastes a `debug` method.

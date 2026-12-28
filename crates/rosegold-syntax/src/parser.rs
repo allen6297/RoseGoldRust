@@ -1480,24 +1480,13 @@ impl Parser {
         let name = self.expect(Tok::Identifier, "expected enum name")?;
         let mut decl = EnumDecl {
             name: name.text,
+            type_params: self.parse_type_params()?,
             variants: Vec::new(),
             is_pub: true,
             derives: Vec::new(),
             methods: Vec::new(),
             span: enum_tok.span,
         };
-        if self.match_tok(Tok::LArrow) {
-            let mut depth = 1i32;
-            while depth > 0 && !self.check(Tok::Eof) {
-                if self.match_tok(Tok::LArrow) {
-                    depth += 1;
-                } else if self.match_tok(Tok::RArrow) {
-                    depth -= 1;
-                } else {
-                    self.advance();
-                }
-            }
-        }
         self.expect(Tok::LBrace, "expected '{'")?;
         loop {
             let leading = self.take_leading_comments();

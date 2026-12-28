@@ -203,7 +203,7 @@ fn main(): Int {
 }
 ```
 
-A missing return type means `Void`. Parameter types may be omitted; the checker then treats the function type as untyped `Fn` until types are known. `return;` returns from a `Void` function. `return expr;` must match the declared return type. Call arguments must match the parameter types. `Int` and `Float` are distinct here; convert with `math.to_int` or `math.to_float`.
+A missing return type means `Void`. Parameter types may be omitted; the checker then treats the function type as untyped `Fn` until types are known. `return;` returns from a `Void` function. `return expr;` must match the declared return type. A function whose return type is not `Void` must return a value on every path. Call arguments must match the parameter types. `Int` and `Float` are distinct here; convert with `math.to_int` or `math.to_float`.
 
 Default arguments must come last (`default arguments must come last`). A call may omit trailing parameters that have defaults. Defaults are evaluated at the call, in the callee’s context after earlier arguments are bound.
 
@@ -398,7 +398,7 @@ A `match` of an enum must cover every variant unless a `_` arm is present. Missi
 
 ### `return`
 
-`return;` or `return expr;`. The value must be assignable to the function’s return type.
+`return;` or `return expr;`. The value must be assignable to the function’s return type. `return;` is only valid in a `Void` function. A non-`Void` function that can finish without returning a value is `missing return in T function`.
 
 ## Data types
 
@@ -621,7 +621,7 @@ fn main(): Int {
 }
 ```
 
-Variants are unit names, positional payloads, or named fields (`Go(x: Int, y: Int)`). Construction is `Move.Stay`, `Move.Go(3, 4)`, or `Move.Note("hi")`. Constructor arguments must match the payload types. Match arms bind those payload types, and a `match` cannot repeat the same arm. Enums may carry `@derive` and methods.
+Variants are unit names, positional payloads, or named fields (`Go(x: Int, y: Int)`). Construction is `Move.Stay`, `Move.Go(3, 4)`, or `Move.Note("hi")`. Constructor arguments must match the payload types. Match arms bind those payload types, and a `match` cannot repeat the same arm. Enums may carry `@derive` and methods. Enums may take type parameters: `enum Maybe[T] { None, Some(T) }`.
 
 ### Generics
 
@@ -643,7 +643,7 @@ fn main(): Int {
 }
 ```
 
-Type parameters use `[T]` or `<T>`. The checker infers many type arguments at the call. Explicit arguments look like `identity[Int](9)` or `Box[Int] { value: 4 }`. Function types are valid type arguments, as in `identity[fn(Int): Int](f)`. Duplicate type parameter names are errors.
+Type parameters use `[T]` or `<T>`. The checker infers many type arguments at the call. Explicit arguments look like `identity[Int](9)` or `Box[Int] { value: 4 }`. Function types are valid type arguments, as in `identity[fn(Int): Int](f)`. Duplicate type parameter names are errors. Enums use the same type-parameter syntax.
 
 ### Signals
 

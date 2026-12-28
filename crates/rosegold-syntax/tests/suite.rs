@@ -325,3 +325,18 @@ fn lexer_integer_too_large() {
     tokenize("99999999999999999999", "t.rg", &mut errors);
     assert_eq!(errors[0].message, "integer literal too large");
 }
+
+#[test]
+fn enum_type_params_are_kept() {
+    let (program, diags) = parse_source(
+        "enum Maybe[T] {\n    None,\n    Some(T)\n}\nenum Pair<A, B> {\n    Both(A, B)\n}\n",
+        "t.rg",
+    );
+    assert!(diags.is_empty(), "{diags:?}");
+    assert_eq!(program.enums.len(), 2);
+    assert_eq!(program.enums[0].type_params.len(), 1);
+    assert_eq!(program.enums[0].type_params[0].name, "T");
+    assert_eq!(program.enums[1].type_params.len(), 2);
+    assert_eq!(program.enums[1].type_params[0].name, "A");
+    assert_eq!(program.enums[1].type_params[1].name, "B");
+}
