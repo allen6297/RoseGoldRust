@@ -22,6 +22,14 @@ where
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
+        // AppKit windows must be created on the process main thread. `rg` stays
+        // on that thread on macOS, so keep the interpreter there as well.
+        #[cfg(target_os = "macos")]
+        {
+            if on_macos_main_thread() {
+                return f();
+            }
+        }
         std::thread::scope(|scope| {
             std::thread::Builder::new()
                 .name("rosegold-interp".into())
@@ -32,6 +40,14 @@ where
                 .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
         })
     }
+}
+
+#[cfg(target_os = "macos")]
+fn on_macos_main_thread() -> bool {
+    extern "C" {
+        fn pthread_main_np() -> i32;
+    }
+    unsafe { pthread_main_np() != 0 }
 }
 
 fn host_unix_ms() -> i64 {

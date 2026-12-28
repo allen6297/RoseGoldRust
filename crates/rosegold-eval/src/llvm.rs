@@ -3772,6 +3772,7 @@ fn godot_stamp(ir: &str, native: &Path, clang: &Path, ffi: bool) -> String {
         "ffi_call.c",
         "ffi_cb.c",
         "ffi_call.h",
+        "ffi_sret.c",
     ] {
         let path = native.join(name);
         mix(path.display().to_string().as_bytes());
@@ -3794,7 +3795,7 @@ fn add_ffi_link_inputs(cmd: &mut Command, native: &Path, ffi: bool) {
         return;
     }
     cmd.arg("-I").arg(native.join("lua").display().to_string());
-    for name in ["ffi_call.c", "ffi_cb.c"] {
+    for name in ["ffi_call.c", "ffi_cb.c", "ffi_sret.c"] {
         let path = native.join(name);
         if path.is_file() {
             cmd.arg(path.display().to_string());
@@ -4394,6 +4395,7 @@ fn link_stamp(ir: &str, test: bool, native: &Path, clang: &Path, ffi: bool) -> S
         "ffi_call.c",
         "ffi_cb.c",
         "ffi_call.h",
+        "ffi_sret.c",
     ] {
         let path = native.join(name);
         mix(path.display().to_string().as_bytes());

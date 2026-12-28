@@ -64514,7 +64514,38 @@ int64_t rg_ffi_dispatch_call(void *fn, int id, int ret, RgFfiArg *args, double *
     }
 }
 
-void rg_ffi_dispatch_sret(void *fn, int id, uint64_t *buf, RgFfiArg *args) {
+void rg_ffi_dispatch_sret(void *fn, int id, uint64_t *buf, RgFfiArg *args, int argc, int hfa_n) {
+#if defined(__aarch64__)
+    {
+        int32_t kinds[6];
+        uint64_t ints[6];
+        double floats[6];
+        int32_t nargs = argc;
+        int32_t i;
+        if (nargs < 0) {
+            nargs = 0;
+        }
+        if (nargs > 6) {
+            nargs = 6;
+        }
+        for (i = 0; i < 6; i++) {
+            kinds[i] = 0;
+            ints[i] = 0;
+            floats[i] = 0.0;
+        }
+        for (i = 0; i < nargs; i++) {
+            kinds[i] = args[i].kind;
+            ints[i] = (kinds[i] == 2) ? (uint64_t)(uintptr_t)args[i].s : (uint64_t)args[i].i;
+            floats[i] = args[i].f;
+        }
+        (void)id;
+        rg_ffi_call_sret_aarch64(fn, buf, nargs, kinds, ints, floats, hfa_n);
+        return;
+    }
+#else
+    (void)argc;
+    (void)hfa_n;
+#endif
     switch (id) {
     case 0: rg_sret_0(fn, buf, args); return;
     case 1: rg_sret_1(fn, buf, args); return;
