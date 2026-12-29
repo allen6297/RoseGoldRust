@@ -110,7 +110,7 @@ Host calls go through the interpreter host modules `checks`, `process`, `__math`
 
 ## Standard library
 
-`builtin/std` is RoseGold source plus those host modules. Children include `math`, `str`, `io`, `vec`, `time`, `path`, `json`, `regex`, `html`, `collections`, and `ui`. TerraLite crates (`ConfigAPI`, `GUIAPI`, `SettingsAPI`, `ModAPI`, `helpers`, and the rest) live under `builtin/TerraLite/`. The root crate `std` defines `UUID` (`nil`, `v4`, `valid`, `parse`) on top of `__uuid`. See [`stdlib.md`](stdlib.md).
+`builtin/std` is RoseGold source plus those host modules. Children include `math`, `str`, `io`, `vec`, `time`, `path`, `json`, `regex`, `html`, `csv`, `url`, `log`, `collections`, and `ui`. TerraLite crates (`ConfigAPI`, `GUIAPI`, `SettingsAPI`, `ModAPI`, `helpers`, and the rest) live under `builtin/TerraLite/`. The root crate `std` defines `UUID` (`nil`, `v4`, `valid`, `parse`) on top of `__uuid`. See [`stdlib.md`](stdlib.md).
 
 | Crate | Role |
 | --- | --- |

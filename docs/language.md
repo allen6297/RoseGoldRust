@@ -886,7 +886,7 @@ These names are always in scope and are not captured by closures:
 | `argv(i)` | Process argument `i` as `String` |
 | `argv_len()` | Number of process arguments |
 
-Host modules used by the standard library include `checks`, `process`, `__math`, `__str`, `__io`, `__uuid`, `__time`, `__path`, `__json`, `__regex`, and `__ui`. `process.env` / `process.has_env` read environment variables. `io.read_line` / `io.read_stdin` read standard input. File IO is sandboxed to the process working directory. The sandbox canonicalizes an existing path, or the deepest existing ancestor of a new write target, and re-checks that the resolved path stays inside the canonical working directory. A path that escapes with `..`, a symlink, or another resolved prefix throws `path outside sandbox`.
+Host modules used by the standard library include `checks`, `process`, `__math`, `__str`, `__io`, `__uuid`, `__time`, `__path`, `__json`, `__regex`, `__log`, and `__ui`. `process.env` / `process.has_env` read environment variables. `io.read_line` / `io.read_stdin` read standard input. File IO is sandboxed to the process working directory. The sandbox canonicalizes an existing path, or the deepest existing ancestor of a new write target, and re-checks that the resolved path stays inside the canonical working directory. A path that escapes with `..`, a symlink, or another resolved prefix throws `path outside sandbox`.
 
 ## Async
 

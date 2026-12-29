@@ -111,6 +111,36 @@ fn host_read_line() -> Result<Option<String>, String> {
     }
 }
 
+thread_local! {
+    static LOG_LEVEL: std::cell::Cell<i64> = const { std::cell::Cell::new(1) };
+}
+
+fn host_log_level() -> i64 {
+    LOG_LEVEL.with(|level| level.get())
+}
+
+fn host_set_log_level(level: i64) {
+    let clamped = if level < 0 {
+        0
+    } else if level > 4 {
+        4
+    } else {
+        level
+    };
+    LOG_LEVEL.with(|slot| slot.set(clamped));
+}
+
+fn host_log_write(text: &str) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = text;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        eprintln!("{text}");
+    }
+}
+
 fn host_read_stdin() -> Result<String, String> {
     #[cfg(target_arch = "wasm32")]
     {
@@ -1066,6 +1096,7 @@ fn is_host(name: &str) -> bool {
             | "__path"
             | "__json"
             | "__regex"
+            | "__log"
             | "__ui"
             | "hooks"
             | "events"
@@ -3552,6 +3583,9 @@ impl Interp {
         if module == "__json" {
             return self.call_json(name, &args, line, col);
         }
+        if module == "__log" {
+            return self.call_log(name, &args, line, col);
+        }
         if module == "__regex" {
             return self.call_regex(name, &args, line, col);
         }
@@ -5430,6 +5464,44 @@ impl Interp {
             return Ok(Value::Void);
         }
         Err(self.runtime(&format!("unknown function __time.{name}"), line, col))
+    }
+
+    fn call_log(
+        &mut self,
+        name: &str,
+        args: &[Value],
+        line: u32,
+        col: u32,
+    ) -> Result<Value, Halt> {
+        if name == "level" {
+            if !args.is_empty() {
+                return Err(self.runtime("__log.level takes 0 arguments", line, col));
+            }
+            return Ok(Value::Int(host_log_level()));
+        }
+        if name == "set_level" {
+            if args.len() != 1 {
+                return Err(self.runtime("__log.set_level takes 1 argument", line, col));
+            }
+            let Value::Int(level) = args[0] else {
+                return Err(self.runtime("__log.set_level expects Int", line, col));
+            };
+            host_set_log_level(level);
+            return Ok(Value::Void);
+        }
+        if name == "write" {
+            if args.len() != 1 {
+                return Err(self.runtime("__log.write takes 1 argument", line, col));
+            }
+            let text = need_string(self, args, 0, "__log.write", line, col)?;
+            host_log_write(&text);
+            #[cfg(target_arch = "wasm32")]
+            {
+                self.emit(&format!("{text}\n"));
+            }
+            return Ok(Value::Void);
+        }
+        Err(self.runtime(&format!("unknown function __log.{name}"), line, col))
     }
 
     fn call_path(&self, name: &str, args: &[Value], line: u32, col: u32) -> Result<Value, Halt> {

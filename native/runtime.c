@@ -3520,6 +3520,21 @@ static int64_t rg_now_ms(void) {
 #endif
 }
 
+static int64_t rg_unix_ms(void) {
+#if defined(_WIN32)
+    FILETIME ft;
+    ULARGE_INTEGER ticks;
+    GetSystemTimeAsFileTime(&ft);
+    ticks.LowPart = ft.dwLowDateTime;
+    ticks.HighPart = ft.dwHighDateTime;
+    return (int64_t) (ticks.QuadPart / 10000ULL - 11644473600000ULL);
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (int64_t) ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+#endif
+}
+
 static void rg_sleep_ms(int64_t ms) {
     if (ms <= 0) {
         return;
@@ -5465,7 +5480,7 @@ void rg_host_call(RGValue *dest, const char *module, const char *name, RGValue *
                 rg_fail("__time.now takes 0 arguments");
                 return;
             }
-            rg_set_int(dest, rg_now_ms());
+            rg_set_int(dest, rg_unix_ms());
             return;
         }
         if (strcmp(name, "sleep") == 0 || strcmp(name, "delay") == 0) {
@@ -5554,6 +5569,10 @@ void rg_host_call(RGValue *dest, const char *module, const char *name, RGValue *
     }
     if (strcmp(module, "__json") == 0) {
         rg_json_call(dest, name, args, argc);
+        return;
+    }
+    if (strcmp(module, "__log") == 0) {
+        rg_log_call(dest, name, args, argc);
         return;
     }
     if (strcmp(module, "__regex") == 0) {

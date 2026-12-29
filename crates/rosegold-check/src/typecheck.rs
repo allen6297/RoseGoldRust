@@ -2256,6 +2256,15 @@ impl<'a> TypeChecker<'a> {
                     miss(self);
                 }
             }
+            "__log" => {
+                if name == "level" {
+                    self.check_arity(&label, 0, n, line, col);
+                } else if name == "set_level" || name == "write" {
+                    self.check_arity(&label, 1, n, line, col);
+                } else {
+                    miss(self);
+                }
+            }
             "__regex" => match name {
                 "replace" => self.check_arity(&label, 3, n, line, col),
                 "is_match" | "find" | "find_match" | "captures" | "findall" | "split" => {
@@ -5005,6 +5014,13 @@ fn host_return(module: &str, name: &str) -> String {
                 "String".into()
             } else {
                 String::new()
+            }
+        }
+        "__log" => {
+            if name == "level" {
+                "Int".into()
+            } else {
+                "Void".into()
             }
         }
         "__regex" => match name {
