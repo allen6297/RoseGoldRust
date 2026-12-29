@@ -149,5 +149,14 @@ mod tests {
     fn embedded_stdlib_includes_html_and_math() {
         assert!(STDLIB.iter().any(|(p, _)| *p == "/builtin/std/html/lib.rg"));
         assert!(STDLIB.iter().any(|(p, _)| *p == "/builtin/std/math/lib.rg"));
+        assert!(STDLIB
+            .iter()
+            .any(|(p, _)| *p == "/builtin/TerraLite/helpers/lib.rg"));
+        assert!(STDLIB
+            .iter()
+            .any(|(p, _)| *p == "/builtin/TerraLite/ModAPI.rg"));
+        assert!(STDLIB
+            .iter()
+            .any(|(p, _)| *p == "/builtin/TerraLite/ConfigAPI.rg"));
     }
 }

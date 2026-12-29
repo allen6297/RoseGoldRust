@@ -81,6 +81,8 @@ class ArchiveLayoutTests(unittest.TestCase):
             self.assertTrue((stage / "rg").is_file())
             self.assertFalse((stage / "rg.exe").exists())
             self.assertTrue((stage / "builtin" / "std" / "lib.rg").is_file())
+            self.assertTrue((stage / "builtin" / "TerraLite" / "helpers" / "lib.rg").is_file())
+            self.assertTrue((stage / "builtin" / "TerraLite" / "ModAPI.rg").is_file())
             self.assertTrue((stage / "native" / "runtime.c").is_file())
             self.assertTrue((stage / "native" / "host_ui.c").is_file())
             self.assertTrue((stage / "native" / "host_cocoa.m").is_file())
@@ -97,6 +99,8 @@ class ArchiveLayoutTests(unittest.TestCase):
             prefix = stage.name
             self.assertIn(f"{prefix}/rg", names)
             self.assertIn(f"{prefix}/builtin/std/lib.rg", names)
+            self.assertIn(f"{prefix}/builtin/TerraLite/helpers/lib.rg", names)
+            self.assertIn(f"{prefix}/builtin/TerraLite/ModAPI.rg", names)
             self.assertIn(f"{prefix}/native/runtime.c", names)
             self.assertIn(f"{prefix}/README.md", names)
 

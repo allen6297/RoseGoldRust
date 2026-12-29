@@ -12,7 +12,8 @@ The archive layout is:
 SHA256SUMS.txt is written next to the archive in --out.
 
 `rg` finds `builtin/std` by walking from the script and the current directory,
-then `ROSEGOLD_HOME`, then next to the `rg` executable. `rg llvm --run` finds
+then `ROSEGOLD_HOME`, then next to the `rg` executable. TerraLite crates load
+from `builtin/TerraLite` next to that std tree. `rg llvm --run` finds
 `native/runtime.c` the same way. Keep those directories next to the binary.
 """
 
@@ -147,6 +148,9 @@ def stage_layout(stage_root: Path, binary: Path, target: str) -> None:
     shutil.copy2(readme, stage_root / "README.md")
     required = [
         stage_root / "builtin" / "std" / "lib.rg",
+        stage_root / "builtin" / "TerraLite" / "helpers" / "lib.rg",
+        stage_root / "builtin" / "TerraLite" / "ModAPI.rg",
+        stage_root / "builtin" / "TerraLite" / "ConfigAPI.rg",
         stage_root / "native" / "runtime.c",
         stage_root / "native" / "host_ui.c",
         stage_root / "native" / "host_cocoa.m",
@@ -229,6 +233,8 @@ def smoke_extracted(root: Path, target: str) -> None:
         die(f"extracted archive binary is not executable: {binary.name}")
     for rel in (
         Path("builtin") / "std" / "lib.rg",
+        Path("builtin") / "TerraLite" / "helpers" / "lib.rg",
+        Path("builtin") / "TerraLite" / "ModAPI.rg",
         Path("native") / "runtime.c",
         Path("README.md"),
     ):

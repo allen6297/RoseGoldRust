@@ -1,7 +1,7 @@
 // Fabric-style mod entry. A script imports this and builds a mod in on_init.
 // open records the registry. register stores real content.
 // modapi.note, modapi.registry, and modapi.content are the host calls Terralite records.
-// Lives at builtin/std/TerraLite/ModAPI.rg (same folder as GUIAPI and SettingsAPI).
+// Lives at builtin/TerraLite/ModAPI.rg (same folder as GUIAPI and SettingsAPI).
 // Block, item, and entity helpers live in Blocks.rg / Items.rg / Entities.rg.
 class TLRegistry {
     var kind: String = "";

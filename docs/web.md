@@ -67,7 +67,7 @@ Open `hello.html` or `browser.html`. `examples/web/browser.rg` prints a line, us
 
 `rg web --serve` writes the bundle and serves it at a local `http://127.0.0.1` URL.
 
-The browser runtime is the same parser, checker, and bytecode VM as `rg run`. It embeds `builtin/std`. `extern` FFI, Lua, Godot, and visible desktop windows are not available in the browser. Hidden `std.ui` windows still use the software framebuffer. `ui.platform()` is `web` and `ui.kind()` is `web`. `time.sleep` busy-waits on the browser clock.
+The browser runtime is the same parser, checker, and bytecode VM as `rg run`. It embeds `builtin/std` and `builtin/TerraLite`. `extern` FFI, Lua, Godot, and visible desktop windows are not available in the browser. Hidden `std.ui` windows still use the software framebuffer. `ui.platform()` is `web` and `ui.kind()` is `web`. `time.sleep` busy-waits on the browser clock.
 
 The browser cannot open the user's disk. `std.io` uses an in-memory virtual filesystem rooted at `/app`. Text and binary reads and writes, directory listing, `mkdir`, `copy`, and `rename` operate on that virtual filesystem. Files the program writes appear under the page output as text.
 

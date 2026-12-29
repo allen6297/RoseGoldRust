@@ -4,16 +4,14 @@ use std::path::{Path, PathBuf};
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
-    let std_root = manifest.join("../../builtin/std");
-    println!("cargo:rerun-if-changed={}", std_root.display());
+    let builtin = manifest.join("../../builtin");
     let mut files = Vec::new();
-    collect(&std_root, &std_root, &mut files);
-    files.sort();
+    collect_tree(&builtin.join("std"), "/builtin/std", &mut files);
+    collect_tree(&builtin.join("TerraLite"), "/builtin/TerraLite", &mut files);
+    files.sort_by(|a, b| a.0.cmp(&b.0));
     let mut out = String::from("pub static STDLIB: &[(&str, &str)] = &[\n");
-    for rel in &files {
-        let abs = std_root.join(rel);
+    for (virt, abs) in &files {
         println!("cargo:rerun-if-changed={}", abs.display());
-        let virt = format!("/builtin/std/{}", rel.replace('\\', "/"));
         out.push_str(&format!(
             "    ({:?}, include_str!({:?})),\n",
             virt,
@@ -25,21 +23,27 @@ fn main() {
     fs::write(dest, out).expect("write stdlib_embed.rs");
 }
 
-fn collect(root: &Path, dir: &Path, out: &mut Vec<String>) {
+fn collect_tree(root: &Path, virt_prefix: &str, out: &mut Vec<(String, PathBuf)>) {
+    println!("cargo:rerun-if-changed={}", root.display());
+    collect(root, root, virt_prefix, out);
+}
+
+fn collect(root: &Path, dir: &Path, virt_prefix: &str, out: &mut Vec<(String, PathBuf)>) {
     let Ok(rd) = fs::read_dir(dir) else {
         return;
     };
     for entry in rd.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            collect(root, &path, out);
+            collect(root, &path, virt_prefix, out);
             continue;
         }
         if path.extension().and_then(|e| e.to_str()) != Some("rg") {
             continue;
         }
         if let Ok(rel) = path.strip_prefix(root) {
-            out.push(rel.to_string_lossy().replace('\\', "/"));
+            let virt = format!("{virt_prefix}/{}", rel.to_string_lossy().replace('\\', "/"));
+            out.push((virt, path));
         }
     }
 }

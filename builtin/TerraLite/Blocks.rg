@@ -1,6 +1,6 @@
 // Block registration helpers. import Blocks;
 // Models prefer assets/ns/models/block/id.json or .bbmodel.
-// Lives at builtin/std/TerraLite/Blocks.rg (same folder as ModAPI).
+// Lives at builtin/TerraLite/Blocks.rg (same folder as ModAPI).
 class Block {
     var id: String = "";
     var name: String = "";

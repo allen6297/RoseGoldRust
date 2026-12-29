@@ -1,6 +1,6 @@
 // Entity registration helpers. import Entities;
 // Models prefer assets/ns/models/entity/id.bbmodel (Blockbench).
-// Lives at builtin/std/TerraLite/Entities.rg (same folder as ModAPI).
+// Lives at builtin/TerraLite/Entities.rg (same folder as ModAPI).
 import math;
 
 class Entity {
