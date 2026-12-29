@@ -132,6 +132,8 @@ Host calls go through the interpreter host modules `checks`, `process`, `__math`
 
 `std.ui` opens a Win32 window on Windows, an X11 window on Linux when `DISPLAY` is set (including XWayland), and an AppKit window on macOS. Hidden windows always work. A visible `ui.open` throws `cannot create window` when no desktop is available, or when `RG_UI_HEADLESS=1`.
 
+`std.audio` plays WAV files and tones through ALSA (`dlopen`) on Linux, WASAPI on Windows, Core Audio on macOS, and Web Audio in the browser. `audio.backend()` is `none` when no device is available or `RG_AUDIO_HEADLESS=1`.
+
 ## Tools
 
 The CLI binary is `rg` from `crates/rosegold-cli`. Commands: `check`, `run`, `repl`, `test`, `fmt`, `new`, `ide`, `ir`, `llvm`, `godot`, `web`, `version`, `help`. `rg web` writes a browser bundle. See [`web.md`](web.md). `check --json` prints diagnostics. `fmt` can `--check`, `--write`, `--compact`, and `--no-comments`. Without `--write`, `fmt` prints formatted source and leaves files unchanged, including when the path is a directory. `test` runs `@test` functions, a `project.json` test entry, or `pass` / `fail` directories. `llvm --run` and `godot` need `clang` on `PATH`.

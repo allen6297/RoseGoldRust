@@ -1,4 +1,4 @@
-//! Clock and HTTP imported from the browser host.
+//! Clock, HTTP, and audio imported from the browser host.
 
 use crate::http::{parse_header_lines_wasm, HttpResponse};
 
@@ -23,6 +23,10 @@ extern "C" {
     fn rg_http_copy_body(ptr: *mut u8);
     fn rg_http_error_len() -> usize;
     fn rg_http_copy_error(ptr: *mut u8);
+    fn rg_audio_webaudio() -> i32;
+    fn rg_audio_web_play(ptr: *const i16, frames: i32, volume_milli: i32) -> i32;
+    fn rg_audio_web_stop(voice: i32);
+    fn rg_audio_web_set_volume(volume_milli: i32);
 }
 
 pub fn now_ms() -> i64 {
@@ -83,4 +87,20 @@ pub fn http_request(
         headers: parse_header_lines_wasm(&String::from_utf8_lossy(&header_buf)),
         body: body_buf,
     })
+}
+
+pub fn webaudio() -> i32 {
+    unsafe { rg_audio_webaudio() }
+}
+
+pub fn web_play(ptr: *const i16, frames: i32, volume_milli: i32) -> i32 {
+    unsafe { rg_audio_web_play(ptr, frames, volume_milli) }
+}
+
+pub fn web_stop(voice: i32) {
+    unsafe { rg_audio_web_stop(voice) }
+}
+
+pub fn web_set_volume(volume_milli: i32) {
+    unsafe { rg_audio_web_set_volume(volume_milli) }
 }

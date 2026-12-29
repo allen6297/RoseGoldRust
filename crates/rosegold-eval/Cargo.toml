@@ -12,6 +12,8 @@ indexmap = "=2.14.2"
 regex = "1"
 png = "0.17"
 jpeg-decoder = "0.3"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+toml = "0.8.23"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 libloading = "0.8"

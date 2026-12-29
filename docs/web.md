@@ -69,11 +69,15 @@ Open `hello.html` or `browser.html`. `examples/web/browser.rg` prints a line, us
 
 The browser runtime is the same parser, checker, and bytecode VM as `rg run`. It embeds `builtin/std` and `builtin/TerraLite`. `extern` FFI, Lua, Godot, and visible desktop windows are not available in the browser. Hidden `std.ui` windows still use the software framebuffer. `ui.platform()` is `web` and `ui.kind()` is `web`. `time.sleep` busy-waits on the browser clock.
 
+`std.audio` plays through the Web Audio API. `audio.backend()` is `webaudio` when the page can create an `AudioContext`, otherwise `none`. WAV load, tones, volume, stop, and wait use the same API as the desktop hosts. If the browser blocks autoplay, the first play still returns a voice and `wait` completes on the tone or file duration.
+
 The browser cannot open the user's disk. `std.io` uses an in-memory virtual filesystem rooted at `/app`. Text and binary reads and writes, directory listing, `mkdir`, `copy`, and `rename` operate on that virtual filesystem. Files the program writes appear under the page output as text.
 
 The browser has no process environment and no standard input. `process.env` returns `null`, `process.has_env` is false, `io.read_line` returns `null`, and `io.read_stdin` returns `""`.
 
-`str` encodings, `str.sha256`, `collections` set helpers, and `math.seed` are pure computation and run in the browser the same way as on the interpreter. After `math.seed(n)`, `math.random` and `math.rand_int` repeat the same sequence as the other backends.
+The browser cannot start another program. `process.run` and `process.run_opts` throw `process.run is not available in the browser`.
+
+`str` encodings, `str.sha256`, `collections` set helpers, `math.seed`, `compress`, `toml`, and `yaml` are pure computation and run in the browser the same way as on the interpreter. After `math.seed(n)`, `math.random` and `math.rand_int` repeat the same sequence as the other backends.
 
 `time` date conversion, `csv`, and `url` are also pure computation on top of `time.now` and run in the browser. `log` writes to stderr on native hosts. The browser has no stderr, so log lines are appended to the page output with `print`.
 

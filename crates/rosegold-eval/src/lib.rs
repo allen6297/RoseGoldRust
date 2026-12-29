@@ -1,4 +1,5 @@
 mod bytecode;
+mod compress;
 #[cfg(not(target_arch = "wasm32"))]
 mod ffi;
 #[cfg(target_arch = "wasm32")]
@@ -7,10 +8,13 @@ mod ffi;
 mod http;
 mod interp;
 mod json;
+mod process;
 mod repl;
+mod toml_host;
 mod value;
 #[cfg(target_arch = "wasm32")]
 mod wasm_host;
+mod yaml;
 
 pub use bytecode::Fn as ByteFn;
 

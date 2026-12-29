@@ -2178,6 +2178,12 @@ impl<'a> TypeChecker<'a> {
                     self.check_arity(&label, 1, n, line, col);
                 } else if name == "argc" {
                     self.check_arity(&label, 0, n, line, col);
+                } else if name == "run" {
+                    self.check_arity(&label, 2, n, line, col);
+                    self.require_try(true, name, line, col);
+                } else if name == "run_opts" {
+                    self.check_arity(&label, 3, n, line, col);
+                    self.require_try(true, name, line, col);
                 } else {
                     miss(self);
                 }
@@ -2256,6 +2262,23 @@ impl<'a> TypeChecker<'a> {
                     miss(self);
                 }
             }
+            "__compress" => match name {
+                "gzip" | "gunzip" | "deflate" | "inflate" | "zlib" | "unzlib" => {
+                    self.check_arity(&label, 1, n, line, col);
+                    self.require_try(true, name, line, col);
+                }
+                _ => miss(self),
+            },
+            "__toml" | "__yaml" => {
+                if name == "parse" || name == "stringify" {
+                    self.check_arity(&label, 1, n, line, col);
+                    self.require_try(true, name, line, col);
+                } else if name == "valid" {
+                    self.check_arity(&label, 1, n, line, col);
+                } else {
+                    miss(self);
+                }
+            }
             "__log" => {
                 if name == "level" {
                     self.check_arity(&label, 0, n, line, col);
@@ -2282,6 +2305,7 @@ impl<'a> TypeChecker<'a> {
                 _ => miss(self),
             },
             "__ui" => self.check_ui(name, n, line, col, &label),
+            "__audio" => self.check_audio(name, n, line, col, &label),
             "hooks" => match name {
                 "before_break" | "before_place" | "after_break" | "after_place" | "fill_place"
                 | "fill_remove" | "on_select" | "on_screen" | "break_speed" => {
@@ -2446,6 +2470,23 @@ impl<'a> TypeChecker<'a> {
                 self.check_arity(label, 0, n, line, col)
             }
             _ => self.fail(line, col, &format!("unknown function __ui.{name}")),
+        }
+    }
+
+    fn check_audio(&mut self, name: &str, n: i32, line: u32, col: u32, label: &str) {
+        match name {
+            "load" | "load_bytes" | "play" => {
+                self.check_arity(label, 1, n, line, col);
+                self.require_try(true, name, line, col);
+            }
+            "tone" => {
+                self.check_arity(label, 3, n, line, col);
+                self.require_try(true, name, line, col);
+            }
+            "stop" | "wait" | "playing" | "unload" | "duration_ms" | "sample_rate" | "channels"
+            | "set_volume" => self.check_arity(label, 1, n, line, col),
+            "backend" | "stop_all" | "volume" => self.check_arity(label, 0, n, line, col),
+            _ => self.fail(line, col, &format!("unknown function __audio.{name}")),
         }
     }
 
@@ -4962,6 +5003,9 @@ fn host_return(module: &str, name: &str) -> String {
     if module == "process" && name == "env" {
         return String::new();
     }
+    if module == "process" && (name == "run" || name == "run_opts") {
+        return "Map".into();
+    }
     match module {
         "__math" => {
             if matches!(
@@ -5024,6 +5068,16 @@ fn host_return(module: &str, name: &str) -> String {
                 String::new()
             }
         }
+        "__compress" => "Array[Int]".into(),
+        "__toml" | "__yaml" => {
+            if name == "valid" {
+                "Bool".into()
+            } else if name == "stringify" {
+                "String".into()
+            } else {
+                String::new()
+            }
+        }
         "__log" => {
             if name == "level" {
                 "Int".into()
@@ -5047,6 +5101,15 @@ fn host_return(module: &str, name: &str) -> String {
             "next_frame" => "Future[Bool]".into(),
             "width" | "height" | "count" | "mouse_x" | "mouse_y" | "key_code" | "scroll_dx"
             | "scroll_dy" | "text_width" | "font_height" | "image_width" | "image_height" => {
+                "Int".into()
+            }
+            _ => "Void".into(),
+        },
+        "__audio" => match name {
+            "backend" => "String".into(),
+            "playing" => "Bool".into(),
+            "volume" => "Float".into(),
+            "load" | "load_bytes" | "play" | "tone" | "duration_ms" | "sample_rate" | "channels" => {
                 "Int".into()
             }
             _ => "Void".into(),
