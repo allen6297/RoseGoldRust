@@ -153,8 +153,12 @@ use rosegold_check::{Checker, FnRc};
 use rosegold_syntax::{Expr, ExprKind, FnDecl, Pat, Stmt, StmtKind};
 
 use crate::bytecode::Fn as BcFn;
+use crate::compress;
 use crate::json;
+use crate::process;
+use crate::toml_host;
 use crate::value::*;
+use crate::yaml;
 
 #[path = "compile.rs"]
 mod compile;
@@ -232,9 +236,12 @@ fn run_entry(interp: &mut Interp, path: &str, name: &str) -> Result<(), String> 
         Ok(Value::Int(code)) if code != 0 => Err(format!("{path}: {name} returned {code}")),
         Ok(_) => Ok(()),
         Err(Halt::Runtime(message)) => Err(message),
-        Err(Halt::Throw { value, line, col, file }) => {
-            Err(located_throw(path, &file, line, col, &value))
-        }
+        Err(Halt::Throw {
+            value,
+            line,
+            col,
+            file,
+        }) => Err(located_throw(path, &file, line, col, &value)),
     }
 }
 
@@ -367,9 +374,12 @@ impl Session {
             .call_value(func, args)
             .map_err(|err| match err {
                 Halt::Runtime(message) => message,
-                Halt::Throw { value, line, col, file } => {
-                    located_throw(&self.interp.file, &file, line, col, &value)
-                }
+                Halt::Throw {
+                    value,
+                    line,
+                    col,
+                    file,
+                } => located_throw(&self.interp.file, &file, line, col, &value),
             })?;
         let printed = self.interp.out[start..].to_string();
         Ok((value, printed))
@@ -583,9 +593,12 @@ fn run_source_mode(source: &str, path: &str, argv: &[String], tree: bool) -> Out
             }
         }
         Err(Halt::Runtime(message)) => fail(&message),
-        Err(Halt::Throw { value, line, col, file }) => {
-            fail(&located_throw(&interp.file, &file, line, col, &value))
-        }
+        Err(Halt::Throw {
+            value,
+            line,
+            col,
+            file,
+        }) => fail(&located_throw(&interp.file, &file, line, col, &value)),
     }
 }
 
@@ -598,7 +611,11 @@ pub(crate) fn load_for_test(source: &str, path: &str) -> Result<Interp, String> 
         } else {
             d.kind.as_str()
         };
-        let file = if d.file.is_empty() { path } else { d.file.as_str() };
+        let file = if d.file.is_empty() {
+            path
+        } else {
+            d.file.as_str()
+        };
         return Err(located(kind, file, d.line, d.col, &d.message));
     }
     let (checker, diags) = rosegold_check::check_interpreted(program, path);
@@ -608,7 +625,11 @@ pub(crate) fn load_for_test(source: &str, path: &str) -> Result<Interp, String> 
         } else {
             d.kind.as_str()
         };
-        let file = if d.file.is_empty() { path } else { d.file.as_str() };
+        let file = if d.file.is_empty() {
+            path
+        } else {
+            d.file.as_str()
+        };
         return Err(located(kind, file, d.line, d.col, &d.message));
     }
     Ok(Interp::new(checker, &[]))
@@ -670,9 +691,12 @@ fn test_source_on_stack(source: &str, path: &str) -> Outcome {
                 failed += 1;
                 let msg = match err {
                     Halt::Runtime(msg) => msg,
-                    Halt::Throw { value, line, col, file } => {
-                        located_throw(&interp.file, &file, line, col, &value)
-                    }
+                    Halt::Throw {
+                        value,
+                        line,
+                        col,
+                        file,
+                    } => located_throw(&interp.file, &file, line, col, &value),
                 };
                 interp.emit(&format!("FAIL {name}: {msg}\n"));
             }
@@ -838,7 +862,9 @@ fn fail_code(message: &str) -> Outcome {
     }
 }
 
-pub(crate) fn first_error(diags: &[rosegold_syntax::Diagnostic]) -> Option<&rosegold_syntax::Diagnostic> {
+pub(crate) fn first_error(
+    diags: &[rosegold_syntax::Diagnostic],
+) -> Option<&rosegold_syntax::Diagnostic> {
     diags.iter().find(|d| d.severity == "error")
 }
 
@@ -1065,6 +1091,9 @@ fn is_host(name: &str) -> bool {
             | "__time"
             | "__path"
             | "__json"
+            | "__compress"
+            | "__toml"
+            | "__yaml"
             | "__regex"
             | "__ui"
             | "hooks"
@@ -1087,8 +1116,17 @@ fn is_host(name: &str) -> bool {
 fn skip_capture(name: &str) -> bool {
     matches!(
         name,
-        "print" | "len" | "assert" | "__fmt" | "__assert" | "__debug" | "__clone" | "__eq"
-            | "argv" | "argv_len" | "super"
+        "print"
+            | "len"
+            | "assert"
+            | "__fmt"
+            | "__assert"
+            | "__debug"
+            | "__clone"
+            | "__eq"
+            | "argv"
+            | "argv_len"
+            | "super"
     )
 }
 
@@ -1315,7 +1353,12 @@ impl Interp {
     fn call_value(&mut self, func: Value, args: Vec<Value>) -> Result<Value, Halt> {
         let ret = match self.call_fn_value(func, args, 1, 1) {
             Ok(v) => v,
-            Err(Halt::Throw { value, line, col, file }) => {
+            Err(Halt::Throw {
+                value,
+                line,
+                col,
+                file,
+            }) => {
                 return Err(Halt::Runtime(located_throw(
                     &self.file, &file, line, col, &value,
                 )));
@@ -1326,7 +1369,12 @@ impl Interp {
             let fut = fut.clone();
             match self.await_future(&fut, 1, 1) {
                 Ok(v) => v,
-                Err(Halt::Throw { value, line, col, file }) => {
+                Err(Halt::Throw {
+                    value,
+                    line,
+                    col,
+                    file,
+                }) => {
                     return Err(Halt::Runtime(located_throw(
                         &self.file, &file, line, col, &value,
                     )));
@@ -1420,7 +1468,12 @@ impl Interp {
         let line = func.span.line;
         let ret = match self.call_user(&func, Vec::new(), line, 1, None, None) {
             Ok(v) => v,
-            Err(Halt::Throw { value, line, col, file }) => {
+            Err(Halt::Throw {
+                value,
+                line,
+                col,
+                file,
+            }) => {
                 return Err(Halt::Runtime(located_throw(
                     &self.file, &file, line, col, &value,
                 )));
@@ -1431,7 +1484,12 @@ impl Interp {
             let fut = fut.clone();
             match self.await_future(&fut, line, 1) {
                 Ok(v) => v,
-                Err(Halt::Throw { value, line, col, file }) => {
+                Err(Halt::Throw {
+                    value,
+                    line,
+                    col,
+                    file,
+                }) => {
                     return Err(Halt::Runtime(located_throw(
                         &self.file, &file, line, col, &value,
                     )));
@@ -1478,7 +1536,12 @@ impl Interp {
                         ip.settle(&fut_task, v);
                         Ok(())
                     }
-                    Err(Halt::Throw { value, line, col, file: _ }) => {
+                    Err(Halt::Throw {
+                        value,
+                        line,
+                        col,
+                        file: _,
+                    }) => {
                         ip.fail_future(&fut_task, value, line, col);
                         Ok(())
                     }
@@ -1511,7 +1574,8 @@ impl Interp {
                     }
                 }
             }
-            if args.len() != func.params.len() && !(func.is_vararg && args.len() > func.params.len())
+            if args.len() != func.params.len()
+                && !(func.is_vararg && args.len() > func.params.len())
             {
                 return Err(self.runtime(
                     &format!("{} takes {} argument(s)", func.name, func.params.len()),
@@ -1617,9 +1681,7 @@ impl Interp {
                 }),
                 Ok(Flow::Return(value)) => Ok(value),
                 Ok(Flow::Break) => Err(self.runtime("break outside loop", func.span.line, 1)),
-                Ok(Flow::Continue) => {
-                    Err(self.runtime("continue outside loop", func.span.line, 1))
-                }
+                Ok(Flow::Continue) => Err(self.runtime("continue outside loop", func.span.line, 1)),
                 Ok(Flow::Next) => Ok(Value::Void),
                 Err(err) => Err(err),
             }
@@ -1861,9 +1923,19 @@ impl Interp {
                 self.bind_catch(&stmt.name, value);
                 self.exec_block(&stmt.else_body)
             }
-            Err(Halt::Throw { value, line, col, file }) => {
+            Err(Halt::Throw {
+                value,
+                line,
+                col,
+                file,
+            }) => {
                 if stmt.else_body.is_empty() {
-                    return Err(Halt::Throw { value, line, col, file });
+                    return Err(Halt::Throw {
+                        value,
+                        line,
+                        col,
+                        file,
+                    });
                 }
                 self.bind_catch(&stmt.name, value);
                 self.exec_block(&stmt.else_body)
@@ -2843,9 +2915,11 @@ impl Interp {
                     Ok(format!("{name} {{ {parts} }}"))
                 }
             }
-            Value::Enum { ty, variant, payload } => {
-                self.format_enum(ty, variant, payload, line, col)
-            }
+            Value::Enum {
+                ty,
+                variant,
+                payload,
+            } => self.format_enum(ty, variant, payload, line, col),
             Value::Map(dict) => {
                 let key = Rc::as_ptr(dict) as usize;
                 if self.debug_stack.contains(&key) {
@@ -2856,9 +2930,7 @@ impl Interp {
                     let dict = dict.borrow();
                     dict.order
                         .iter()
-                        .filter_map(|name| {
-                            dict.fields.get(name).map(|v| (name.clone(), v.clone()))
-                        })
+                        .filter_map(|name| dict.fields.get(name).map(|v| (name.clone(), v.clone())))
                         .collect()
                 };
                 let mut parts = String::new();
@@ -2952,13 +3024,7 @@ impl Interp {
         self.call_user(&func, vec![value.clone()], line, col, None, None)
     }
 
-    fn call_eq(
-        &mut self,
-        left: &Value,
-        right: &Value,
-        line: u32,
-        col: u32,
-    ) -> Result<bool, Halt> {
+    fn call_eq(&mut self, left: &Value, right: &Value, line: u32, col: u32) -> Result<bool, Halt> {
         let ty = left.type_name();
         let Some(func) = self.checker.lookup_method(&ty, "eq").1 else {
             return self.eq_plain(left, right, line, col);
@@ -3029,9 +3095,11 @@ impl Interp {
                 }
                 Ok(made)
             }
-            Value::Enum { ty, variant, payload } => {
-                self.copy_enum(ty, variant, payload, line, col)
-            }
+            Value::Enum {
+                ty,
+                variant,
+                payload,
+            } => self.copy_enum(ty, variant, payload, line, col),
             Value::Struct(rec) => {
                 let names = rec.borrow().order.clone();
                 self.copy_struct(rec, &names, line, col)
@@ -3105,22 +3173,16 @@ impl Interp {
     ) -> Result<Value, Halt> {
         match value {
             Value::Struct(rec) => self.copy_struct(rec, fields, line, col),
-            Value::Enum { ty, variant, payload } => self.copy_enum(ty, variant, payload, line, col),
-            _ => Err(self.runtime(
-                "clone needs a struct, data, class, or enum",
-                line,
-                col,
-            )),
+            Value::Enum {
+                ty,
+                variant,
+                payload,
+            } => self.copy_enum(ty, variant, payload, line, col),
+            _ => Err(self.runtime("clone needs a struct, data, class, or enum", line, col)),
         }
     }
 
-    fn eq_value(
-        &mut self,
-        left: &Value,
-        right: &Value,
-        line: u32,
-        col: u32,
-    ) -> Result<bool, Halt> {
+    fn eq_value(&mut self, left: &Value, right: &Value, line: u32, col: u32) -> Result<bool, Halt> {
         if let (Some(a), Some(b)) = (debug_ptr(left), debug_ptr(right)) {
             if a == b {
                 return Ok(true);
@@ -3136,13 +3198,7 @@ impl Interp {
         self.eq_plain(left, right, line, col)
     }
 
-    fn eq_plain(
-        &mut self,
-        left: &Value,
-        right: &Value,
-        line: u32,
-        col: u32,
-    ) -> Result<bool, Halt> {
+    fn eq_plain(&mut self, left: &Value, right: &Value, line: u32, col: u32) -> Result<bool, Halt> {
         match (left, right) {
             (Value::Array(a), Value::Array(b)) => {
                 let pa = Rc::as_ptr(a) as usize;
@@ -3441,7 +3497,9 @@ impl Interp {
                         }
                     }
                 }
-                Value::Enum { variant, payload, .. } => {
+                Value::Enum {
+                    variant, payload, ..
+                } => {
                     let variant = variant.clone();
                     let payload = payload.clone();
                     self.format_enum(&ty, &variant, &payload, line, col)?
@@ -3528,6 +3586,9 @@ impl Interp {
                 None => Value::Void,
             });
         }
+        if module == "process" && (name == "run" || name == "run_opts") {
+            return self.call_process_run(name, &args, line, col);
+        }
         if module == "checks" {
             return self.call_checks(name, &args, line, col);
         }
@@ -3551,6 +3612,15 @@ impl Interp {
         }
         if module == "__json" {
             return self.call_json(name, &args, line, col);
+        }
+        if module == "__compress" {
+            return self.call_compress(name, &args, line, col);
+        }
+        if module == "__toml" {
+            return self.call_toml(name, &args, line, col);
+        }
+        if module == "__yaml" {
+            return self.call_yaml(name, &args, line, col);
         }
         if module == "__regex" {
             return self.call_regex(name, &args, line, col);
@@ -5038,10 +5108,7 @@ impl Interp {
                 }
                 let s = need_str(0)?;
                 Ok(Value::array(
-                    s.as_bytes()
-                        .iter()
-                        .map(|b| Value::Int(*b as i64))
-                        .collect(),
+                    s.as_bytes().iter().map(|b| Value::Int(*b as i64)).collect(),
                 ))
             }
             "utf8" => {
@@ -5067,7 +5134,11 @@ impl Interp {
                 if args.len() != 1 {
                     return Err(self.runtime("io.exists takes 1 argument", line, col));
                 }
-                let path = self.sandbox_path(&need_string(self, args, 0, "__io.exists", line, col)?, line, col)?;
+                let path = self.sandbox_path(
+                    &need_string(self, args, 0, "__io.exists", line, col)?,
+                    line,
+                    col,
+                )?;
                 if rosegold_check::vfs_active() {
                     return Ok(Value::Bool(rosegold_check::vfs_exists(&path)));
                 }
@@ -5077,7 +5148,11 @@ impl Interp {
                 if args.len() != 1 {
                     return Err(self.runtime("io.remove takes 1 argument", line, col));
                 }
-                let path = self.sandbox_path(&need_string(self, args, 0, "__io.remove", line, col)?, line, col)?;
+                let path = self.sandbox_path(
+                    &need_string(self, args, 0, "__io.remove", line, col)?,
+                    line,
+                    col,
+                )?;
                 if rosegold_check::vfs_active() {
                     return Ok(Value::Bool(rosegold_check::vfs_remove(&path)));
                 }
@@ -5087,8 +5162,11 @@ impl Interp {
                 if args.len() != 1 {
                     return Err(self.runtime("io.read_text takes 1 argument", line, col));
                 }
-                let path =
-                    self.sandbox_path(&need_string(self, args, 0, "__io.read_text", line, col)?, line, col)?;
+                let path = self.sandbox_path(
+                    &need_string(self, args, 0, "__io.read_text", line, col)?,
+                    line,
+                    col,
+                )?;
                 let text = if rosegold_check::vfs_active() {
                     rosegold_check::vfs_read(&path)
                 } else {
@@ -5107,8 +5185,11 @@ impl Interp {
                 if args.len() != 1 {
                     return Err(self.runtime("io.read_lines takes 1 argument", line, col));
                 }
-                let path =
-                    self.sandbox_path(&need_string(self, args, 0, "__io.read_lines", line, col)?, line, col)?;
+                let path = self.sandbox_path(
+                    &need_string(self, args, 0, "__io.read_lines", line, col)?,
+                    line,
+                    col,
+                )?;
                 let text = if rosegold_check::vfs_active() {
                     rosegold_check::vfs_read(&path)
                 } else {
@@ -5133,8 +5214,11 @@ impl Interp {
                 let Value::String(text) = &args[1] else {
                     return Err(self.runtime("io.write_text expects String", line, col));
                 };
-                let path =
-                    self.sandbox_path(&need_string(self, args, 0, "__io.write_text", line, col)?, line, col)?;
+                let path = self.sandbox_path(
+                    &need_string(self, args, 0, "__io.write_text", line, col)?,
+                    line,
+                    col,
+                )?;
                 if !rosegold_check::vfs_active() {
                     if let Some(parent) = path.parent() {
                         if !parent.as_os_str().is_empty() && fs::create_dir_all(parent).is_err() {
@@ -5164,12 +5248,13 @@ impl Interp {
                 if args.len() != 1 {
                     return Err(self.runtime("io.list_dir takes 1 argument", line, col));
                 }
-                let path =
-                    self.sandbox_path(&need_string(self, args, 0, "__io.list_dir", line, col)?, line, col)?;
+                let path = self.sandbox_path(
+                    &need_string(self, args, 0, "__io.list_dir", line, col)?,
+                    line,
+                    col,
+                )?;
                 match list_dir_names(&path) {
-                    Ok(names) => Ok(Value::array(
-                        names.into_iter().map(Value::String).collect(),
-                    )),
+                    Ok(names) => Ok(Value::array(names.into_iter().map(Value::String).collect())),
                     Err(_) => Err(self.io_throw(
                         &format!("cannot list '{}'", generic_path(&path)),
                         line,
@@ -5181,8 +5266,11 @@ impl Interp {
                 if args.len() != 1 {
                     return Err(self.runtime("io.mkdir takes 1 argument", line, col));
                 }
-                let path =
-                    self.sandbox_path(&need_string(self, args, 0, "__io.mkdir", line, col)?, line, col)?;
+                let path = self.sandbox_path(
+                    &need_string(self, args, 0, "__io.mkdir", line, col)?,
+                    line,
+                    col,
+                )?;
                 let made = if rosegold_check::vfs_active() {
                     rosegold_check::vfs_mkdir(&path)
                 } else if path.is_file() {
@@ -5206,10 +5294,16 @@ impl Interp {
                 if args.len() != 2 {
                     return Err(self.runtime("io.copy takes 2 arguments", line, col));
                 }
-                let src =
-                    self.sandbox_path(&need_string(self, args, 0, "__io.copy", line, col)?, line, col)?;
-                let dst =
-                    self.sandbox_path(&need_string(self, args, 1, "__io.copy", line, col)?, line, col)?;
+                let src = self.sandbox_path(
+                    &need_string(self, args, 0, "__io.copy", line, col)?,
+                    line,
+                    col,
+                )?;
+                let dst = self.sandbox_path(
+                    &need_string(self, args, 1, "__io.copy", line, col)?,
+                    line,
+                    col,
+                )?;
                 let copied = if rosegold_check::vfs_active() {
                     rosegold_check::vfs_copy(&src, &dst)
                 } else {
@@ -5510,6 +5604,135 @@ impl Interp {
             };
         }
         Err(self.runtime(&format!("unknown function __json.{name}"), line, col))
+    }
+
+    fn call_compress(
+        &self,
+        name: &str,
+        args: &[Value],
+        line: u32,
+        col: u32,
+    ) -> Result<Value, Halt> {
+        if args.len() != 1 {
+            return Err(self.runtime(&format!("__compress.{name} takes 1 argument"), line, col));
+        }
+        let bytes = bytes_from_array(self, &args[0], &format!("__compress.{name}"), line, col)?;
+        let result = match name {
+            "gzip" => compress::gzip(&bytes),
+            "gunzip" => compress::gunzip(&bytes),
+            "deflate" => compress::deflate(&bytes),
+            "inflate" => compress::inflate(&bytes),
+            "zlib" => compress::zlib(&bytes),
+            "unzlib" => compress::unzlib(&bytes),
+            _ => {
+                return Err(self.runtime(&format!("unknown function __compress.{name}"), line, col))
+            }
+        };
+        match result {
+            Ok(out) => Ok(Value::array(
+                out.into_iter().map(|b| Value::Int(b as i64)).collect(),
+            )),
+            Err(msg) => Err(self.io_throw(&msg, line, col)),
+        }
+    }
+
+    fn call_toml(&self, name: &str, args: &[Value], line: u32, col: u32) -> Result<Value, Halt> {
+        if name == "parse" {
+            if args.len() != 1 {
+                return Err(self.runtime("__toml.parse takes 1 argument", line, col));
+            }
+            let Value::String(s) = &args[0] else {
+                return Err(self.runtime("__toml.parse expects String", line, col));
+            };
+            return match toml_host::parse(s) {
+                Ok(v) => Ok(v),
+                Err(msg) => Err(self.io_throw(&msg, line, col)),
+            };
+        }
+        if name == "valid" {
+            if args.len() != 1 {
+                return Err(self.runtime("__toml.valid takes 1 argument", line, col));
+            }
+            let Value::String(s) = &args[0] else {
+                return Err(self.runtime("__toml.valid expects String", line, col));
+            };
+            return Ok(Value::Bool(toml_host::parse(s).is_ok()));
+        }
+        if name == "stringify" {
+            if args.len() != 1 {
+                return Err(self.runtime("__toml.stringify takes 1 argument", line, col));
+            }
+            return match toml_host::stringify(&args[0]) {
+                Ok(s) => Ok(Value::String(s)),
+                Err(msg) => Err(self.io_throw(&msg, line, col)),
+            };
+        }
+        Err(self.runtime(&format!("unknown function __toml.{name}"), line, col))
+    }
+
+    fn call_yaml(&self, name: &str, args: &[Value], line: u32, col: u32) -> Result<Value, Halt> {
+        if name == "parse" {
+            if args.len() != 1 {
+                return Err(self.runtime("__yaml.parse takes 1 argument", line, col));
+            }
+            let Value::String(s) = &args[0] else {
+                return Err(self.runtime("__yaml.parse expects String", line, col));
+            };
+            return match yaml::parse(s) {
+                Ok(v) => Ok(v),
+                Err(msg) => Err(self.io_throw(&msg, line, col)),
+            };
+        }
+        if name == "valid" {
+            if args.len() != 1 {
+                return Err(self.runtime("__yaml.valid takes 1 argument", line, col));
+            }
+            let Value::String(s) = &args[0] else {
+                return Err(self.runtime("__yaml.valid expects String", line, col));
+            };
+            return Ok(Value::Bool(yaml::parse(s).is_ok()));
+        }
+        if name == "stringify" {
+            if args.len() != 1 {
+                return Err(self.runtime("__yaml.stringify takes 1 argument", line, col));
+            }
+            return match yaml::stringify(&args[0]) {
+                Ok(s) => Ok(Value::String(s)),
+                Err(msg) => Err(self.io_throw(&msg, line, col)),
+            };
+        }
+        Err(self.runtime(&format!("unknown function __yaml.{name}"), line, col))
+    }
+
+    fn call_process_run(
+        &self,
+        name: &str,
+        args: &[Value],
+        line: u32,
+        col: u32,
+    ) -> Result<Value, Halt> {
+        let expect = if name == "run_opts" { 3 } else { 2 };
+        if args.len() != expect {
+            return Err(self.runtime(
+                &format!("process.{name} takes {expect} arguments"),
+                line,
+                col,
+            ));
+        }
+        let program = need_string(self, args, 0, &format!("process.{name}"), line, col)?;
+        let argv = match process::string_args(&args[1]) {
+            Ok(v) => v,
+            Err(msg) => return Err(self.runtime(&msg, line, col)),
+        };
+        let opts = if name == "run_opts" {
+            Some(&args[2])
+        } else {
+            None
+        };
+        match process::run(&program, &argv, opts) {
+            Ok(v) => Ok(v),
+            Err(msg) => Err(self.io_throw(&msg, line, col)),
+        }
     }
 
     fn call_regex(&self, name: &str, args: &[Value], line: u32, col: u32) -> Result<Value, Halt> {
@@ -7279,9 +7502,8 @@ impl Interp {
 }
 
 pub use llvm::{
-    build_godot_host, emit as emit_llvm, exec_native_file, godot_project_dir,
-    install_godot_host, launch_godot_project, link_and_run as link_native, link_godot, open_godot,
-    Native, NativeFile,
+    build_godot_host, emit as emit_llvm, exec_native_file, godot_project_dir, install_godot_host,
+    launch_godot_project, link_and_run as link_native, link_godot, open_godot, Native, NativeFile,
 };
 
 pub fn dump_ir(source: &str, path: &str) -> Result<String, String> {
@@ -7326,7 +7548,8 @@ mod tests {
     use super::*;
 
     fn run_div(path: &str, tree: bool) -> Outcome {
-        let source = "fn boom(): Int {\n    return 1 / 0;\n}\nfn main(): Int {\n    return boom();\n}\n";
+        let source =
+            "fn boom(): Int {\n    return 1 / 0;\n}\nfn main(): Int {\n    return boom();\n}\n";
         let (program, _) = rosegold_syntax::parse_source(source, path);
         let (checker, diags) = rosegold_check::check_interpreted(program, path);
         assert!(diags.iter().all(|d| d.severity != "error"), "{diags:?}");
@@ -7340,9 +7563,12 @@ mod tests {
         match interp.call_named("main") {
             Ok(_) => fail("expected division by zero"),
             Err(Halt::Runtime(message)) => fail(&message),
-            Err(Halt::Throw { value, line, col, file }) => {
-                fail(&located_throw(path, &file, line, col, &value))
-            }
+            Err(Halt::Throw {
+                value,
+                line,
+                col,
+                file,
+            }) => fail(&located_throw(path, &file, line, col, &value)),
         }
     }
 

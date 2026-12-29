@@ -1,6 +1,6 @@
 # RoseGold standard library
 
-`builtin/std` is RoseGold source plus host modules. `import std` loads the root crate (`UUID`). Child crates load by short name (`import math`) or dotted name (`import std.math`). TerraLite APIs live under `builtin/TerraLite/` and import as `ConfigAPI`, `GUIAPI`, `helpers`, and the rest.
+`builtin/std` is RoseGold source plus host modules. `import std` loads the root crate (`UUID`). Child crates load by short name (`import math`) or dotted name (`import std.math`). TerraLite APIs live under `builtin/TerraLite/` and import as `ConfigAPI`, `GUIAPI`, `helpers`, and the rest. New crates in this batch are `compress`, `toml`, and `yaml`.
 
 RoseGold has no `Option` or `Result` types. Missing values use `null` or a caller-supplied fallback. `null` has type `Void`. Failures use `throws` / `try` / `do` / `catch`. Thrown values are strings.
 
@@ -270,8 +270,16 @@ fn main(): Int {
 | `argc()` | Number of process arguments |
 | `env(name)` | Environment value, or `null` when `name` is missing |
 | `has_env(name)` | True when `name` is set, including when the value is empty |
+| `run(program, args) throws` | Start `program` with argument array `args`. No shell. Returns a map with `code`, `stdout`, and `stderr` |
+| `run_opts(program, args, opts) throws` | Same as `run`, with optional `cwd`, `env`, and `stdin` in `opts` |
 
-`rg web` reports every environment variable as missing.
+`run` and `run_opts` start another program and wait for it to finish. `args` is `Array[String]` and becomes the child argument list after `program`. The call does not invoke a shell. A missing program throws `cannot run '...'`. A non-zero exit is returned in `code`; it is not thrown. `stdout` and `stderr` are decoded as UTF-8 with replacement characters for invalid bytes.
+
+`run_opts` reads `opts` keys `cwd` (`String`), `env` (`Map` of string values), and `stdin` (`String`). Missing keys keep the current working directory, the current environment, and empty stdin. Provided `env` keys overlay the current environment.
+
+These calls are not limited to the `io` working-directory sandbox. The child can read and write any path the operating system allows. The repository has no capability flag for process launch.
+
+`rg web` throws `process.run is not available in the browser`.
 
 ## `path`
 
@@ -317,6 +325,71 @@ fn main(): Int {
 | --- | --- |
 | `parse(s) throws` | Parse into maps, arrays, strings, numbers, and bools |
 | `stringify(v)` | Compact JSON |
+| `valid(s)` | True when `parse` would succeed |
+
+## `compress`
+
+Byte arrays use the same `Array[Int]` `0 .. 255` convention as `io.read_bytes` / `io.write_bytes`. `gzip` / `gunzip` use the gzip wrapper. `deflate` / `inflate` use raw DEFLATE. `zlib` / `unzlib` use the zlib wrapper. Decompressed output larger than 64 MiB throws `decompressed data too large`. Invalid input throws `invalid gzip`, `invalid deflate`, or `invalid zlib`.
+
+```rg
+import compress;
+import str;
+
+fn main(): Int {
+    var raw = str.bytes("hello");
+    var packed = try compress.gzip(raw);
+    checks.that(try compress.gunzip(packed) == raw);
+    return 0;
+}
+```
+
+| Name | Role |
+| --- | --- |
+| `gzip(bytes) throws` | Gzip-compress `Array[Int]` bytes |
+| `gunzip(bytes) throws` | Decompress gzip bytes |
+| `deflate(bytes) throws` | Raw DEFLATE compress |
+| `inflate(bytes) throws` | Raw DEFLATE decompress |
+| `zlib(bytes) throws` | zlib-compress bytes |
+| `unzlib(bytes) throws` | zlib-decompress bytes |
+
+## `toml`
+
+TOML 1.0 parse and stringify. The root value is a map, matching JSON objects. Datetimes become strings. `parse` throws `invalid TOML` on bad input. `stringify` expects a map and throws when a value cannot be written as TOML.
+
+```rg
+import toml;
+
+fn main(): Int {
+    var parsed = try toml.parse("n = 1\n");
+    checks.eq(parsed["n"], 1);
+    return 0;
+}
+```
+
+| Name | Role |
+| --- | --- |
+| `parse(s) throws` | Parse TOML into maps, arrays, strings, numbers, and bools |
+| `stringify(v) throws` | Write a map as TOML |
+| `valid(s)` | True when `parse` would succeed |
+
+## `yaml`
+
+A practical YAML subset: block and flow mappings and sequences, plain and quoted scalars, comments, and `|` / `>` multi-line strings. `null` / `~` parse as `null`. Anchors, aliases, tags, tabs used as indentation, and multiple documents are rejected. `parse` throws `invalid YAML` or a more specific unsupported-feature message.
+
+```rg
+import yaml;
+
+fn main(): Int {
+    var parsed = try yaml.parse("n: 1\n");
+    checks.eq(parsed["n"], 1);
+    return 0;
+}
+```
+
+| Name | Role |
+| --- | --- |
+| `parse(s) throws` | Parse the YAML subset into maps, arrays, strings, numbers, bools, and null |
+| `stringify(v) throws` | Write a value as YAML |
 | `valid(s)` | True when `parse` would succeed |
 
 ## `regex`
