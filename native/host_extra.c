@@ -1492,6 +1492,143 @@ static int rg_string_array(const RGValue *v, char ***out, int *n) {
     return 1;
 }
 
+static const char *rg_buf_cstr(RGBuf *b) {
+    if (b->s == NULL) {
+        return "";
+    }
+    rg_buf_take(b);
+    return b->s;
+}
+
+#if defined(_WIN32)
+static void rg_win_append_quoted(RGBuf *cmd, const char *arg) {
+    const char *p;
+    int need_quote = 0;
+    if (arg == NULL) {
+        arg = "";
+    }
+    if (arg[0] == 0) {
+        need_quote = 1;
+    }
+    for (p = arg; *p != 0; p++) {
+        if (*p == ' ' || *p == '\t' || *p == '"') {
+            need_quote = 1;
+            break;
+        }
+    }
+    if (!need_quote) {
+        rg_buf_str(cmd, arg);
+        return;
+    }
+    rg_buf_ch(cmd, '"');
+    p = arg;
+    while (*p != 0) {
+        int slashes = 0;
+        while (*p == '\\') {
+            slashes++;
+            p++;
+        }
+        if (*p == 0) {
+            while (slashes-- > 0) {
+                rg_buf_ch(cmd, '\\');
+                rg_buf_ch(cmd, '\\');
+            }
+            break;
+        }
+        if (*p == '"') {
+            int n = slashes * 2 + 1;
+            while (n-- > 0) {
+                rg_buf_ch(cmd, '\\');
+            }
+            rg_buf_ch(cmd, '"');
+            p++;
+        } else {
+            while (slashes-- > 0) {
+                rg_buf_ch(cmd, '\\');
+            }
+            rg_buf_ch(cmd, *p++);
+        }
+    }
+    rg_buf_ch(cmd, '"');
+}
+
+static int rg_win_env_key_eq(const char *entry, const char *key) {
+    size_t i = 0;
+    if (entry == NULL || key == NULL) {
+        return 0;
+    }
+    while (key[i] != 0) {
+        char a = entry[i];
+        char b = key[i];
+        if (a >= 'A' && a <= 'Z') {
+            a = (char) (a - 'A' + 'a');
+        }
+        if (b >= 'A' && b <= 'Z') {
+            b = (char) (b - 'A' + 'a');
+        }
+        if (a != b) {
+            return 0;
+        }
+        i++;
+    }
+    return entry[i] == '=';
+}
+
+static char *rg_win_env_block(RGMap *overlay) {
+    LPCH raw;
+    const char *p;
+    RGBuf b = {0};
+    int i;
+    if (overlay == NULL) {
+        return NULL;
+    }
+    raw = GetEnvironmentStringsA();
+    p = raw != NULL ? raw : "";
+    while (*p != 0) {
+        int skip = 0;
+        for (i = 0; i < overlay->len; i++) {
+            if (rg_win_env_key_eq(p, overlay->entries[i].key)) {
+                skip = 1;
+                break;
+            }
+        }
+        if (!skip) {
+            rg_buf_str(&b, p);
+            rg_buf_ch(&b, 0);
+        }
+        p += strlen(p) + 1;
+    }
+    if (raw != NULL) {
+        FreeEnvironmentStringsA(raw);
+    }
+    for (i = 0; i < overlay->len; i++) {
+        const char *val = "";
+        if (overlay->entries[i].value.kind == RG_STRING && overlay->entries[i].value.p != NULL) {
+            val = overlay->entries[i].value.p;
+        }
+        rg_buf_str(&b, overlay->entries[i].key != NULL ? overlay->entries[i].key : "");
+        rg_buf_ch(&b, '=');
+        rg_buf_str(&b, val);
+        rg_buf_ch(&b, 0);
+    }
+    rg_buf_ch(&b, 0);
+    return rg_buf_take(&b);
+}
+
+static int rg_win_program_is_path(const char *program) {
+    const char *p;
+    if (program == NULL) {
+        return 0;
+    }
+    for (p = program; *p != 0; p++) {
+        if (*p == '\\' || *p == '/' || *p == ':') {
+            return 1;
+        }
+    }
+    return 0;
+}
+#endif
+
 static void rg_run_result(RGValue *dest, int code, const char *out, const char *err) {
     RGMap *m = rg_alloc_map(0);
     RGValue v;
@@ -1567,13 +1704,12 @@ static void rg_process_run(RGValue *dest, RGValue *args, int32_t argc, int with_
         SetHandleInformation(in_w, HANDLE_FLAG_INHERIT, 0);
         SetHandleInformation(out_r, HANDLE_FLAG_INHERIT, 0);
         SetHandleInformation(err_r, HANDLE_FLAG_INHERIT, 0);
-        rg_buf_str(&cmd, program);
+        rg_win_append_quoted(&cmd, program);
         for (i = 0; i < nargs; i++) {
             rg_buf_ch(&cmd, ' ');
-            rg_buf_ch(&cmd, '"');
-            rg_buf_str(&cmd, argv_items[i]);
-            rg_buf_ch(&cmd, '"');
+            rg_win_append_quoted(&cmd, argv_items[i]);
         }
+        rg_buf_cstr(&cmd);
         memset(&si, 0, sizeof(si));
         si.cb = sizeof(si);
         si.dwFlags = STARTF_USESTDHANDLES;
@@ -1581,19 +1717,25 @@ static void rg_process_run(RGValue *dest, RGValue *args, int32_t argc, int with_
         si.hStdOutput = out_w;
         si.hStdError = err_w;
         memset(&pi, 0, sizeof(pi));
-        if (!CreateProcessA(NULL, cmd.s, NULL, NULL, TRUE, 0, NULL,
-                    (cwd != NULL && cwd[0] != 0) ? cwd : NULL, &si, &pi)) {
-            CloseHandle(in_r);
-            CloseHandle(in_w);
-            CloseHandle(out_r);
-            CloseHandle(out_w);
-            CloseHandle(err_r);
-            CloseHandle(err_w);
-            free(cmd.s);
-            free(argv_items);
-            rg_throw_str("cannot run process");
-            rg_set_void(dest);
-            return;
+        {
+            char *env_block = rg_win_env_block(env);
+            const char *app = rg_win_program_is_path(program) ? program : NULL;
+            if (!CreateProcessA(app, cmd.s, NULL, NULL, TRUE, 0, env_block,
+                        (cwd != NULL && cwd[0] != 0) ? cwd : NULL, &si, &pi)) {
+                CloseHandle(in_r);
+                CloseHandle(in_w);
+                CloseHandle(out_r);
+                CloseHandle(out_w);
+                CloseHandle(err_r);
+                CloseHandle(err_w);
+                free(env_block);
+                free(cmd.s);
+                free(argv_items);
+                rg_throw_str("cannot run process");
+                rg_set_void(dest);
+                return;
+            }
+            free(env_block);
         }
         CloseHandle(in_r);
         CloseHandle(out_w);
@@ -1615,12 +1757,11 @@ static void rg_process_run(RGValue *dest, RGValue *args, int32_t argc, int with_
         CloseHandle(pi.hThread);
         CloseHandle(out_r);
         CloseHandle(err_r);
-        rg_run_result(dest, (int) code, outb.s != NULL ? outb.s : "", errb.s != NULL ? errb.s : "");
+        rg_run_result(dest, (int) code, rg_buf_cstr(&outb), rg_buf_cstr(&errb));
         free(outb.s);
         free(errb.s);
         free(cmd.s);
         free(argv_items);
-        (void) env;
     }
 #else
     {
@@ -1721,8 +1862,8 @@ static void rg_process_run(RGValue *dest, RGValue *args, int32_t argc, int with_
             }
         }
         waitpid(pid, &status, 0);
-        rg_run_result(dest, WIFEXITED(status) ? WEXITSTATUS(status) : 1,
-                outb.s != NULL ? outb.s : "", errb.s != NULL ? errb.s : "");
+        rg_run_result(dest, WIFEXITED(status) ? WEXITSTATUS(status) : 1, rg_buf_cstr(&outb),
+                rg_buf_cstr(&errb));
         free(outb.s);
         free(errb.s);
         free(child_argv);

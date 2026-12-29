@@ -22,5 +22,8 @@ fn main(): Int {
     var opts = try process.run_opts(py, ["-c", "import sys; print(sys.stdin.read())"], {"stdin": "ping"});
     checks.eq(opts["code"], 0);
     checks.that(str.contains(opts["stdout"], "ping"));
+    var quoted = try process.run(py, ["-c", "import sys; print(sys.argv[1])", "a\"b c"]);
+    checks.eq(quoted["code"], 0);
+    checks.that(str.contains(quoted["stdout"], "a\"b c"));
     return 0;
 }
