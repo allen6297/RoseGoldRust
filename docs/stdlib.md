@@ -275,7 +275,7 @@ fn main(): Int {
 
 `run` and `run_opts` start another program and wait for it to finish. `args` is `Array[String]` and becomes the child argument list after `program`. The call does not invoke a shell. A missing program throws `cannot run '...'`. A non-zero exit is returned in `code`; it is not thrown. `stdout` and `stderr` are decoded as UTF-8 with replacement characters for invalid bytes.
 
-On Windows, a `.bat` or `.cmd` target is started through `cmd.exe` with quoted arguments so `&`, `|`, and `%` stay inside the argument. An argument that contains a newline throws `process.run cannot pass newlines to a batch file`.
+On Windows, a `.bat` or `.cmd` target is started through `cmd.exe` with quoted arguments so `&`, `|`, and `%` stay inside the argument. `%` in an argument is rewritten so `cmd.exe` cannot expand `%VAR%`. An argument that contains a newline throws `process.run cannot pass newlines to a batch file`. A batch path that contains `"`, `^`, or `%` is rejected.
 
 `run_opts` reads `opts` keys `cwd` (`String`), `env` (`Map` of string values), and `stdin` (`String`). Missing keys keep the current working directory, the current environment, and empty stdin. Provided `env` keys overlay the current environment.
 

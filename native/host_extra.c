@@ -1739,7 +1739,39 @@ static int rg_win_ends_with_ci(const char *s, const char *suf) {
 }
 
 static int rg_win_is_batch(const char *path) {
-    return rg_win_ends_with_ci(path, ".bat") || rg_win_ends_with_ci(path, ".cmd");
+    char tmp[MAX_PATH];
+    size_t n;
+    if (path == NULL) {
+        return 0;
+    }
+    n = strlen(path);
+    if (n >= MAX_PATH) {
+        n = MAX_PATH - 1;
+    }
+    memcpy(tmp, path, n);
+    tmp[n] = 0;
+    while (n > 0 && (tmp[n - 1] == ' ' || tmp[n - 1] == '.')) {
+        tmp[--n] = 0;
+    }
+    return rg_win_ends_with_ci(tmp, ".bat") || rg_win_ends_with_ci(tmp, ".cmd");
+}
+
+static int rg_win_bad_batch_script(const char *path) {
+    size_t n;
+    const char *p;
+    if (path == NULL) {
+        return 1;
+    }
+    n = strlen(path);
+    if (n > 0 && path[n - 1] == '\\') {
+        return 1;
+    }
+    for (p = path; *p != 0; p++) {
+        if (*p == '"' || *p == '^' || *p == '%') {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static int rg_win_has_newline(const char *s) {
@@ -1794,12 +1826,7 @@ static char *rg_win_resolve_program(const char *program) {
 }
 
 static void rg_win_cmd_exe(char *out, DWORD cap) {
-    DWORD got = GetEnvironmentVariableA("ComSpec", out, cap);
-    UINT n;
-    if (got > 0 && got < cap) {
-        return;
-    }
-    n = GetSystemDirectoryA(out, cap);
+    UINT n = GetSystemDirectoryA(out, cap);
     if (n == 0 || n + 8 >= cap) {
         strncpy(out, "cmd.exe", cap);
         out[cap - 1] = 0;
@@ -1808,19 +1835,63 @@ static void rg_win_cmd_exe(char *out, DWORD cap) {
     memcpy(out + n, "\\cmd.exe", 9);
 }
 
-static void rg_win_append_bat_quoted(RGBuf *cmd, const char *arg) {
-    const char *p = arg != NULL ? arg : "";
-    rg_buf_ch(cmd, '"');
-    for (; *p != 0; p++) {
-        if (*p == '"') {
-            rg_buf_str(cmd, "\"\"");
-        } else if (*p == '%') {
-            rg_buf_str(cmd, "%%");
-        } else {
-            rg_buf_ch(cmd, *p);
+static int rg_win_bat_needs_quote(const char *arg) {
+    const unsigned char *p;
+    size_t n;
+    if (arg == NULL || arg[0] == 0) {
+        return 1;
+    }
+    n = strlen(arg);
+    if (arg[n - 1] == '\\') {
+        return 1;
+    }
+    for (p = (const unsigned char *) arg; *p != 0; p++) {
+        if (*p < 0x80) {
+            if ((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9')) {
+                continue;
+            }
+            if (strchr("#$*+-./:?@\\_", (char) *p) != NULL) {
+                continue;
+            }
+            return 1;
         }
     }
-    rg_buf_ch(cmd, '"');
+    return 0;
+}
+
+static void rg_win_append_bat_quoted(RGBuf *cmd, const char *arg) {
+    const char *p;
+    int quote;
+    int backslashes = 0;
+    if (arg == NULL) {
+        arg = "";
+    }
+    quote = rg_win_bat_needs_quote(arg);
+    if (quote) {
+        rg_buf_ch(cmd, '"');
+    }
+    for (p = arg; *p != 0; p++) {
+        if (*p == '\\') {
+            backslashes++;
+        } else {
+            if (*p == '"') {
+                while (backslashes-- > 0) {
+                    rg_buf_ch(cmd, '\\');
+                }
+                rg_buf_ch(cmd, '"');
+            } else if (*p == '%') {
+                rg_buf_str(cmd, "%%cd:~,");
+            }
+            backslashes = 0;
+        }
+        rg_buf_ch(cmd, *p);
+    }
+    if (quote) {
+        while (backslashes-- > 0) {
+            rg_buf_ch(cmd, '\\');
+        }
+        rg_buf_ch(cmd, '"');
+    }
 }
 #endif
 
@@ -1919,10 +1990,25 @@ static void rg_process_run(RGValue *dest, RGValue *args, int32_t argc, int with_
                         return;
                     }
                 }
+                if (rg_win_bad_batch_script(resolved)) {
+                    CloseHandle(in_r);
+                    CloseHandle(in_w);
+                    CloseHandle(out_r);
+                    CloseHandle(out_w);
+                    CloseHandle(err_r);
+                    CloseHandle(err_w);
+                    free(resolved);
+                    free(argv_items);
+                    rg_throw_str("process.run cannot run a batch file whose path contains \", ^, or %");
+                    rg_set_void(dest);
+                    return;
+                }
                 rg_win_cmd_exe(cmd_exe, MAX_PATH);
                 rg_win_append_quoted(&cmd, cmd_exe);
-                rg_buf_str(&cmd, " /d /v:off /s /c \"");
-                rg_win_append_bat_quoted(&cmd, resolved);
+                rg_buf_str(&cmd, " /e:ON /v:OFF /d /c \"");
+                rg_buf_ch(&cmd, '"');
+                rg_buf_str(&cmd, resolved);
+                rg_buf_ch(&cmd, '"');
                 for (i = 0; i < nargs; i++) {
                     rg_buf_ch(&cmd, ' ');
                     rg_win_append_bat_quoted(&cmd, argv_items[i]);
