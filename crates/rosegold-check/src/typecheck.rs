@@ -2185,9 +2185,8 @@ impl<'a> TypeChecker<'a> {
             "__math" => match name {
                 "pow" | "powf" | "atan2" => self.check_arity(&label, 2, n, line, col),
                 "random" => self.check_arity(&label, 0, n, line, col),
-                "rand_int" | "sin" | "cos" | "sqrt" | "to_int" | "to_float" | "floor" | "ceil" => {
-                    self.check_arity(&label, 1, n, line, col)
-                }
+                "rand_int" | "sin" | "cos" | "sqrt" | "to_int" | "to_float" | "floor" | "ceil"
+                | "seed" => self.check_arity(&label, 1, n, line, col),
                 _ => miss(self),
             },
             "__str" => match name {
@@ -2195,8 +2194,12 @@ impl<'a> TypeChecker<'a> {
                 "repeat" | "contains" | "starts_with" | "ends_with" | "split" | "find" | "cmp" => {
                     self.check_arity(&label, 2, n, line, col)
                 }
-                "length" | "is_empty" | "upper" | "lower" | "trim" => {
+                "length" | "is_empty" | "upper" | "lower" | "trim" | "bytes" => {
                     self.check_arity(&label, 1, n, line, col)
+                }
+                "utf8" => {
+                    self.check_arity(&label, 1, n, line, col);
+                    self.require_try(true, name, line, col);
                 }
                 _ => miss(self),
             },
@@ -4957,6 +4960,8 @@ fn host_return(module: &str, name: &str) -> String {
                     | "random"
             ) {
                 "Float".into()
+            } else if name == "seed" {
+                "Void".into()
             } else {
                 "Int".into()
             }
@@ -4965,6 +4970,7 @@ fn host_return(module: &str, name: &str) -> String {
             "length" | "find" | "cmp" => "Int".into(),
             "contains" | "starts_with" | "ends_with" | "is_empty" => "Bool".into(),
             "split" => "Array[String]".into(),
+            "bytes" => "Array[Int]".into(),
             _ => "String".into(),
         },
         "__io" => match name {

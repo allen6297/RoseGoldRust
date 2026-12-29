@@ -1690,6 +1690,7 @@ fn is_host_call(module: &str, name: &str) -> bool {
                 | "to_float"
                 | "floor"
                 | "ceil"
+                | "seed"
         ),
         "__str" => matches!(
             name,
@@ -1707,6 +1708,8 @@ fn is_host_call(module: &str, name: &str) -> bool {
                 | "upper"
                 | "lower"
                 | "trim"
+                | "bytes"
+                | "utf8"
         ),
         "__uuid" => matches!(name, "v4" | "parse" | "valid"),
         "__path" => matches!(name, "join" | "parent" | "stem"),

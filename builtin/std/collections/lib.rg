@@ -131,6 +131,43 @@ fn unique[T](xs: Array[T]): Array[T] {
     return out;
 }
 
+fn union[T](a: Array[T], b: Array[T]): Array[T] {
+    return unique(concat(a, b));
+}
+
+fn intersection[T](a: Array[T], b: Array[T]): Array[T] {
+    var out: Array[T] = [];
+    for x in a {
+        if (contains(b, x) && !contains(out, x)) {
+            out.push(x);
+        }
+    }
+    return out;
+}
+
+fn difference[T](a: Array[T], b: Array[T]): Array[T] {
+    var out: Array[T] = [];
+    for x in a {
+        if (!contains(b, x) && !contains(out, x)) {
+            out.push(x);
+        }
+    }
+    return out;
+}
+
+fn is_subset[T](xs: Array[T], ys: Array[T]): Bool {
+    for x in xs {
+        if (!contains(ys, x)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn contains_all[T](xs: Array[T], items: Array[T]): Bool {
+    return is_subset(items, xs);
+}
+
 fn take[T](xs: Array[T], n: Int): Array[T] {
     var out: Array[T] = [];
     var limit = n;
