@@ -1,28 +1,83 @@
+/// Clock, sleep, UTC dates, ISO timestamps, and a `strftime` subset.
+/// Dates use UTC everywhere. Local time zones are not applied. `weekday` is `0` for Sunday through `6` for Saturday.
+/// Throws: none
+/// Platform: native hosts and the browser
+/// Example: `time.iso(0)` is `1970-01-01T00:00:00.000Z`.
 import str;
 
+/// UTC date and time parts.
+/// Throws: none
+/// Platform: native hosts and the browser
 data Date {
+    /// Year.
+    /// Throws: none
+    /// Platform: native hosts and the browser
     year: Int;
+    /// Month `1 .. 12`.
+    /// Throws: none
+    /// Platform: native hosts and the browser
     month: Int;
+    /// Day of month.
+    /// Throws: none
+    /// Platform: native hosts and the browser
     day: Int;
+    /// Hour `0 .. 23`.
+    /// Throws: none
+    /// Platform: native hosts and the browser
     hour: Int;
+    /// Minute `0 .. 59`.
+    /// Throws: none
+    /// Platform: native hosts and the browser
     minute: Int;
+    /// Second `0 .. 59`.
+    /// Throws: none
+    /// Platform: native hosts and the browser
     second: Int;
+    /// Millisecond `0 .. 999`.
+    /// Throws: none
+    /// Platform: native hosts and the browser
     millisecond: Int;
+    /// `0` for Sunday through `6` for Saturday.
+    /// Throws: none
+    /// Platform: native hosts and the browser
     weekday: Int;
 }
 
+/// Milliseconds since the Unix epoch.
+/// Returns: Int
+/// Throws: none
+/// Platform: native hosts and the browser
 fn now(): Int {
     return __time.now();
 }
 
+/// Block the current thread.
+/// Parameters:
+/// - `ms`: milliseconds. Negative is treated as `0`.
+/// Returns: nothing
+/// Throws: none
+/// Platform: native hosts and the browser
 fn sleep(ms: Int) {
     __time.sleep(ms);
 }
 
+/// Awaitable timer.
+/// Parameters:
+/// - `ms`: milliseconds.
+/// Returns: nothing after the delay.
+/// Throws: none
+/// Platform: native hosts and the browser
 async fn delay(ms: Int) {
     await __time.delay(ms);
 }
 
+/// Internal helper: floor division.
+/// Parameters:
+/// - `a`: dividend.
+/// - `b`: divisor.
+/// Returns: Int
+/// Throws: none
+/// Platform: native hosts and the browser
 fn div_floor(a: Int, b: Int): Int {
     var q = a / b;
     var r = a % b;
@@ -32,6 +87,13 @@ fn div_floor(a: Int, b: Int): Int {
     return q;
 }
 
+/// Internal helper: floor modulus.
+/// Parameters:
+/// - `a`: dividend.
+/// - `b`: divisor.
+/// Returns: Int
+/// Throws: none
+/// Platform: native hosts and the browser
 fn mod_floor(a: Int, b: Int): Int {
     var r = a % b;
     if (r != 0 && r < 0 != b < 0) {
@@ -40,6 +102,12 @@ fn mod_floor(a: Int, b: Int): Int {
     return r;
 }
 
+/// Gregorian leap-year test.
+/// Parameters:
+/// - `year`: year.
+/// Returns: Bool
+/// Throws: none
+/// Platform: native hosts and the browser
 fn leap_year(year: Int): Bool {
     if (year % 4 != 0) {
         return false;
@@ -50,6 +118,13 @@ fn leap_year(year: Int): Bool {
     return year % 400 == 0;
 }
 
+/// Internal helper: days in a month.
+/// Parameters:
+/// - `year`: year.
+/// - `month`: month.
+/// Returns: Int
+/// Throws: none
+/// Platform: native hosts and the browser
 fn days_in_month(year: Int, month: Int): Int {
     if (month == 2) {
         if (leap_year(year)) {
@@ -63,6 +138,13 @@ fn days_in_month(year: Int, month: Int): Int {
     return 31;
 }
 
+/// Internal helper: weekday name.
+/// Parameters:
+/// - `weekday`: `0 .. 6`.
+/// - `long_name`: full name when true.
+/// Returns: String
+/// Throws: none
+/// Platform: native hosts and the browser
 fn weekday_name(weekday: Int, long_name: Bool): String {
     if (weekday == 0) {
         if (long_name) {
@@ -106,6 +188,13 @@ fn weekday_name(weekday: Int, long_name: Bool): String {
     return "Sat";
 }
 
+/// Internal helper: month name.
+/// Parameters:
+/// - `month`: `1 .. 12`.
+/// - `long_name`: full name when true.
+/// Returns: String
+/// Throws: none
+/// Platform: native hosts and the browser
 fn month_name(month: Int, long_name: Bool): String {
     if (month == 1) {
         if (long_name) {
@@ -179,6 +268,12 @@ fn month_name(month: Int, long_name: Bool): String {
     return "Dec";
 }
 
+/// Internal helper: pad to 2 digits.
+/// Parameters:
+/// - `n`: value.
+/// Returns: String
+/// Throws: none
+/// Platform: native hosts and the browser
 fn pad2(n: Int): String {
     if (n < 10) {
         return "0" + n;
@@ -186,6 +281,12 @@ fn pad2(n: Int): String {
     return "" + n;
 }
 
+/// Internal helper: pad to 3 digits.
+/// Parameters:
+/// - `n`: value.
+/// Returns: String
+/// Throws: none
+/// Platform: native hosts and the browser
 fn pad3(n: Int): String {
     if (n < 10) {
         return "00" + n;
@@ -196,6 +297,12 @@ fn pad3(n: Int): String {
     return "" + n;
 }
 
+/// Internal helper: pad a year to 4 digits, keeping a leading minus.
+/// Parameters:
+/// - `n`: year.
+/// Returns: String
+/// Throws: none
+/// Platform: native hosts and the browser
 fn pad4(n: Int): String {
     var sign = "";
     var v = n;
@@ -210,6 +317,12 @@ fn pad4(n: Int): String {
     return sign + digits;
 }
 
+/// Internal helper: civil date from days since epoch.
+/// Parameters:
+/// - `days`: day count.
+/// Returns: Date with clock fields zero.
+/// Throws: none
+/// Platform: native hosts and the browser
 fn civil_from_days(days: Int): Date {
     var z = days + 719468;
     var era = 0;
@@ -234,6 +347,14 @@ fn civil_from_days(days: Int): Date {
     return Date { year: y, month: m, day: d, hour: 0, minute: 0, second: 0, millisecond: 0, weekday: 0 };
 }
 
+/// Internal helper: days since epoch from a civil date.
+/// Parameters:
+/// - `year`: year.
+/// - `month`: month.
+/// - `day`: day.
+/// Returns: Int
+/// Throws: none
+/// Platform: native hosts and the browser
 fn days_from_civil(year: Int, month: Int, day: Int): Int {
     var y = year;
     if (month <= 2) {
@@ -255,6 +376,12 @@ fn days_from_civil(year: Int, month: Int, day: Int): Int {
     return era * 146097 + doe - 719468;
 }
 
+/// UTC date parts for epoch milliseconds.
+/// Parameters:
+/// - `ms`: epoch milliseconds.
+/// Returns: Date
+/// Throws: none
+/// Platform: native hosts and the browser
 fn parts(ms: Int): Date {
     var days = div_floor(ms, 86400000);
     var tod = ms - days * 86400000;
@@ -267,6 +394,18 @@ fn parts(ms: Int): Date {
     return Date { year: date.year, month: date.month, day: date.day, hour: hour, minute: minute, second: second, millisecond: millisecond, weekday: weekday };
 }
 
+/// Epoch milliseconds from date parts. Omitted clock fields default to `0`.
+/// Parameters:
+/// - `year`: year.
+/// - `month`: month.
+/// - `day`: day.
+/// - `hour`: hour, default `0`.
+/// - `minute`: minute, default `0`.
+/// - `second`: second, default `0`.
+/// - `millisecond`: millisecond, default `0`.
+/// Returns: Int
+/// Throws: `time.from_parts invalid date`
+/// Platform: native hosts and the browser
 fn from_parts(year: Int, month: Int, day: Int, hour: Int = 0, minute: Int = 0, second: Int = 0, millisecond: Int = 0) throws: Int {
     if (month < 1 || month > 12) {
         throw "time.from_parts invalid date";
@@ -284,11 +423,24 @@ fn from_parts(year: Int, month: Int, day: Int, hour: Int = 0, minute: Int = 0, s
     return days * 86400000 + hour * 3600000 + minute * 60000 + second * 1000 + millisecond;
 }
 
+/// RFC 3339 UTC timestamp with milliseconds and a trailing `Z`.
+/// Parameters:
+/// - `ms`: epoch milliseconds.
+/// Returns: String
+/// Throws: none
+/// Platform: native hosts and the browser
 fn iso(ms: Int): String {
     var d = parts(ms);
     return pad4(d.year) + "-" + pad2(d.month) + "-" + pad2(d.day) + "T" + pad2(d.hour) + ":" + pad2(d.minute) + ":" + pad2(d.second) + "." + pad3(d.millisecond) + "Z";
 }
 
+/// Internal helper: decimal digit at an index.
+/// Parameters:
+/// - `s`: text.
+/// - `i`: index.
+/// Returns: Int
+/// Throws: `time.parse_iso invalid date`
+/// Platform: native hosts and the browser
 fn digit_at(s: String, i: Int) throws: Int {
     if (i < 0 || i >= str.length(s)) {
         throw "time.parse_iso invalid date";
@@ -300,6 +452,14 @@ fn digit_at(s: String, i: Int) throws: Int {
     return at;
 }
 
+/// Internal helper: parse `n` digits.
+/// Parameters:
+/// - `s`: text.
+/// - `start`: start index.
+/// - `n`: digit count.
+/// Returns: Int
+/// Throws: `time.parse_iso invalid date`
+/// Platform: native hosts and the browser
 fn parse_int_span(s: String, start: Int, n: Int) throws: Int {
     var v = 0;
     var i = 0;
@@ -310,6 +470,12 @@ fn parse_int_span(s: String, start: Int, n: Int) throws: Int {
     return v;
 }
 
+/// Parse ISO 8601 / RFC 3339 into epoch milliseconds.
+/// Parameters:
+/// - `s`: timestamp. A date, optional time, optional fraction, and `Z` or a numeric offset. A missing zone is UTC.
+/// Returns: Int
+/// Throws: `time.parse_iso invalid date`
+/// Platform: native hosts and the browser
 fn parse_iso(s: String) throws: Int {
     var n = str.length(s);
     if (n < 10) {
@@ -440,6 +606,12 @@ fn parse_iso(s: String) throws: Int {
     return ms - offset_min * 60000;
 }
 
+/// True when `parse_iso` would succeed.
+/// Parameters:
+/// - `s`: timestamp.
+/// Returns: Bool
+/// Throws: none
+/// Platform: native hosts and the browser
 fn valid_iso(s: String): Bool {
     var ok = true;
     do {
@@ -453,6 +625,12 @@ fn valid_iso(s: String): Bool {
     return ok;
 }
 
+/// Internal helper: day of year for a Date.
+/// Parameters:
+/// - `d`: date.
+/// Returns: Int
+/// Throws: none
+/// Platform: native hosts and the browser
 fn day_of_year(d: Date): Int {
     var n = d.day;
     var m = 1;
@@ -463,6 +641,13 @@ fn day_of_year(d: Date): Int {
     return n;
 }
 
+/// Format UTC parts with a `strftime` subset: `%Y %m %d %H %M %S %f %a %A %b %B %j %w %u %F %T %z %Z %%`.
+/// Parameters:
+/// - `ms`: epoch milliseconds.
+/// - `pattern`: format string.
+/// Returns: String
+/// Throws: `time.format invalid pattern` or `time.format unknown directive`
+/// Platform: native hosts and the browser
 fn format(ms: Int, pattern: String) throws: String {
     var d = parts(ms);
     var out = "";

@@ -1,47 +1,129 @@
+/// String helpers. `length`, `slice`, `find`, and `s[i]` use UTF-16 indexes.
+/// `slice` clamps indexes. Empty `split` separator splits into UTF-16 units. `replace` with an empty `old` returns `s` unchanged. `repeat` treats a negative count as `0`.
+/// Throws: none
+/// Platform: native hosts and the browser
+/// Example: `str.upper("Hi")` is `"HI"`.
+
+/// True when `s` contains `sub`.
+/// Parameters:
+/// - `s`: haystack.
+/// - `sub`: needle.
+/// Returns: Bool
+/// Throws: none
+/// Platform: native hosts and the browser
 fn contains(s: String, sub: String): Bool {
     return __str.contains(s, sub);
 }
 
+/// True when `s` starts with `prefix`.
+/// Parameters:
+/// - `s`: string.
+/// - `prefix`: prefix.
+/// Returns: Bool
+/// Throws: none
+/// Platform: native hosts and the browser
 fn starts_with(s: String, prefix: String): Bool {
     return __str.starts_with(s, prefix);
 }
 
+/// True when `s` ends with `suffix`.
+/// Parameters:
+/// - `s`: string.
+/// - `suffix`: suffix.
+/// Returns: Bool
+/// Throws: none
+/// Platform: native hosts and the browser
 fn ends_with(s: String, suffix: String): Bool {
     return __str.ends_with(s, suffix);
 }
 
+/// UTF-16 length of `s`.
+/// Parameters:
+/// - `s`: string.
+/// Returns: Int
+/// Throws: none
+/// Platform: native hosts and the browser
 fn length(s: String): Int {
     return __str.length(s);
 }
 
+/// True when `s` is `""`.
+/// Parameters:
+/// - `s`: string.
+/// Returns: Bool
+/// Throws: none
+/// Platform: native hosts and the browser
 fn is_empty(s: String): Bool {
     return __str.is_empty(s);
 }
 
+/// True when `trim(s)` is empty.
+/// Parameters:
+/// - `s`: string.
+/// Returns: Bool
+/// Throws: none
+/// Platform: native hosts and the browser
 fn is_blank(s: String): Bool {
     return is_empty(trim(s));
 }
 
+/// Repeat `s` `n` times.
+/// Parameters:
+/// - `s`: string.
+/// - `n`: count. Negative is treated as `0`.
+/// Returns: String
+/// Throws: none
+/// Platform: native hosts and the browser
 fn repeat(s: String, n: Int): String {
     return __str.repeat(s, n);
 }
 
+/// Uppercase mapping.
+/// Parameters:
+/// - `s`: string.
+/// Returns: String
+/// Throws: none
+/// Platform: native hosts and the browser
 fn upper(s: String): String {
     return __str.upper(s);
 }
 
+/// Lowercase mapping.
+/// Parameters:
+/// - `s`: string.
+/// Returns: String
+/// Throws: none
+/// Platform: native hosts and the browser
 fn lower(s: String): String {
     return __str.lower(s);
 }
 
+/// Strip characters `<= U+0020` from both ends.
+/// Parameters:
+/// - `s`: string.
+/// Returns: String
+/// Throws: none
+/// Platform: native hosts and the browser
 fn trim(s: String): String {
     return __str.trim(s);
 }
 
+/// True for space, tab, LF, or CR.
+/// Parameters:
+/// - `ch`: one-character string.
+/// Returns: Bool
+/// Throws: none
+/// Platform: native hosts and the browser
 fn is_trim_char(ch: String): Bool {
     return ch == " " || ch == "\t" || ch == "\n" || ch == "\r";
 }
 
+/// Strip ASCII whitespace from the start.
+/// Parameters:
+/// - `s`: string.
+/// Returns: String
+/// Throws: none
+/// Platform: native hosts and the browser
 fn trim_start(s: String): String {
     var i = 0;
     var n = length(s);
@@ -51,6 +133,12 @@ fn trim_start(s: String): String {
     return slice(s, i, n);
 }
 
+/// Strip ASCII whitespace from the end.
+/// Parameters:
+/// - `s`: string.
+/// Returns: String
+/// Throws: none
+/// Platform: native hosts and the browser
 fn trim_end(s: String): String {
     var n = length(s);
     var i = n;
@@ -60,14 +148,35 @@ fn trim_end(s: String): String {
     return slice(s, 0, i);
 }
 
+/// Half-open UTF-16 slice. Indexes are clamped.
+/// Parameters:
+/// - `s`: string.
+/// - `start`: inclusive start.
+/// - `end`: exclusive end.
+/// Returns: String
+/// Throws: none
+/// Platform: native hosts and the browser
 fn slice(s: String, start: Int, end: Int): String {
     return __str.slice(s, start, end);
 }
 
+/// Split `s` on `sep`. Keeps trailing empties.
+/// Parameters:
+/// - `s`: string.
+/// - `sep`: separator. Empty splits into UTF-16 units.
+/// Returns: `Array[String]`
+/// Throws: none
+/// Platform: native hosts and the browser
 fn split(s: String, sep: String): Array[String] {
     return __str.split(s, sep);
 }
 
+/// Split on `\n`, drop `\r`, and drop a final empty line after a trailing newline.
+/// Parameters:
+/// - `s`: string.
+/// Returns: `Array[String]`
+/// Throws: none
+/// Platform: native hosts and the browser
 fn lines(s: String): Array[String] {
     var raw = split(s, "\n");
     var out: Array[String] = [];
@@ -86,14 +195,37 @@ fn lines(s: String): Array[String] {
     return out;
 }
 
+/// Replace every `old` with `with`.
+/// Parameters:
+/// - `s`: string.
+/// - `old`: needle. Empty leaves `s` unchanged.
+/// - `with`: replacement.
+/// Returns: String
+/// Throws: none
+/// Platform: native hosts and the browser
 fn replace(s: String, old: String, with: String): String {
     return __str.replace(s, old, with);
 }
 
+/// First UTF-16 index of `sub`.
+/// Parameters:
+/// - `s`: haystack.
+/// - `sub`: needle. Empty needle is `0`.
+/// Returns: index, or `-1`.
+/// Throws: none
+/// Platform: native hosts and the browser
 fn find(s: String, sub: String): Int {
     return __str.find(s, sub);
 }
 
+/// Last UTF-16 index of `sub`.
+/// Parameters:
+/// - `s`: haystack.
+/// - `sub`: needle. Empty needle is `length(s)`.
+/// Returns: index, or `-1`.
+/// Throws: none
+/// Platform: native hosts and the browser
+/// Example: `str.last_find("hello", "l")` is `3`.
 fn last_find(s: String, sub: String): Int {
     if (is_empty(sub)) {
         return length(s);
@@ -112,6 +244,13 @@ fn last_find(s: String, sub: String): Int {
     return last;
 }
 
+/// Non-overlapping occurrences of `sub`.
+/// Parameters:
+/// - `s`: haystack.
+/// - `sub`: needle. Empty is `0`.
+/// Returns: Int
+/// Throws: none
+/// Platform: native hosts and the browser
 fn count(s: String, sub: String): Int {
     if (is_empty(sub)) {
         return 0;
@@ -131,6 +270,13 @@ fn count(s: String, sub: String): Int {
     return n;
 }
 
+/// One UTF-16 unit at `i`.
+/// Parameters:
+/// - `s`: string.
+/// - `i`: index.
+/// Returns: unit, or `""` when `i` is out of range.
+/// Throws: none
+/// Platform: native hosts and the browser
 fn char_at(s: String, i: Int): String {
     if (i < 0 || i >= length(s)) {
         return "";
@@ -138,6 +284,12 @@ fn char_at(s: String, i: Int): String {
     return s[i];
 }
 
+/// Uppercase the first UTF-16 unit.
+/// Parameters:
+/// - `s`: string.
+/// Returns: String
+/// Throws: none
+/// Platform: native hosts and the browser
 fn capitalize(s: String): String {
     if (is_empty(s)) {
         return s;
@@ -145,6 +297,13 @@ fn capitalize(s: String): String {
     return upper(slice(s, 0, 1)) + slice(s, 1, length(s));
 }
 
+/// Remove `prefix` when present.
+/// Parameters:
+/// - `s`: string.
+/// - `prefix`: prefix.
+/// Returns: String
+/// Throws: none
+/// Platform: native hosts and the browser
 fn strip_prefix(s: String, prefix: String): String {
     if (starts_with(s, prefix)) {
         return slice(s, length(prefix), length(s));
@@ -152,6 +311,13 @@ fn strip_prefix(s: String, prefix: String): String {
     return s;
 }
 
+/// Remove `suffix` when present.
+/// Parameters:
+/// - `s`: string.
+/// - `suffix`: suffix.
+/// Returns: String
+/// Throws: none
+/// Platform: native hosts and the browser
 fn strip_suffix(s: String, suffix: String): String {
     if (ends_with(s, suffix)) {
         return slice(s, 0, length(s) - length(suffix));
@@ -159,6 +325,12 @@ fn strip_suffix(s: String, suffix: String): String {
     return s;
 }
 
+/// First unit of `fill`, or space when `fill` is empty.
+/// Parameters:
+/// - `fill`: pad text.
+/// Returns: one-character string.
+/// Throws: none
+/// Platform: native hosts and the browser
 fn pad_unit(fill: String): String {
     if (is_empty(fill)) {
         return " ";
@@ -169,6 +341,15 @@ fn pad_unit(fill: String): String {
     return fill;
 }
 
+/// Pad `s` on the left to `width` with `pad_unit(fill)`.
+/// Parameters:
+/// - `s`: string.
+/// - `width`: target UTF-16 length.
+/// - `fill`: pad text.
+/// Returns: String
+/// Throws: none
+/// Platform: native hosts and the browser
+/// Example: `str.pad_left("7", 3, "0")` is `"007"`.
 fn pad_left(s: String, width: Int, fill: String): String {
     var out = s;
     var unit = pad_unit(fill);
@@ -178,6 +359,14 @@ fn pad_left(s: String, width: Int, fill: String): String {
     return out;
 }
 
+/// Pad `s` on the right to `width` with `pad_unit(fill)`.
+/// Parameters:
+/// - `s`: string.
+/// - `width`: target UTF-16 length.
+/// - `fill`: pad text.
+/// Returns: String
+/// Throws: none
+/// Platform: native hosts and the browser
 fn pad_right(s: String, width: Int, fill: String): String {
     var out = s;
     var unit = pad_unit(fill);
@@ -187,24 +376,54 @@ fn pad_right(s: String, width: Int, fill: String): String {
     return out;
 }
 
+/// UTF-8 bytes of `s` as `Array[Int]` in `0 .. 255`.
+/// Parameters:
+/// - `s`: string.
+/// Returns: `Array[Int]`
+/// Throws: none
+/// Platform: native hosts and the browser
 fn bytes(s: String): Array[Int] {
     return __str.bytes(s);
 }
 
+/// UTF-8 string from bytes.
+/// Parameters:
+/// - `raw`: `Array[Int]` bytes.
+/// Returns: String
+/// Throws: a value outside `0 .. 255`, a NUL byte, or invalid UTF-8
+/// Platform: native hosts and the browser
 fn utf8(raw: Array[Int]) throws: String {
     return try __str.utf8(raw);
 }
 
+/// Internal helper: lowercase hex digit for `n` in `0 .. 15`.
+/// Parameters:
+/// - `n`: nibble.
+/// Returns: one hex character.
+/// Throws: none
+/// Platform: native hosts and the browser
 fn hex_digit(n: Int): String {
     return slice("0123456789abcdef", n, n + 1);
 }
 
+/// Internal helper: value of a hex digit, or `-1`.
+/// Parameters:
+/// - `ch`: one character.
+/// Returns: Int
+/// Throws: none
+/// Platform: native hosts and the browser
 fn hex_value(ch: String): Int {
     var lower_ch = lower(ch);
     var at = find("0123456789abcdef", lower_ch);
     return at;
 }
 
+/// Internal helper: value of a hex digit byte, or `-1`.
+/// Parameters:
+/// - `b`: byte.
+/// Returns: Int
+/// Throws: none
+/// Platform: native hosts and the browser
 fn hex_value_byte(b: Int): Int {
     if (b >= 48 && b <= 57) {
         return b - 48;
@@ -218,12 +437,25 @@ fn hex_value_byte(b: Int): Int {
     return -1;
 }
 
+/// Internal helper: throw when `b` is outside `0 .. 255`.
+/// Parameters:
+/// - `label`: error prefix.
+/// - `b`: candidate byte.
+/// Returns: nothing
+/// Throws: `label + " byte out of range"`
+/// Platform: native hosts and the browser
 fn require_byte(label: String, b: Int) throws {
     if (b < 0 || b > 255) {
         throw label + " byte out of range";
     }
 }
 
+/// Lowercase hex encoding of bytes.
+/// Parameters:
+/// - `raw`: `Array[Int]` bytes.
+/// Returns: hex string.
+/// Throws: byte out of range
+/// Platform: native hosts and the browser
 fn hex_encode_bytes(raw: Array[Int]) throws: String {
     var out = "";
     for b in raw {
@@ -233,10 +465,22 @@ fn hex_encode_bytes(raw: Array[Int]) throws: String {
     return out;
 }
 
+/// Lowercase hex encoding of the UTF-8 bytes of `s`.
+/// Parameters:
+/// - `s`: string.
+/// Returns: hex string.
+/// Throws: byte out of range
+/// Platform: native hosts and the browser
 fn hex_encode(s: String) throws: String {
     return try hex_encode_bytes(bytes(s));
 }
 
+/// Decode hex into bytes.
+/// Parameters:
+/// - `s`: hex text.
+/// Returns: `Array[Int]`
+/// Throws: `str.hex_decode invalid hex` on odd length or a non-hex digit
+/// Platform: native hosts and the browser
 fn hex_decode_bytes(s: String) throws: Array[Int] {
     var n = length(s);
     if (n % 2 != 0) {
@@ -256,10 +500,22 @@ fn hex_decode_bytes(s: String) throws: Array[Int] {
     return out;
 }
 
+/// Decode hex into a UTF-8 string.
+/// Parameters:
+/// - `s`: hex text.
+/// Returns: String
+/// Throws: `str.hex_decode invalid hex`, or invalid UTF-8
+/// Platform: native hosts and the browser
 fn hex_decode(s: String) throws: String {
     return try utf8(try hex_decode_bytes(s));
 }
 
+/// Internal helper: standard or URL-safe Base64 alphabet.
+/// Parameters:
+/// - `url`: true for `-` and `_`.
+/// Returns: alphabet string.
+/// Throws: none
+/// Platform: native hosts and the browser
 fn base64_alphabet(url: Bool): String {
     if (url) {
         return "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -267,6 +523,13 @@ fn base64_alphabet(url: Bool): String {
     return "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 }
 
+/// Internal helper: Base64-encode bytes with the chosen alphabet.
+/// Parameters:
+/// - `raw`: bytes.
+/// - `url`: URL-safe alphabet when true.
+/// Returns: Base64 text with padding.
+/// Throws: byte out of range
+/// Platform: native hosts and the browser
 fn base64_encode_bytes_with(raw: Array[Int], url: Bool) throws: String {
     var alphabet = base64_alphabet(url);
     var out = "";
@@ -305,22 +568,53 @@ fn base64_encode_bytes_with(raw: Array[Int], url: Bool) throws: String {
     return out;
 }
 
+/// Standard Base64 with padding.
+/// Parameters:
+/// - `raw`: `Array[Int]` bytes.
+/// Returns: Base64 text.
+/// Throws: byte out of range
+/// Platform: native hosts and the browser
 fn base64_encode_bytes(raw: Array[Int]) throws: String {
     return try base64_encode_bytes_with(raw, false);
 }
 
+/// Standard Base64 of the UTF-8 bytes of `s`.
+/// Parameters:
+/// - `s`: string.
+/// Returns: Base64 text.
+/// Throws: byte out of range
+/// Platform: native hosts and the browser
 fn base64_encode(s: String) throws: String {
     return try base64_encode_bytes(bytes(s));
 }
 
+/// URL-safe Base64 (`-` and `_`) with padding.
+/// Parameters:
+/// - `raw`: bytes.
+/// Returns: Base64 text.
+/// Throws: byte out of range
+/// Platform: native hosts and the browser
 fn base64url_encode_bytes(raw: Array[Int]) throws: String {
     return try base64_encode_bytes_with(raw, true);
 }
 
+/// URL-safe Base64 of the UTF-8 bytes of `s`.
+/// Parameters:
+/// - `s`: string.
+/// Returns: Base64 text.
+/// Throws: byte out of range
+/// Platform: native hosts and the browser
 fn base64url_encode(s: String) throws: String {
     return try base64url_encode_bytes(bytes(s));
 }
 
+/// Internal helper: Base64 digit value, `-2` for `=`, or `-1` when invalid.
+/// Parameters:
+/// - `ch`: character.
+/// - `url`: URL-safe alphabet when true.
+/// Returns: Int
+/// Throws: none
+/// Platform: native hosts and the browser
 fn base64_value(ch: String, url: Bool): Int {
     if (ch == "=") {
         return -2;
@@ -343,6 +637,13 @@ fn base64_value(ch: String, url: Bool): Int {
     return find(base64_alphabet(url), ch);
 }
 
+/// Internal helper: decode Base64 with the chosen alphabet.
+/// Parameters:
+/// - `s`: Base64 text.
+/// - `url`: URL-safe alphabet when true.
+/// Returns: bytes.
+/// Throws: `str.base64_decode invalid base64`
+/// Platform: native hosts and the browser
 fn base64_decode_bytes_with(s: String, url: Bool) throws: Array[Int] {
     var n = length(s);
     if (n == 0) {
@@ -399,22 +700,52 @@ fn base64_decode_bytes_with(s: String, url: Bool) throws: Array[Int] {
     return out;
 }
 
+/// Decode standard Base64 into bytes.
+/// Parameters:
+/// - `s`: Base64 text.
+/// Returns: `Array[Int]`
+/// Throws: `str.base64_decode invalid base64`
+/// Platform: native hosts and the browser
 fn base64_decode_bytes(s: String) throws: Array[Int] {
     return try base64_decode_bytes_with(s, false);
 }
 
+/// Decode standard Base64 into a UTF-8 string.
+/// Parameters:
+/// - `s`: Base64 text.
+/// Returns: String
+/// Throws: invalid Base64 or invalid UTF-8
+/// Platform: native hosts and the browser
 fn base64_decode(s: String) throws: String {
     return try utf8(try base64_decode_bytes(s));
 }
 
+/// Decode URL-safe Base64 into bytes.
+/// Parameters:
+/// - `s`: Base64 text.
+/// Returns: `Array[Int]`
+/// Throws: `str.base64_decode invalid base64`
+/// Platform: native hosts and the browser
 fn base64url_decode_bytes(s: String) throws: Array[Int] {
     return try base64_decode_bytes_with(s, true);
 }
 
+/// Decode URL-safe Base64 into a UTF-8 string.
+/// Parameters:
+/// - `s`: Base64 text.
+/// Returns: String
+/// Throws: invalid Base64 or invalid UTF-8
+/// Platform: native hosts and the browser
 fn base64url_decode(s: String) throws: String {
     return try utf8(try base64url_decode_bytes(s));
 }
 
+/// Internal helper: true for unreserved URL bytes `A-Z a-z 0-9 - _ . ~`.
+/// Parameters:
+/// - `b`: byte.
+/// Returns: Bool
+/// Throws: none
+/// Platform: native hosts and the browser
 fn url_unreserved(b: Int): Bool {
     if (b >= 65 && b <= 90) {
         return true;
@@ -428,6 +759,12 @@ fn url_unreserved(b: Int): Bool {
     return b == 45 || b == 95 || b == 46 || b == 126;
 }
 
+/// Percent-encode bytes. Unreserved characters stay unchanged.
+/// Parameters:
+/// - `raw`: bytes.
+/// Returns: encoded string.
+/// Throws: byte out of range
+/// Platform: native hosts and the browser
 fn url_encode_bytes(raw: Array[Int]) throws: String {
     var out = "";
     for b in raw {
@@ -441,10 +778,22 @@ fn url_encode_bytes(raw: Array[Int]) throws: String {
     return out;
 }
 
+/// Percent-encode the UTF-8 bytes of `s`.
+/// Parameters:
+/// - `s`: string.
+/// Returns: encoded string.
+/// Throws: byte out of range
+/// Platform: native hosts and the browser
 fn url_encode(s: String) throws: String {
     return try url_encode_bytes(bytes(s));
 }
 
+/// Decode percent-encoding into bytes. `+` stays `+`.
+/// Parameters:
+/// - `s`: encoded text.
+/// Returns: `Array[Int]`
+/// Throws: `str.url_decode invalid percent-encoding`
+/// Platform: native hosts and the browser
 fn url_decode_bytes(s: String) throws: Array[Int] {
     var raw = bytes(s);
     var out: Array[Int] = [];
@@ -471,19 +820,44 @@ fn url_decode_bytes(s: String) throws: Array[Int] {
     return out;
 }
 
+/// Decode percent-encoding into a UTF-8 string. `+` stays `+`.
+/// Parameters:
+/// - `s`: encoded text.
+/// Returns: String
+/// Throws: invalid percent-encoding or invalid UTF-8
+/// Platform: native hosts and the browser
 fn url_decode(s: String) throws: String {
     return try utf8(try url_decode_bytes(s));
 }
 
+/// Internal helper: keep the low 32 bits.
+/// Parameters:
+/// - `n`: integer.
+/// Returns: Int
+/// Throws: none
+/// Platform: native hosts and the browser
 fn sha256_u32(n: Int): Int {
     return n & 4294967295;
 }
 
+/// Internal helper: 32-bit rotate right.
+/// Parameters:
+/// - `x`: word.
+/// - `n`: bit count.
+/// Returns: Int
+/// Throws: none
+/// Platform: native hosts and the browser
 fn sha256_rotr(x: Int, n: Int): Int {
     var v = sha256_u32(x);
     return sha256_u32(v >> n | v << 32 - n);
 }
 
+/// Internal helper: SHA-256 round constant `i`.
+/// Parameters:
+/// - `i`: round index `0 .. 63`.
+/// Returns: Int
+/// Throws: none
+/// Platform: native hosts and the browser
 fn sha256_k(i: Int): Int {
     if (i == 0) {
         return 1116352408;
@@ -677,6 +1051,12 @@ fn sha256_k(i: Int): Int {
     return 3329325298;
 }
 
+/// Internal helper: 8 lowercase hex digits of a 32-bit word.
+/// Parameters:
+/// - `n`: word.
+/// Returns: String
+/// Throws: none
+/// Platform: native hosts and the browser
 fn sha256_hex_word(n: Int): String {
     var v = sha256_u32(n);
     var out = "";
@@ -688,6 +1068,12 @@ fn sha256_hex_word(n: Int): String {
     return out;
 }
 
+/// SHA-256 checksum of bytes as lowercase hex.
+/// Parameters:
+/// - `raw`: `Array[Int]` bytes.
+/// Returns: 64 hex digits.
+/// Throws: byte out of range
+/// Platform: native hosts and the browser
 fn sha256_bytes(raw: Array[Int]) throws: String {
     var msg: Array[Int] = [];
     for b in raw {
@@ -767,6 +1153,13 @@ fn sha256_bytes(raw: Array[Int]) throws: String {
     return sha256_hex_word(h0) + sha256_hex_word(h1) + sha256_hex_word(h2) + sha256_hex_word(h3) + sha256_hex_word(h4) + sha256_hex_word(h5) + sha256_hex_word(h6) + sha256_hex_word(h7);
 }
 
+/// SHA-256 checksum of the UTF-8 bytes of `s` as lowercase hex.
+/// Parameters:
+/// - `s`: string.
+/// Returns: 64 hex digits.
+/// Throws: byte out of range
+/// Platform: native hosts and the browser
+/// Example: `try str.sha256("abc")`
 fn sha256(s: String) throws: String {
     return try sha256_bytes(bytes(s));
 }

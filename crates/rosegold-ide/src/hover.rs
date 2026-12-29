@@ -60,6 +60,18 @@ pub fn at(source: &str, path: &str, offset: usize) -> Option<Info> {
     if let Some(info) = from_program(&program, &ident, source, offset) {
         return Some(info);
     }
+    if !ident.qualifier.is_empty() {
+        if let Some(doc) = map_method_doc(&ident.name) {
+            return Some(info(
+                &ident,
+                "function",
+                &format!("{}.{}", ident.qualifier, ident.name),
+                doc,
+                false,
+                "",
+            ));
+        }
+    }
     if ident.qualifier.is_empty() {
         let exported = from_bind_exported(&program, &ident.name);
         let bind_crate = from_bind_crate(&program, &ident.name);
@@ -204,7 +216,53 @@ fn module_member(source: &str, path: &str, ident: &Ident) -> Info {
             break;
         }
     }
-    info(ident, &kind, &signature, "", false, &ident.qualifier)
+    let doc = host_member_doc(&ident.qualifier, &ident.name);
+    info(ident, &kind, &signature, doc, false, &ident.qualifier)
+}
+
+fn map_method_doc(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "keys" => {
+            "Map keys as `Array[String]`, in insertion order.\nReturns: the key list.\nThrows: none.\nPlatform: native hosts and the browser.\nExample: `{\"a\": 1}.keys()` is `[\"a\"]`."
+        }
+        "values" => {
+            "Map values as an array, in the same order as `keys()`.\nReturns: `Array` of the stored values. Homogeneous maps keep the value type when the checker can see it.\nThrows: none.\nPlatform: native hosts and the browser.\nExample: `{\"a\": 1, \"b\": 2}.values()` is `[1, 2]`."
+        }
+        "has" => {
+            "True when the Map contains `key`.\nParameters:\n- `key`: String key.\nReturns: Bool.\nThrows: none.\nPlatform: native hosts and the browser."
+        }
+        "insert" => {
+            "Store `value` under `key`, replacing any previous value.\nParameters:\n- `key`: String key.\n- `value`: value to store.\nReturns: nothing.\nThrows: none.\nPlatform: native hosts and the browser."
+        }
+        "remove" => {
+            "Remove `key` from the Map when it is present.\nParameters:\n- `key`: String key.\nReturns: the removed value when the host provides it.\nThrows: none.\nPlatform: native hosts and the browser."
+        }
+        _ => return None,
+    })
+}
+
+fn host_member_doc(module: &str, name: &str) -> &'static str {
+    match (module, name) {
+        ("process", "argv") => {
+            "Process argument `i` as a String.\nParameters:\n- `i`: argument index. `0` is the script path.\nReturns: the argument text.\nThrows: none from this lookup; an out-of-range index is a runtime error.\nPlatform: native hosts. `rg web` has no process argv beyond the bundled script."
+        }
+        ("process", "argc") => {
+            "Number of process arguments.\nReturns: argc, including the script path.\nThrows: none.\nPlatform: native hosts and the browser bundle."
+        }
+        ("process", "env") => {
+            "Environment value for `name`, or `null` when the name is missing.\nParameters:\n- `name`: environment variable name.\nReturns: the value as a String, or `null`.\nThrows: none.\nPlatform: native hosts. Does not change the process environment. `rg web` has an empty environment."
+        }
+        ("process", "has_env") => {
+            "True when environment variable `name` is set, including when the value is empty.\nParameters:\n- `name`: environment variable name.\nReturns: Bool.\nThrows: none.\nPlatform: native hosts. `rg web` reports missing names as false."
+        }
+        ("process", "run") => {
+            "Start `program` with argument array `args` and wait for it to finish. Does not invoke a shell.\nParameters:\n- `program`: executable path or name.\n- `args`: `Array[String]` child arguments after `program`.\nReturns: a Map with `code`, `stdout`, and `stderr`. A non-zero exit is returned in `code`; it is not thrown.\nThrows: `cannot run '...'` when the program is missing. Windows batch files reject newlines and some metacharacters.\nPlatform: native hosts only. These calls are not limited to the `io` working-directory sandbox. `rg web` throws `process.run is not available in the browser`.\nExample: `try process.run(\"echo\", [\"hi\"])`."
+        }
+        ("process", "run_opts") => {
+            "Same as `process.run`, with optional `cwd`, `env`, and `stdin` in `opts`.\nParameters:\n- `program`: executable path or name.\n- `args`: `Array[String]` child arguments.\n- `opts`: Map. `cwd` is a String, `env` is a Map of string values overlaid on the current environment, `stdin` is a String. Missing keys keep the current directory, environment, and empty stdin.\nReturns: a Map with `code`, `stdout`, and `stderr`.\nThrows: same as `run`.\nPlatform: native hosts only. Not limited to the `io` sandbox. `rg web` throws `process.run is not available in the browser`."
+        }
+        _ => "",
+    }
 }
 
 fn crate_info(source: &str, path: &str, ident: &Ident, offset: usize) -> Option<Info> {
@@ -263,19 +321,40 @@ fn crate_module(ident: &Ident, name: &str, from_file: &str) -> Option<Info> {
     if files.is_empty() {
         return None;
     }
-    let doc = if crate_dir(name, from_file).is_some() {
+    let fallback = if crate_dir(name, from_file).is_some() {
         "stdlib"
     } else {
         "project module"
     };
+    let doc = crate_module_doc(name, from_file).unwrap_or_else(|| fallback.to_string());
     Some(info(
         ident,
         "module",
         &format!("module {name}"),
-        doc,
+        &doc,
         false,
         name,
     ))
+}
+
+fn crate_module_doc(name: &str, from_file: &str) -> Option<String> {
+    let files = files_for_crate(name, from_file);
+    let preferred = files
+        .iter()
+        .find(|file| {
+            file.file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n == "lib.rg")
+                .unwrap_or(false)
+        })
+        .or_else(|| files.first())?;
+    let src = crate::buffers::read_text(&preferred.display().to_string())?;
+    let doc = file_docs(&src);
+    if doc.is_empty() {
+        None
+    } else {
+        Some(doc)
+    }
 }
 
 fn name_in_crate(crate_name: &str, name: &str, from_file: &str, at: &Ident) -> Option<Info> {
@@ -433,7 +512,19 @@ fn from_program(program: &Program, ident: &Ident, source: &str, offset: usize) -
                     } else {
                         field.ty.as_str()
                     };
-                    self.hit = Some(info(self.ident, "field", ty, "", false, ""));
+                    self.hit = Some(info(
+                        self.ident,
+                        "field",
+                        ty,
+                        &docs_above(self.source, field.span.line),
+                        false,
+                        "",
+                    ));
+                }
+            }
+            for constant in &class.consts {
+                if constant.name == self.ident.name && self.hit.is_none() {
+                    self.hit = Some(const_info(self.ident, constant, self.source));
                 }
             }
         }
@@ -454,6 +545,29 @@ fn from_program(program: &Program, ident: &Ident, source: &str, offset: usize) -
                     self.hit = Some(fn_info(self.ident, method, self.source));
                 }
             }
+            if let Some(index) = st.fields.iter().position(|name| name == &self.ident.name) {
+                if self.hit.is_none() {
+                    let ty = st
+                        .field_types
+                        .get(index)
+                        .map(|s| s.as_str())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("field");
+                    self.hit = Some(info(
+                        self.ident,
+                        "field",
+                        ty,
+                        &docs_from_comments(
+                            st.field_leading_comments
+                                .get(index)
+                                .map(|c| c.as_slice())
+                                .unwrap_or(&[]),
+                        ),
+                        false,
+                        "",
+                    ));
+                }
+            }
         }
         fn on_trait(&mut self, t: &TraitDecl) {
             if t.name == self.ident.name && self.hit.is_none() {
@@ -466,6 +580,11 @@ fn from_program(program: &Program, ident: &Ident, source: &str, offset: usize) -
                     "",
                 ));
             }
+            for method in &t.methods {
+                if method.name == self.ident.name && self.hit.is_none() {
+                    self.hit = Some(trait_method_info(self.ident, method, self.source));
+                }
+            }
         }
         fn on_enum(&mut self, e: &EnumDecl) {
             if e.name == self.ident.name && self.hit.is_none() {
@@ -477,6 +596,18 @@ fn from_program(program: &Program, ident: &Ident, source: &str, offset: usize) -
                     false,
                     "",
                 ));
+            }
+            for variant in &e.variants {
+                if variant.name == self.ident.name && self.hit.is_none() {
+                    self.hit = Some(info(
+                        self.ident,
+                        "variant",
+                        &format!("{}.{}", e.name, variant.name),
+                        &docs_from_comments(&variant.leading_comments),
+                        false,
+                        "",
+                    ));
+                }
             }
         }
         fn on_signal(&mut self, s: &SignalDecl) {
@@ -510,6 +641,14 @@ fn from_program(program: &Program, ident: &Ident, source: &str, offset: usize) -
         hit: None,
     };
     walk::walk_program(program, &mut find);
+    if find.hit.is_none() {
+        for constant in &program.consts {
+            if constant.name == ident.name {
+                find.hit = Some(const_info(ident, constant, source));
+                break;
+            }
+        }
+    }
     find.hit
 }
 
@@ -553,7 +692,19 @@ fn type_member(program: &Program, ident: &Ident, source: &str, line: u32) -> Opt
                     } else {
                         field.ty.as_str()
                     };
-                    self.hit = Some(info(self.ident, "field", ty, "", false, ""));
+                    self.hit = Some(info(
+                        self.ident,
+                        "field",
+                        ty,
+                        &docs_above(self.source, field.span.line),
+                        false,
+                        "",
+                    ));
+                }
+            }
+            for constant in &class.consts {
+                if constant.name == self.ident.name && self.hit.is_none() {
+                    self.hit = Some(const_info(self.ident, constant, self.source));
                 }
             }
         }
@@ -564,6 +715,46 @@ fn type_member(program: &Program, ident: &Ident, source: &str, line: u32) -> Opt
             for method in &st.methods {
                 if method.name == self.ident.name {
                     self.hit = Some(fn_info(self.ident, method, self.source));
+                }
+            }
+            if let Some(index) = st.fields.iter().position(|name| name == &self.ident.name) {
+                if self.hit.is_none() {
+                    let ty = st
+                        .field_types
+                        .get(index)
+                        .map(|s| s.as_str())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("field");
+                    self.hit = Some(info(
+                        self.ident,
+                        "field",
+                        ty,
+                        &docs_from_comments(
+                            st.field_leading_comments
+                                .get(index)
+                                .map(|c| c.as_slice())
+                                .unwrap_or(&[]),
+                        ),
+                        false,
+                        "",
+                    ));
+                }
+            }
+        }
+        fn on_enum(&mut self, e: &EnumDecl) {
+            if e.name != self.head {
+                return;
+            }
+            for variant in &e.variants {
+                if variant.name == self.ident.name && self.hit.is_none() {
+                    self.hit = Some(info(
+                        self.ident,
+                        "variant",
+                        &format!("{}.{}", e.name, variant.name),
+                        &docs_from_comments(&variant.leading_comments),
+                        false,
+                        "",
+                    ));
                 }
             }
         }
@@ -669,6 +860,56 @@ fn local_stmts(stmts: &[Stmt], ident: &Ident, line: u32) -> Option<Info> {
     found
 }
 
+fn const_info(ident: &Ident, constant: &ConstDecl, source: &str) -> Info {
+    let mut sig = format!("const {}", constant.name);
+    if !constant.type_name.is_empty() {
+        sig.push_str(": ");
+        sig.push_str(&constant.type_name);
+    }
+    info(
+        ident,
+        "const",
+        &sig,
+        &docs_above(source, constant.span.line),
+        false,
+        "",
+    )
+}
+
+fn trait_method_info(ident: &Ident, method: &TraitMethod, source: &str) -> Info {
+    let mut sig = format!("fn {}(", method.name);
+    let mut first = true;
+    for (i, name) in method.params.iter().enumerate() {
+        if name == "self" {
+            continue;
+        }
+        if !first {
+            sig.push_str(", ");
+        }
+        first = false;
+        sig.push_str(name);
+        if let Some(ty) = method.param_types.get(i) {
+            if !ty.is_empty() {
+                sig.push_str(": ");
+                sig.push_str(ty);
+            }
+        }
+    }
+    sig.push(')');
+    if !method.return_type.is_empty() {
+        sig.push_str(": ");
+        sig.push_str(&method.return_type);
+    }
+    info(
+        ident,
+        "function",
+        &sig,
+        &docs_above(source, method.span.line),
+        false,
+        "",
+    )
+}
+
 fn fn_info(ident: &Ident, func: &FnDecl, source: &str) -> Info {
     let mut sig = String::new();
     if func.is_constexpr {
@@ -737,33 +978,45 @@ fn info(
 }
 
 pub fn docs_above(source: &str, line1: u32) -> String {
-    let tokens = idents::tokens_of(source);
-    let mut i = 0usize;
-    while i < tokens.len() && tokens[i].kind != Tok::Eof {
-        let t = &tokens[i];
-        if t.line() >= line1 && t.kind != Tok::LineComment && t.kind != Tok::BlockComment {
+    if line1 <= 1 {
+        return String::new();
+    }
+    let lines: Vec<&str> = source.split('\n').collect();
+    let mut i = (line1 as usize).saturating_sub(2);
+    let mut docs = Vec::new();
+    let mut in_block = false;
+    loop {
+        if i >= lines.len() {
             break;
         }
-        i += 1;
-    }
-    let mut docs = Vec::new();
-    let mut j = i as isize - 1;
-    while j >= 0 {
-        let t = &tokens[j as usize];
-        if t.kind == Tok::LineComment || t.kind == Tok::BlockComment {
-            let text = strip_comment(t);
+        let raw = lines[i];
+        let trimmed = ascii_trim(raw);
+        if trimmed.is_empty() && !in_block {
+            break;
+        }
+        if in_block || is_comment_line(trimmed) || trimmed.ends_with("#/") {
+            // Walking upward, `#/` is the end of a block comment.
+            if !in_block && (trimmed == "#/" || trimmed.ends_with("#/")) {
+                in_block = true;
+            }
+            let text = strip_comment_line(trimmed, in_block);
+            if trimmed.starts_with("/#") {
+                in_block = false;
+            }
             if !text.is_empty() {
                 docs.insert(0, text);
             }
-            j -= 1;
+            if i == 0 {
+                break;
+            }
+            i -= 1;
             continue;
         }
-        if t.kind == Tok::Identifier && j > 0 && tokens[j as usize - 1].kind == Tok::At {
-            j -= 2;
-            continue;
-        }
-        if t.kind == Tok::At {
-            j -= 1;
+        if trimmed.starts_with('@') {
+            if i == 0 {
+                break;
+            }
+            i -= 1;
             continue;
         }
         break;
@@ -771,9 +1024,74 @@ pub fn docs_above(source: &str, line1: u32) -> String {
     docs.join("\n")
 }
 
-fn strip_comment(t: &Token) -> String {
-    let mut s = t.text.clone();
-    if t.kind == Tok::BlockComment {
+/// Leading comments at the top of a crate file, stopped by a blank line.
+pub fn file_docs(source: &str) -> String {
+    let mut docs = Vec::new();
+    let mut in_block = false;
+    for raw in source.split('\n') {
+        let trimmed = ascii_trim(raw);
+        if trimmed.is_empty() && !in_block {
+            if docs.is_empty() {
+                continue;
+            }
+            break;
+        }
+        if in_block || is_comment_line(trimmed) || trimmed.ends_with("#/") {
+            let text = strip_comment_line(trimmed, in_block);
+            if trimmed.starts_with("/#") {
+                in_block = true;
+            } else if trimmed.ends_with("#/") || trimmed == "#/" {
+                in_block = false;
+            }
+            if !text.is_empty() {
+                docs.push(text);
+            }
+            continue;
+        }
+        break;
+    }
+    docs.join("\n")
+}
+
+fn is_comment_line(trimmed: &str) -> bool {
+    trimmed.starts_with("//") || trimmed.starts_with('#') || trimmed.starts_with("/#")
+}
+
+fn docs_from_comments(comments: &[String]) -> String {
+    let mut docs = Vec::new();
+    for comment in comments {
+        if comment.is_empty() {
+            continue;
+        }
+        let text = strip_comment_text(comment);
+        if !text.is_empty() {
+            docs.push(text);
+        }
+    }
+    docs.join("\n")
+}
+
+fn strip_comment_line(trimmed: &str, in_block: bool) -> String {
+    if in_block {
+        if trimmed == "#/" || (trimmed.starts_with("/#") && trimmed.ends_with("#/")) {
+            return String::new();
+        }
+        if trimmed.starts_with("/#") {
+            let rest = trimmed.strip_prefix("/#").unwrap_or(trimmed);
+            let rest = rest.strip_suffix("#/").unwrap_or(rest);
+            return ascii_trim(rest).to_string();
+        }
+        if let Some(rest) = trimmed.strip_suffix("#/") {
+            return ascii_trim(rest).to_string();
+        }
+        return trimmed.to_string();
+    }
+    strip_comment_text(trimmed)
+}
+
+fn strip_comment_text(text: &str) -> String {
+    let mut s = text.to_string();
+    if s.starts_with("/#") {
         if let Some(rest) = s.strip_prefix("/#") {
             s = rest.to_string();
         }

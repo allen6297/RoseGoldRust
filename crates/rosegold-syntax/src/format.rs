@@ -276,6 +276,10 @@ impl Printer {
             return;
         }
         for c in comments {
+            if c.is_empty() {
+                self.line();
+                continue;
+            }
             self.pad();
             self.write(c);
             self.write("\n");

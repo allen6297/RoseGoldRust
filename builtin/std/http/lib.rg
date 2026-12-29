@@ -1,22 +1,66 @@
+/// HTTP client for `http` and `https` URLs.
+/// `get` is `request("GET", url)`. Status codes in `400`–`599` are returned on `Response`; they do not throw.
+/// HTTP calls leave the `io` working-directory sandbox. Native hosts verify TLS by default. The client follows up to 8 redirects and rejects responses larger than 32 MiB.
+/// Throws: none
+/// Platform: native HTTP/HTTPS client, or synchronous XMLHttpRequest in the browser. CORS applies in the browser; open the bundle with `rg web --serve`
+/// Example: `try http.get("https://example.com/")`
 import str;
 import url;
 from url import Url;
 
+/// HTTP response.
+/// Throws: none
+/// Platform: native HTTP/HTTPS client, or synchronous XMLHttpRequest in the browser. CORS applies in the browser; open the bundle with `rg web --serve`
 data Response {
+    /// Status code.
+    /// Throws: none
+    /// Platform: native HTTP/HTTPS client, or synchronous XMLHttpRequest in the browser. CORS applies in the browser; open the bundle with `rg web --serve`
     status: Int;
+    /// Response headers. Names are lowercase.
+    /// Throws: none
+    /// Platform: native HTTP/HTTPS client, or synchronous XMLHttpRequest in the browser. CORS applies in the browser; open the bundle with `rg web --serve`
     headers: Map;
+    /// Body decoded as text.
+    /// Throws: none
+    /// Platform: native HTTP/HTTPS client, or synchronous XMLHttpRequest in the browser. CORS applies in the browser; open the bundle with `rg web --serve`
     body: String;
+    /// Raw body bytes as `Array[Int]`.
+    /// Throws: none
+    /// Platform: native HTTP/HTTPS client, or synchronous XMLHttpRequest in the browser. CORS applies in the browser; open the bundle with `rg web --serve`
     bytes: Array[Int];
 }
 
+/// GET `url` and return a Response.
+/// Parameters:
+/// - `target`: `http` or `https` URL.
+/// Returns: Response
+/// Throws: network failures, timeouts, bad URLs, and TLS verification failures. `http.get invalid URL` for a bad URL.
+/// Platform: native HTTP/HTTPS client, or synchronous XMLHttpRequest in the browser. CORS applies in the browser; open the bundle with `rg web --serve`
 fn get(target: String) throws: Response {
     return try request_labeled("GET", target, {}, "http.get");
 }
 
+/// Send `method` to `url`.
+/// Parameters:
+/// - `method`: HTTP method. Letters only; stored uppercase.
+/// - `target`: `http` or `https` URL.
+/// - `opts`: Map, default `{}`. Keys: `headers` (Map of String to String), `body` (String or `Array[Int]`), `timeout` in milliseconds (default `30000`).
+/// Returns: Response
+/// Throws: unknown option, invalid method, invalid header, invalid URL, unsupported scheme, or transport errors
+/// Platform: native HTTP/HTTPS client, or synchronous XMLHttpRequest in the browser. CORS applies in the browser; open the bundle with `rg web --serve`
 fn request(method: String, target: String, opts: Map = {}) throws: Response {
     return try request_labeled(method, target, opts, "http.request");
 }
 
+/// Internal helper: validate and send a request, using `label` in error prefixes.
+/// Parameters:
+/// - `method`: HTTP method.
+/// - `target`: URL.
+/// - `opts`: options map.
+/// - `label`: error prefix such as `http.get`.
+/// Returns: Response
+/// Throws: validation or transport errors
+/// Platform: native HTTP/HTTPS client, or synchronous XMLHttpRequest in the browser. CORS applies in the browser; open the bundle with `rg web --serve`
 fn request_labeled(method: String, target: String, opts: Map, label: String) throws: Response {
     var verb = try checked_method(method, label);
     var built = try checked_url(target, label);
@@ -42,6 +86,13 @@ fn request_labeled(method: String, target: String, opts: Map, label: String) thr
     return Response { status: raw["status"], headers: raw["headers"], body: raw["body"], bytes: raw["bytes"] };
 }
 
+/// Internal helper: uppercase and validate an HTTP method.
+/// Parameters:
+/// - `method`: method text.
+/// - `label`: error prefix.
+/// Returns: uppercase method.
+/// Throws: `label + " invalid method"`
+/// Platform: native HTTP/HTTPS client, or synchronous XMLHttpRequest in the browser. CORS applies in the browser; open the bundle with `rg web --serve`
 fn checked_method(method: String, label: String) throws: String {
     if (str.is_empty(method)) {
         throw label + " invalid method";
@@ -59,10 +110,23 @@ fn checked_method(method: String, label: String) throws: String {
     return verb;
 }
 
+/// Internal helper: true when `s` contains CR or LF.
+/// Parameters:
+/// - `s`: text.
+/// Returns: Bool
+/// Throws: none
+/// Platform: native hosts and the browser
 fn has_break(s: String): Bool {
     return str.find(s, "\r") >= 0 || str.find(s, "\n") >= 0;
 }
 
+/// Internal helper: reject empty names, `:`, or CR/LF in names or values.
+/// Parameters:
+/// - `headers`: header map.
+/// - `label`: error prefix.
+/// Returns: nothing
+/// Throws: `label + " invalid header"`
+/// Platform: native HTTP/HTTPS client, or synchronous XMLHttpRequest in the browser. CORS applies in the browser; open the bundle with `rg web --serve`
 fn checked_headers(headers: Map, label: String) throws {
     for name in headers {
         var value = headers[name];
@@ -72,6 +136,12 @@ fn checked_headers(headers: Map, label: String) throws {
     }
 }
 
+/// Internal helper: true when `s` contains CR, LF, space, or tab.
+/// Parameters:
+/// - `s`: text.
+/// Returns: Bool
+/// Throws: none
+/// Platform: native hosts and the browser
 fn has_ctl(s: String): Bool {
     var i = 0;
     var n = str.length(s);
@@ -85,6 +155,13 @@ fn has_ctl(s: String): Bool {
     return false;
 }
 
+/// Internal helper: parse and rebuild an `http` or `https` URL, dropping the fragment.
+/// Parameters:
+/// - `target`: URL.
+/// - `label`: error prefix.
+/// Returns: cleaned URL.
+/// Throws: `label + " invalid URL"` or `label + " unsupported scheme"`
+/// Platform: native HTTP/HTTPS client, or synchronous XMLHttpRequest in the browser. CORS applies in the browser; open the bundle with `rg web --serve`
 fn checked_url(target: String, label: String) throws: String {
     var parsed: Url = Url { scheme: "", userinfo: "", host: "", port: -1, path: "", query: "", fragment: "" };
     if (has_ctl(target)) {

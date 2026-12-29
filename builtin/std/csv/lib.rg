@@ -1,5 +1,16 @@
+/// RFC 4180 CSV parse and stringify. The parser also accepts LF. Default delimiter is `,`.
+/// A custom delimiter must be one character and cannot be `"`, CR, or LF. Writer output uses CRLF.
+/// Throws: none
+/// Platform: native hosts and the browser
+/// Example: `try csv.parse("a,b\r\nc,d\r\n")`
 import str;
 
+/// Internal helper: reject a delimiter that is not one allowed character.
+/// Parameters:
+/// - `delim`: delimiter.
+/// Returns: nothing
+/// Throws: `csv delimiter must be one character`
+/// Platform: native hosts and the browser
 fn require_delim(delim: String) throws {
     if (str.length(delim) != 1) {
         throw "csv delimiter must be one character";
@@ -9,6 +20,13 @@ fn require_delim(delim: String) throws {
     }
 }
 
+/// Internal helper: true when a field must be quoted.
+/// Parameters:
+/// - `field`: cell text.
+/// - `delim`: delimiter.
+/// Returns: Bool
+/// Throws: none
+/// Platform: native hosts and the browser
 fn needs_quote(field: String, delim: String): Bool {
     var i = 0;
     var n = str.length(field);
@@ -22,10 +40,23 @@ fn needs_quote(field: String, delim: String): Bool {
     return false;
 }
 
+/// Internal helper: quote a field and double embedded quotes.
+/// Parameters:
+/// - `field`: cell text.
+/// Returns: quoted field.
+/// Throws: none
+/// Platform: native hosts and the browser
 fn quote_field(field: String): String {
     return "\"" + str.replace(field, "\"", "\"\"") + "\"";
 }
 
+/// Parse CSV into rows of string fields.
+/// Parameters:
+/// - `s`: CSV text.
+/// - `delim`: delimiter, default `","`.
+/// Returns: `Array[Array[String]]`. Empty input is `[]`.
+/// Throws: invalid quoting, unterminated quote, or a bad delimiter
+/// Platform: native hosts and the browser
 fn parse(s: String, delim: String = ",") throws: Array[Array[String]] {
     try require_delim(delim);
     var rows: Array[Array[String]] = [];
@@ -90,6 +121,13 @@ fn parse(s: String, delim: String = ",") throws: Array[Array[String]] {
     return rows;
 }
 
+/// Treat the first row as headers and return one Map per later row.
+/// Parameters:
+/// - `s`: CSV text.
+/// - `delim`: delimiter, default `","`.
+/// Returns: `Array[Map]` of string values. Missing fields become `""`.
+/// Throws: duplicate header, extra field, or parse errors
+/// Platform: native hosts and the browser
 fn parse_maps(s: String, delim: String = ",") throws: Array[Map] {
     var rows = try parse(s, delim);
     var out: Array[Map] = [];
@@ -129,6 +167,13 @@ fn parse_maps(s: String, delim: String = ",") throws: Array[Map] {
     return out;
 }
 
+/// Write rows as CSV with CRLF. Quotes a field when it contains the delimiter, a quote, CR, or LF.
+/// Parameters:
+/// - `rows`: table.
+/// - `delim`: delimiter, default `","`.
+/// Returns: CSV text.
+/// Throws: bad delimiter
+/// Platform: native hosts and the browser
 fn stringify(rows: Array[Array[String]], delim: String = ",") throws: String {
     try require_delim(delim);
     var out = "";
@@ -154,6 +199,14 @@ fn stringify(rows: Array[Array[String]], delim: String = ",") throws: String {
     return out;
 }
 
+/// Write a header row and maps as CSV.
+/// Parameters:
+/// - `rows`: records.
+/// - `headers`: column names.
+/// - `delim`: delimiter, default `","`.
+/// Returns: CSV text.
+/// Throws: bad delimiter
+/// Platform: native hosts and the browser
 fn stringify_maps(rows: Array[Map], headers: Array[String], delim: String = ",") throws: String {
     try require_delim(delim);
     var table: Array[Array[String]] = [];
