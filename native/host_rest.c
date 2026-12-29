@@ -2422,3 +2422,46 @@ static void rg_regex_call(RGValue *dest, const char *name, RGValue *args, int32_
         }
     }
 }
+
+static int64_t g_log_level = 1;
+
+static void rg_log_call(RGValue *dest, const char *name, RGValue *args, int32_t argc) {
+    if (strcmp(name, "level") == 0) {
+        if (argc != 0) {
+            rg_fail("__log.level takes 0 arguments");
+            return;
+        }
+        rg_set_int(dest, g_log_level);
+        return;
+    }
+    if (strcmp(name, "set_level") == 0) {
+        int64_t level;
+        if (argc != 1) {
+            rg_fail("__log.set_level takes 1 argument");
+            return;
+        }
+        level = rg_arg_int(args, 0, argc, "__log.set_level");
+        if (level < 0) {
+            level = 0;
+        } else if (level > 4) {
+            level = 4;
+        }
+        g_log_level = level;
+        rg_set_void(dest);
+        return;
+    }
+    if (strcmp(name, "write") == 0) {
+        const char *text;
+        if (argc != 1) {
+            rg_fail("__log.write takes 1 argument");
+            return;
+        }
+        text = rg_arg_str(args, 0, argc, "__log.write");
+        fputs(text != NULL ? text : "", stderr);
+        fputc('\n', stderr);
+        fflush(stderr);
+        rg_set_void(dest);
+        return;
+    }
+    rg_fail("unknown function __log");
+}

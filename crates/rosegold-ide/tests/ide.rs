@@ -542,6 +542,9 @@ fn main(): Int {
         "json",
         "regex",
         "html",
+        "csv",
+        "url",
+        "log",
         "ui",
         "audio",
         "ConfigAPI",
@@ -885,6 +888,9 @@ fn main(): Int {
         "regex",
         "html",
         "audio",
+        "csv",
+        "url",
+        "log",
         "ConfigAPI",
     ] {
         assert!(has(&labels, name), "{labels:?}");

@@ -1748,6 +1748,7 @@ fn is_host_call(module: &str, name: &str) -> bool {
                 | "sample_rate"
                 | "channels"
         ),
+        "__log" => matches!(name, "level" | "set_level" | "write"),
         "__regex" => matches!(
             name,
             "valid"

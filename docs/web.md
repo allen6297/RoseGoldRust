@@ -77,4 +77,6 @@ The browser has no process environment and no standard input. `process.env` retu
 
 `str` encodings, `str.sha256`, `collections` set helpers, and `math.seed` are pure computation and run in the browser the same way as on the interpreter. After `math.seed(n)`, `math.random` and `math.rand_int` repeat the same sequence as the other backends.
 
+`time` date conversion, `csv`, and `url` are also pure computation on top of `time.now` and run in the browser. `log` writes to stderr on native hosts. The browser has no stderr, so log lines are appended to the page output with `print`.
+
 `rg web` looks for the runtime in this order: `ROSEGOLD_WASM`, `rosegold.wasm` next to `rg`, then `target/wasm32-unknown-unknown/release/rosegold_wasm.wasm`. If none of those exist and this repository is the working tree, it builds the wasm crate.

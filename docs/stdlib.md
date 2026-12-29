@@ -319,6 +319,76 @@ fn main(): Int {
 | `stringify(v)` | Compact JSON |
 | `valid(s)` | True when `parse` would succeed |
 
+## `csv`
+
+CSV follows RFC 4180: comma-separated fields, optional quoting, doubled quotes, embedded commas and newlines, and CRLF records. The parser also accepts LF. The default delimiter is `,`. A custom delimiter must be one character and cannot be `"`, CR, or LF. `parse_maps` treats the first row as headers and returns one `Map` per later row. Missing fields become `""`. Duplicate headers throw. Writer output uses CRLF and quotes a field when it contains the delimiter, a quote, CR, or LF.
+
+```rg
+import csv;
+
+fn main(): Int {
+    var rows = try csv.parse("a,b\r\nc,d\r\n");
+    checks.eq_string(rows[1][0], "c");
+    var maps = try csv.parse_maps("name,age\nAda,36\n");
+    checks.eq_string(maps[0]["name"], "Ada");
+    return 0;
+}
+```
+
+| Name | Role |
+| --- | --- |
+| `parse(s, delim) throws` | Rows of string fields. `delim` defaults to `,` |
+| `parse_maps(s, delim) throws` | Header row plus maps of string values |
+| `stringify(rows, delim) throws` | Write rows as CSV with CRLF |
+| `stringify_maps(rows, headers, delim) throws` | Write a header row and maps |
+
+## `url`
+
+`url` parses absolute URLs. `path` still handles filesystem paths. Components keep their original percent-encoding; `parse_query` decodes keys and values with `str.url_decode`. `+` stays `+`. Duplicate query keys keep the last value. `port` is `-1` when the URL has no port. IPv6 hosts are stored without brackets.
+
+```rg
+import url;
+
+fn main(): Int {
+    var parsed = try url.parse("https://example.com:8443/a?x=1#top");
+    checks.eq_string(parsed.host, "example.com");
+    checks.eq(parsed.port, 8443);
+    checks.eq_string(try url.parse_query(parsed.query)["x"], "1");
+    return 0;
+}
+```
+
+| Name | Role |
+| --- | --- |
+| `data Url` | `scheme`, `userinfo`, `host`, `port`, `path`, `query`, `fragment` |
+| `parse(s) throws` | Parse an absolute URL. Invalid input throws `url.parse invalid URL` or `url.parse invalid port` |
+| `build(u)` | Reconstruct a URL from parts |
+| `valid(s)` | True when `parse` would succeed |
+| `parse_query(q) throws` | Query string to a `Map` of decoded keys and values |
+| `encode_query(pairs) throws` | Encode a `Map` as `key=value` pairs joined by `&` |
+
+## `log`
+
+`log` writes timestamped lines to standard error so program output on standard out stays separate. Each line is `time.iso(time.now())`, a level label, and the message. The default minimum level is `info`, so `debug` is silent until `set_level("debug")`. Levels are `debug`, `info`, `warn`, `error`, and `off`. The browser has no stderr, so `rg web` appends the same lines to the page output.
+
+```rg
+import log;
+
+fn main(): Int {
+    try log.set_level("debug");
+    log.info("ready");
+    return 0;
+}
+```
+
+| Name | Role |
+| --- | --- |
+| `debug(msg)` / `info(msg)` / `warn(msg)` / `error(msg)` | Write a line when the level is enabled |
+| `set_level(name) throws` | Set the minimum level. Unknown names throw `log unknown level` |
+| `level()` | Current minimum level name |
+| `enabled(name) throws` | True when `name` would be written |
+| `format_line(name, msg) throws` | Timestamped line without writing it |
+
 ## `regex`
 
 Invalid patterns: `valid` is false; the other calls throw `invalid regex: ...`. Indexes are UTF-16.
@@ -353,15 +423,26 @@ import time;
 fn main(): Int {
     checks.that(time.now() > 0);
     time.sleep(0);
+    checks.eq_string(time.iso(0), "1970-01-01T00:00:00.000Z");
     return 0;
 }
 ```
+
+Dates use UTC everywhere. Local time zones are not applied. `weekday` is `0` for Sunday through `6` for Saturday. `from_parts` fills omitted clock fields with `0`. `iso` writes RFC 3339 with milliseconds and a trailing `Z`. `parse_iso` accepts a date, optional time, optional fraction, and `Z` or a numeric offset; a missing zone is treated as UTC. Offsets are converted to epoch milliseconds. `format` is a UTC `strftime` subset: `%Y %m %d %H %M %S %f %a %A %b %B %j %w %u %F %T %z %Z %%`.
 
 | Name | Role |
 | --- | --- |
 | `now()` | Milliseconds since the Unix epoch |
 | `sleep(ms)` | Block the current thread. Negative `ms` is treated as `0` |
 | `async delay(ms)` | Awaitable timer |
+| `data Date` | `year`, `month`, `day`, `hour`, `minute`, `second`, `millisecond`, `weekday` |
+| `parts(ms)` | UTC date parts for epoch milliseconds |
+| `from_parts(...) throws` | Epoch milliseconds from date parts. Invalid dates throw `time.from_parts invalid date` |
+| `iso(ms)` | RFC 3339 UTC timestamp |
+| `parse_iso(s) throws` | Parse ISO 8601 / RFC 3339 into epoch milliseconds |
+| `valid_iso(s)` | True when `parse_iso` would succeed |
+| `format(ms, pattern) throws` | Format UTC parts with the `strftime` subset above |
+| `leap_year(year)` | Gregorian leap-year test |
 
 ## `vec`
 

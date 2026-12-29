@@ -257,8 +257,8 @@ fn is_valid_name(name: &str) -> bool {
 fn is_crate_stdlib(name: &str) -> bool {
     matches!(
         name,
-        "std" | "math" | "str" | "io" | "vec" | "time" | "path" | "json" | "regex" | "ui" | "html"
-            | "audio"
+        "std" | "math" | "str" | "io" | "vec" | "time" | "path" | "json" | "regex" | "csv"
+            | "url" | "log" | "html" | "collections" | "ui" | "audio"
     ) || (name.len() > 4 && name.starts_with("std."))
 }
 
