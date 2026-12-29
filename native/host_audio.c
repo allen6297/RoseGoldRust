@@ -17,9 +17,17 @@
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
 #include <windows.h>
-#include <initguid.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
+/* uuid.lib on MSVC does not always export the WASAPI GUIDs. */
+static const GUID rg_CLSID_MMDeviceEnumerator = {
+        0xbcde0395, 0xe52f, 0x467c, {0x8e, 0x3d, 0xc4, 0x57, 0x92, 0x91, 0x69, 0x2e}};
+static const GUID rg_IID_IMMDeviceEnumerator = {
+        0xa95664d2, 0x9614, 0x4f35, {0xa7, 0x46, 0xde, 0x8d, 0xb6, 0x36, 0x17, 0xe6}};
+static const GUID rg_IID_IAudioClient = {
+        0x1cb9ad4c, 0xdbfa, 0x4c32, {0xb1, 0x78, 0xc2, 0xf5, 0x68, 0xa7, 0x03, 0xb2}};
+static const GUID rg_IID_IAudioRenderClient = {
+        0xf294acfc, 0x3146, 0x4483, {0xa7, 0xbf, 0xad, 0xdc, 0xa7, 0xc2, 0x60, 0xe2}};
 #else
 #include <dlfcn.h>
 #include <pthread.h>
@@ -398,7 +406,7 @@ static int rg_audio_wasapi_open(void) {
     if (FAILED(hr) && hr != RPC_E_CHANGED_MODE) {
         return 0;
     }
-    hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &IID_IMMDeviceEnumerator,
+    hr = CoCreateInstance(&rg_CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &rg_IID_IMMDeviceEnumerator,
             (void **) &enumer);
     if (FAILED(hr) || enumer == NULL) {
         return 0;
@@ -408,7 +416,7 @@ static int rg_audio_wasapi_open(void) {
     if (FAILED(hr) || device == NULL) {
         return 0;
     }
-    hr = IMMDevice_Activate(device, &IID_IAudioClient, CLSCTX_ALL, NULL, (void **) &g_client);
+    hr = IMMDevice_Activate(device, &rg_IID_IAudioClient, CLSCTX_ALL, NULL, (void **) &g_client);
     IMMDevice_Release(device);
     if (FAILED(hr) || g_client == NULL) {
         return 0;
@@ -450,7 +458,7 @@ static int rg_audio_wasapi_open(void) {
         g_client = NULL;
         return 0;
     }
-    hr = IAudioClient_GetService(g_client, &IID_IAudioRenderClient, (void **) &g_render);
+    hr = IAudioClient_GetService(g_client, &rg_IID_IAudioRenderClient, (void **) &g_render);
     if (FAILED(hr) || g_render == NULL) {
         IAudioClient_Release(g_client);
         g_client = NULL;
