@@ -29,6 +29,7 @@ const CHILDREN: &[&str] = &[
     "url",
     "log",
     "ui",
+    "audio",
     "GUIAPI",
     "SettingsAPI",
     "ConfigAPI",

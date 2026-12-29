@@ -5461,6 +5461,8 @@ static void rg_path_call(RGValue *dest, const char *name, RGValue *args, int32_t
 
 #include "host_rest.c"
 #include "host_derive.c"
+#define RG_AUDIO_RUNTIME 1
+#include "host_audio.c"
 #define MINIZ_NO_STDIO
 #define MINIZ_NO_ARCHIVE_APIS
 #define MINIZ_NO_TIME
@@ -5534,6 +5536,10 @@ void rg_host_call(RGValue *dest, const char *module, const char *name, RGValue *
     }
     if (strcmp(module, "__ui") == 0) {
         rg_ui_call(dest, name, args, argc);
+        return;
+    }
+    if (strcmp(module, "__audio") == 0) {
+        rg_audio_call(dest, name, args, argc);
         return;
     }
     if (strcmp(module, "checks") == 0) {

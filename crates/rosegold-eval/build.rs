@@ -19,7 +19,40 @@ fn main() {
     fs::write(dir.join("ffi_cb.rs"), generate()).expect("write ffi_cb.rs");
     fs::write(dir.join("ffi_call.rs"), generate_calls()).expect("write ffi_call.rs");
     compile_macos_ui();
+    compile_audio();
     compile_aarch64_sret();
+}
+
+fn compile_audio() {
+    if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") {
+        return;
+    }
+    let manifest = env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+    let native = Path::new(&manifest).join("../../native");
+    let source = native.join("host_audio.c");
+    let header = native.join("host_audio.h");
+    println!("cargo:rerun-if-changed={}", source.display());
+    println!("cargo:rerun-if-changed={}", header.display());
+    cc::Build::new()
+        .file(&source)
+        .include(&native)
+        .flag_if_supported("-Wno-unused-parameter")
+        .compile("rg_audio");
+    match env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("windows") => {
+            println!("cargo:rustc-link-lib=ole32");
+            println!("cargo:rustc-link-lib=uuid");
+        }
+        Ok("macos") => {
+            println!("cargo:rustc-link-lib=framework=AudioToolbox");
+        }
+        Ok("linux") => {
+            println!("cargo:rustc-link-lib=dl");
+            println!("cargo:rustc-link-lib=pthread");
+            println!("cargo:rustc-link-lib=m");
+        }
+        _ => {}
+    }
 }
 
 fn compile_aarch64_sret() {

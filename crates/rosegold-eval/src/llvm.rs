@@ -1733,6 +1733,24 @@ fn is_host_call(module: &str, name: &str) -> bool {
                 | "read_stdin"
         ),
         "__json" => matches!(name, "parse" | "valid" | "stringify"),
+        "__audio" => matches!(
+            name,
+            "backend"
+                | "load"
+                | "load_bytes"
+                | "play"
+                | "stop"
+                | "stop_all"
+                | "set_volume"
+                | "volume"
+                | "wait"
+                | "playing"
+                | "tone"
+                | "unload"
+                | "duration_ms"
+                | "sample_rate"
+                | "channels"
+        ),
         "__compress" => matches!(
             name,
             "gzip" | "gunzip" | "deflate" | "inflate" | "zlib" | "unzlib"
@@ -3392,6 +3410,7 @@ pub fn link_and_run(
             .arg(runtime.display().to_string());
         add_ffi_link_inputs(&mut cmd, &native, checker_uses_ffi(checker));
         add_macos_ui_link(&mut cmd, &native);
+        add_audio_link(&mut cmd);
         if cfg!(windows) {
             cmd.args([
                 "-luser32",
@@ -3467,6 +3486,7 @@ pub fn link_and_run(
     exec_cmd.stderr(Stdio::piped());
     if headless {
         exec_cmd.env("RG_UI_HEADLESS", "1");
+        exec_cmd.env("RG_AUDIO_HEADLESS", "1");
     }
     let exec = exec_cmd.spawn().and_then(|child| child.wait_with_output());
     match exec {
@@ -3593,6 +3613,7 @@ pub fn link_godot(checker: &Checker, output: Option<&Path>, cwd: &Path) -> Nativ
         if !cfg!(windows) {
             cmd.arg("-fPIC");
         }
+        add_audio_link(&mut cmd);
         if cfg!(windows) {
             cmd.args([
                 "-luser32",
@@ -3720,6 +3741,16 @@ fn add_unix_dl(cmd: &mut Command) {
     }
 }
 
+fn add_audio_link(cmd: &mut Command) {
+    if cfg!(windows) {
+        cmd.args(["-lole32", "-luuid"]);
+    } else if cfg!(target_os = "macos") {
+        cmd.args(["-framework", "AudioToolbox"]);
+    } else {
+        cmd.arg("-lpthread");
+    }
+}
+
 fn add_macos_ui_link(cmd: &mut Command, native: &Path) {
     if !cfg!(target_os = "macos") {
         return;
@@ -3788,6 +3819,8 @@ fn godot_stamp(ir: &str, native: &Path, clang: &Path, ffi: bool) -> String {
     for name in [
         "runtime.c",
         "host_ui.c",
+        "host_audio.c",
+        "host_audio.h",
         "host_cocoa.m",
         "host_cocoa.h",
         "host_img.c",
@@ -4417,6 +4450,8 @@ fn link_stamp(ir: &str, test: bool, native: &Path, clang: &Path, ffi: bool) -> S
     for name in [
         "runtime.c",
         "host_ui.c",
+        "host_audio.c",
+        "host_audio.h",
         "host_cocoa.m",
         "host_cocoa.h",
         "host_img.c",
