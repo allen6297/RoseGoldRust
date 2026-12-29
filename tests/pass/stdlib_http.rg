@@ -58,6 +58,23 @@ fn main(): Int {
         var redirected = try http.get(live + "/redirect");
         checks.eq(redirected.status, 200);
         checks.eq_string(redirected.body, "hello");
+        var chunked = try http.get(live + "/chunked");
+        checks.eq(chunked.status, 200);
+        checks.eq_string(chunked.body, "chunk-body");
+        var kept = try http.get(live + "/keepalive");
+        checks.eq(kept.status, 200);
+        checks.eq_string(kept.body, "kept");
+    }
+    var tls_url = process.env("RG_HTTP_TEST_TLS_URL");
+    if (tls_url != null) {
+        caught = "";
+        do {
+            var bad_tls = try http.get(tls_url);
+            checks.eq(bad_tls.status, 0);
+        } catch err {
+            caught = err;
+        }
+        checks.that(str.contains(caught, "TLS") || str.contains(caught, "certificate") || str.contains(caught, "SSL") || str.contains(caught, "secure"));
     }
     return 0;
 }

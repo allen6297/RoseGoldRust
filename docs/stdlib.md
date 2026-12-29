@@ -373,7 +373,9 @@ fn main(): Int {
 
 HTTP calls leave the `io` working-directory sandbox in the same way `process.run` does. A program can contact any host the process can reach.
 
-Native hosts verify TLS certificates by default. The interpreter, bytecode VM, and LLVM runtime share one C client: WinHTTP on Windows, NSURLSession on macOS, and a POSIX HTTP/1.1 client on Linux. Linux HTTPS loads `libssl.so.3` or `libssl.so.1.1` at runtime and uses the system trust store. No extra `-dev` packages are required to build.
+Native hosts verify TLS certificates by default. The interpreter, bytecode VM, and LLVM runtime share one C client: WinHTTP on Windows, NSURLSession on macOS, and a POSIX HTTP/1.1 client on Linux. Linux HTTPS loads `libssl.so.3` or `libssl.so.1.1` at runtime, uses the system trust store, checks the certificate hostname, and sends SNI. A missing `libssl` throws `http: TLS library not found`. An untrusted certificate or a certificate for a different host throws `http: TLS certificate verification failed`. No extra `-dev` packages are required to build.
+
+The client reads `Content-Length` and chunked bodies, follows up to 8 redirects, and rejects responses larger than 32 MiB. After 8 redirects the last 3xx response is returned.
 
 `rg web` cannot await `fetch` because the WebAssembly runtime is synchronous, so the browser path uses synchronous `XMLHttpRequest`. CORS still applies: the page origin must be allowed by the remote server. Open the bundle with `rg web --serve` so the page has an `http://127.0.0.1` origin. A `file://` page is usually blocked. Browsers may ignore timeouts on synchronous XHR. Redirects follow the browser.
 

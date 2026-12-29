@@ -1,10 +1,20 @@
 #include "host_http.h"
 
+#if !defined(_WIN32) && !defined(__APPLE__)
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE 1
+#endif
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+#endif
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define RG_HTTP_MAX_BODY (32u * 1024u * 1024u)
+#define RG_HTTP_MAX_HEADERS 65536u
 #define RG_HTTP_MAX_REDIRECTS 8
 
 static char *rg_http_strdup(const char *s) {
@@ -407,6 +417,7 @@ typedef void *(*rg_ssl_new_fn)(void *);
 typedef int (*rg_ssl_set_fd_fn)(void *, int);
 typedef long (*rg_ssl_ctrl_fn)(void *, int, long, void *);
 typedef int (*rg_ssl_set1_host_fn)(void *, const char *);
+typedef int (*rg_ssl_set1_ipasc_fn)(void *, const char *);
 typedef int (*rg_ssl_connect_fn)(void *);
 typedef int (*rg_ssl_read_fn)(void *, void *, int);
 typedef int (*rg_ssl_write_fn)(void *, const void *, int);
@@ -426,6 +437,7 @@ static rg_ssl_new_fn p_SSL_new;
 static rg_ssl_set_fd_fn p_SSL_set_fd;
 static rg_ssl_ctrl_fn p_SSL_ctrl;
 static rg_ssl_set1_host_fn p_SSL_set1_host;
+static rg_ssl_set1_ipasc_fn p_SSL_set1_ipasc;
 static rg_ssl_connect_fn p_SSL_connect;
 static rg_ssl_read_fn p_SSL_read;
 static rg_ssl_write_fn p_SSL_write;
@@ -462,6 +474,7 @@ static int rg_http_load_tls(void) {
     p_SSL_set_fd = (rg_ssl_set_fd_fn) dlsym(g_libssl, "SSL_set_fd");
     p_SSL_ctrl = (rg_ssl_ctrl_fn) dlsym(g_libssl, "SSL_ctrl");
     p_SSL_set1_host = (rg_ssl_set1_host_fn) dlsym(g_libssl, "SSL_set1_host");
+    p_SSL_set1_ipasc = (rg_ssl_set1_ipasc_fn) dlsym(g_libssl, "SSL_set1_ipasc");
     p_SSL_connect = (rg_ssl_connect_fn) dlsym(g_libssl, "SSL_connect");
     p_SSL_read = (rg_ssl_read_fn) dlsym(g_libssl, "SSL_read");
     p_SSL_write = (rg_ssl_write_fn) dlsym(g_libssl, "SSL_write");
@@ -470,8 +483,8 @@ static int rg_http_load_tls(void) {
     p_SSL_free = (rg_ssl_free_fn) dlsym(g_libssl, "SSL_free");
     p_SSL_get_error = (rg_ssl_get_error_fn) dlsym(g_libssl, "SSL_get_error");
     return p_TLS_client_method && p_SSL_CTX_new && p_SSL_CTX_set_default_verify_paths && p_SSL_CTX_set_verify
-            && p_SSL_CTX_free && p_SSL_new && p_SSL_set_fd && p_SSL_ctrl && p_SSL_connect && p_SSL_read
-            && p_SSL_write && p_SSL_get_verify_result && p_SSL_free;
+            && p_SSL_CTX_free && p_SSL_new && p_SSL_set_fd && p_SSL_ctrl && p_SSL_set1_host && p_SSL_connect
+            && p_SSL_read && p_SSL_write && p_SSL_get_verify_result && p_SSL_free;
 }
 
 static int rg_http_parse_url(const char *url, RGHttpUrl *out) {
@@ -512,6 +525,12 @@ static int rg_http_parse_url(const char *url, RGHttpUrl *out) {
     }
     memcpy(out->host, host, host_len);
     out->host[host_len] = '\0';
+    {
+        char *at = strrchr(out->host, '@');
+        if (at != NULL) {
+            memmove(out->host, at + 1, strlen(at + 1) + 1);
+        }
+    }
     if (out->host[0] == '[') {
         char *end = strchr(out->host, ']');
         if (end == NULL) {
@@ -608,7 +627,14 @@ static int rg_http_connect(const RGHttpUrl *url, int timeout_ms, RGHttpConn *con
         snprintf(err, err_n, "http: TLS setup failed");
         return 0;
     }
-    p_SSL_CTX_set_default_verify_paths(conn->ctx);
+    if (p_SSL_CTX_set_default_verify_paths(conn->ctx) != 1) {
+        p_SSL_CTX_free(conn->ctx);
+        close(fd);
+        conn->fd = -1;
+        conn->ctx = NULL;
+        snprintf(err, err_n, "http: TLS trust store not available");
+        return 0;
+    }
     p_SSL_CTX_set_verify(conn->ctx, 1, NULL); /* SSL_VERIFY_PEER */
     conn->ssl = p_SSL_new(conn->ctx);
     if (conn->ssl == NULL) {
@@ -619,10 +645,27 @@ static int rg_http_connect(const RGHttpUrl *url, int timeout_ms, RGHttpConn *con
         snprintf(err, err_n, "http: TLS setup failed");
         return 0;
     }
-    p_SSL_set_fd(conn->ssl, fd);
-    p_SSL_ctrl(conn->ssl, 55, 0, (void *) url->host); /* SNI */
-    if (p_SSL_set1_host != NULL) {
-        p_SSL_set1_host(conn->ssl, url->host);
+    if (p_SSL_set_fd(conn->ssl, fd) != 1) {
+        snprintf(err, err_n, "http: TLS setup failed");
+        goto tls_fail;
+    }
+    /* SSL_CTRL_SET_TLSEXT_HOSTNAME = 55, TLSEXT_NAMETYPE_host_name = 0 */
+    if (p_SSL_ctrl(conn->ssl, 55, 0, (void *) url->host) != 1) {
+        snprintf(err, err_n, "http: TLS setup failed");
+        goto tls_fail;
+    }
+    {
+        unsigned char ipbuf[16];
+        int is_ip = inet_pton(AF_INET, url->host, ipbuf) == 1 || inet_pton(AF_INET6, url->host, ipbuf) == 1;
+        if (is_ip) {
+            if (p_SSL_set1_ipasc == NULL || p_SSL_set1_ipasc(conn->ssl, url->host) != 1) {
+                snprintf(err, err_n, "http: TLS hostname verification setup failed");
+                goto tls_fail;
+            }
+        } else if (p_SSL_set1_host(conn->ssl, url->host) != 1) {
+            snprintf(err, err_n, "http: TLS hostname verification setup failed");
+            goto tls_fail;
+        }
     }
     for (;;) {
         int rc = p_SSL_connect(conn->ssl);
@@ -768,6 +811,79 @@ static int rg_http_read_some(RGHttpConn *conn, unsigned char *buf, size_t cap, i
     }
 }
 
+static int rg_http_buf_add(
+        unsigned char **raw,
+        size_t *raw_n,
+        size_t *raw_cap,
+        const unsigned char *data,
+        size_t n,
+        size_t limit,
+        char *err,
+        size_t err_n
+) {
+    unsigned char *grown;
+    size_t next;
+    if (*raw_n + n > limit) {
+        snprintf(err, err_n, "http: response too large");
+        return 0;
+    }
+    if (*raw_n + n + 1 > *raw_cap) {
+        next = *raw_cap < 4096 ? 4096 : *raw_cap;
+        while (next < *raw_n + n + 1) {
+            next *= 2;
+        }
+        grown = (unsigned char *) realloc(*raw, next);
+        if (grown == NULL) {
+            snprintf(err, err_n, "http: out of memory");
+            return 0;
+        }
+        *raw = grown;
+        *raw_cap = next;
+    }
+    memcpy(*raw + *raw_n, data, n);
+    *raw_n += n;
+    (*raw)[*raw_n] = '\0';
+    return 1;
+}
+
+static int rg_http_read_more(
+        RGHttpConn *conn,
+        int timeout_ms,
+        unsigned char **raw,
+        size_t *raw_n,
+        size_t *raw_cap,
+        size_t limit,
+        char *err,
+        size_t err_n
+) {
+    unsigned char tmp[4096];
+    int got = rg_http_read_some(conn, tmp, sizeof(tmp), timeout_ms);
+    if (got < 0) {
+        snprintf(err, err_n, "http: timeout");
+        return -1;
+    }
+    if (got == 0) {
+        return 0;
+    }
+    if (!rg_http_buf_add(raw, raw_n, raw_cap, tmp, (size_t) got, limit, err, err_n)) {
+        return -1;
+    }
+    return 1;
+}
+
+static size_t rg_http_header_end(const unsigned char *raw, size_t raw_n) {
+    size_t i;
+    if (raw == NULL) {
+        return 0;
+    }
+    for (i = 0; i + 3 < raw_n; i++) {
+        if (raw[i] == '\r' && raw[i + 1] == '\n' && raw[i + 2] == '\r' && raw[i + 3] == '\n') {
+            return i + 4;
+        }
+    }
+    return 0;
+}
+
 static int rg_http_read_response(
         RGHttpConn *conn,
         int timeout_ms,
@@ -792,73 +908,16 @@ static int rg_http_read_response(
     long content_length = -1;
     int chunked = 0;
     location[0] = '\0';
-    for (;;) {
-        got = rg_http_read_some(conn, tmp, sizeof(tmp), timeout_ms);
+    while (header_end == 0) {
+        got = rg_http_read_more(conn, timeout_ms, &raw, &raw_n, &raw_cap, RG_HTTP_MAX_HEADERS, err, err_n);
         if (got < 0) {
             free(raw);
-            snprintf(err, err_n, "http: timeout");
             return 0;
         }
         if (got == 0) {
             break;
         }
-        if (raw_n + (size_t) got > RG_HTTP_MAX_BODY + 65536) {
-            free(raw);
-            snprintf(err, err_n, "http: response too large");
-            return 0;
-        }
-        if (raw_n + (size_t) got + 1 > raw_cap) {
-            size_t next = raw_cap < 4096 ? 4096 : raw_cap;
-            unsigned char *grown;
-            while (next < raw_n + (size_t) got + 1) {
-                next *= 2;
-            }
-            grown = (unsigned char *) realloc(raw, next);
-            if (grown == NULL) {
-                free(raw);
-                snprintf(err, err_n, "http: out of memory");
-                return 0;
-            }
-            raw = grown;
-            raw_cap = next;
-        }
-        memcpy(raw + raw_n, tmp, (size_t) got);
-        raw_n += (size_t) got;
-        raw[raw_n] = '\0';
-        if (header_end == 0) {
-            unsigned char *sep = NULL;
-            size_t i;
-            for (i = 0; i + 3 < raw_n; i++) {
-                if (raw[i] == '\r' && raw[i + 1] == '\n' && raw[i + 2] == '\r' && raw[i + 3] == '\n') {
-                    sep = raw + i;
-                    header_end = i + 4;
-                    break;
-                }
-            }
-            (void) sep;
-        }
-        if (header_end > 0) {
-            /* Keep reading until the peer closes or we later honor Content-Length. */
-        }
-        if (header_end > 0 && content_length >= 0 && raw_n >= header_end + (size_t) content_length) {
-            break;
-        }
-        if (got == 0) {
-            break;
-        }
-    }
-    if (raw == NULL || header_end == 0) {
-        /* Need headers; if the loop ended because of Content-Length unknown, keep reading until close. */
-    }
-    if (header_end == 0 && raw != NULL) {
-        /* already read until close */
-        size_t i;
-        for (i = 0; i + 3 < raw_n; i++) {
-            if (raw[i] == '\r' && raw[i + 1] == '\n' && raw[i + 2] == '\r' && raw[i + 3] == '\n') {
-                header_end = i + 4;
-                break;
-            }
-        }
+        header_end = rg_http_header_end(raw, raw_n);
     }
     if (raw == NULL || header_end == 0) {
         free(raw);
@@ -915,6 +974,14 @@ static int rg_http_read_response(
             }
             if (strcmp(name, "content-length") == 0) {
                 content_length = atol(value);
+                if (content_length < 0 || (unsigned long) content_length > RG_HTTP_MAX_BODY) {
+                    free(*headers);
+                    *headers = NULL;
+                    free(header_text);
+                    free(raw);
+                    snprintf(err, err_n, "http: response too large");
+                    return 0;
+                }
             } else if (strcmp(name, "transfer-encoding") == 0 && strstr(value, "chunked") != NULL) {
                 chunked = 1;
             } else if (strcmp(name, "location") == 0) {
@@ -985,12 +1052,17 @@ static int rg_http_read_response(
                 raw_n += (size_t) got;
                 continue;
             }
+            if (pos - line_start > 16) {
+                free(decoded);
+                free(*headers);
+                *headers = NULL;
+                free(raw);
+                snprintf(err, err_n, "http: invalid chunked body");
+                return 0;
+            }
             {
                 char sizebuf[32];
                 size_t slen = pos - line_start;
-                if (slen >= sizeof(sizebuf)) {
-                    slen = sizeof(sizebuf) - 1;
-                }
                 memcpy(sizebuf, raw + line_start, slen);
                 sizebuf[slen] = '\0';
                 chunk = (size_t) strtoul(sizebuf, NULL, 16);
@@ -998,6 +1070,14 @@ static int rg_http_read_response(
             pos += 2;
             if (chunk == 0) {
                 break;
+            }
+            if (chunk > RG_HTTP_MAX_BODY || decoded_n + chunk > RG_HTTP_MAX_BODY) {
+                free(decoded);
+                free(*headers);
+                *headers = NULL;
+                free(raw);
+                snprintf(err, err_n, "http: response too large");
+                return 0;
             }
             while (raw_n < pos + chunk + 2) {
                 got = rg_http_read_some(conn, tmp, sizeof(tmp), timeout_ms);
@@ -1007,6 +1087,14 @@ static int rg_http_read_response(
                     *headers = NULL;
                     free(raw);
                     snprintf(err, err_n, got < 0 ? "http: timeout" : "http: invalid chunked body");
+                    return 0;
+                }
+                if (raw_n + (size_t) got > RG_HTTP_MAX_BODY + header_end + 65536) {
+                    free(decoded);
+                    free(*headers);
+                    *headers = NULL;
+                    free(raw);
+                    snprintf(err, err_n, "http: response too large");
                     return 0;
                 }
                 if (raw_n + (size_t) got + 1 > raw_cap) {
@@ -1063,6 +1151,13 @@ static int rg_http_read_response(
             }
             if (got == 0) {
                 break;
+            }
+            if (raw_n + (size_t) got > header_end + RG_HTTP_MAX_BODY) {
+                free(*headers);
+                *headers = NULL;
+                free(raw);
+                snprintf(err, err_n, "http: response too large");
+                return 0;
             }
             if (raw_n + (size_t) got + 1 > raw_cap) {
                 size_t next = raw_cap * 2;
@@ -1196,8 +1291,23 @@ void rg_http_exchange(
             rg_http_set_error(out, err);
             return;
         }
-        n = snprintf(req_head, sizeof(req_head),
-                "%s %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n", verb, parsed.path, parsed.host);
+        {
+            char host_header[320];
+            int default_port = parsed.https ? 443 : 80;
+            if (strchr(parsed.host, ':') != NULL) {
+                if (parsed.port != default_port) {
+                    snprintf(host_header, sizeof(host_header), "[%s]:%d", parsed.host, parsed.port);
+                } else {
+                    snprintf(host_header, sizeof(host_header), "[%s]", parsed.host);
+                }
+            } else if (parsed.port != default_port) {
+                snprintf(host_header, sizeof(host_header), "%s:%d", parsed.host, parsed.port);
+            } else {
+                snprintf(host_header, sizeof(host_header), "%s", parsed.host);
+            }
+            n = snprintf(req_head, sizeof(req_head),
+                    "%s %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n", verb, parsed.path, host_header);
+        }
         if (header_lines != NULL) {
             const char *line = header_lines;
             while (*line != '\0' && n > 0 && (size_t) n < sizeof(req_head) - 4) {
@@ -1233,6 +1343,12 @@ void rg_http_exchange(
                 && location[0] != '\0' && redirects < RG_HTTP_MAX_REDIRECTS) {
             char next[4096];
             rg_http_resolve_redirect(current, location, next, sizeof(next));
+            if (strncmp(next, "http://", 7) != 0 && strncmp(next, "https://", 8) != 0) {
+                free(headers);
+                free(resp_body);
+                rg_http_set_error(out, "http: invalid redirect");
+                return;
+            }
             snprintf(current, sizeof(current), "%s", next);
             if (status == 303) {
                 snprintf(verb, sizeof(verb), "GET");
