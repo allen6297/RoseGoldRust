@@ -166,6 +166,7 @@ pub fn is_host_module(name: &str) -> bool {
             | "__json"
             | "__regex"
             | "__ui"
+            | "__audio"
             | "hooks"
             | "events"
             | "world"

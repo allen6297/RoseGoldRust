@@ -409,6 +409,42 @@ fn main(): Int {
 | `page(title, css, body)` | Full HTML document |
 | `write(path, html)` | Save a document through sandboxed IO |
 
+## `audio`
+
+Load a WAV file, play it, stop it, set volume, and play a generated tone. Desktop hosts open the platform device directly: ALSA through `dlopen` on Linux, WASAPI on Windows, and Core Audio / AudioQueue on macOS. The browser uses the Web Audio API. The binary does not hard-link ALSA, so a machine without `libasound` still runs.
+
+```rg
+import audio;
+
+fn main(): Int {
+    checks.that(audio.backend() == "alsa" || audio.backend() == "wasapi" || audio.backend() == "coreaudio" || audio.backend() == "webaudio" || audio.backend() == "none");
+    audio.set_volume(0.0);
+    var voice = try audio.tone(440.0, 20);
+    audio.wait(voice);
+    return 0;
+}
+```
+
+| Name | Role |
+| --- | --- |
+| `backend()` | `alsa`, `wasapi`, `coreaudio`, `webaudio`, or `none` |
+| `load(path) throws` | Load a PCM WAV from a sandboxed path. Same path rules as `io` |
+| `load_bytes(bytes) throws` | Load a PCM WAV from `Array[Int]` bytes, such as `io.read_bytes` |
+| `play(sound) throws` | Start playback and return a voice handle. Does not block |
+| `play_file(path) throws` | `load` then `play` |
+| `stop(voice)` / `stop_all()` | Stop one voice or every voice |
+| `set_volume(volume)` / `volume()` | Master volume, clamped to `0.0` .. `1.0` |
+| `wait(voice)` | Block until the voice finishes or is stopped |
+| `playing(voice)` | True while the voice is still playing |
+| `tone(freq, duration_ms) throws` | Play a sine tone |
+| `tone_wave(freq, duration_ms, wave) throws` | `sine`, `square`, `triangle`, or `saw` |
+| `unload(sound)` | Drop a loaded sound |
+| `duration_ms(sound)` / `sample_rate(sound)` / `channels(sound)` | WAV metadata. Unknown handles return `0` |
+
+WAV support is PCM format 1, 8-bit unsigned or 16-bit signed, mono or stereo. Other formats throw `invalid WAV`. Paths that leave the working directory throw `path outside sandbox`.
+
+When no audio device is available, or `RG_AUDIO_HEADLESS=1`, `backend()` is `none`. Load, tone, play, stop, volume, and wait still succeed. Playback is silent and voices finish on the same clock, so CI and headless runs do not need sound hardware.
+
 ## `ui`
 
 Desktop widgets. Visible windows use Win32 on Windows, X11 on Linux, and AppKit on macOS. Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`. Import the crate and the types you construct:

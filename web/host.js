@@ -13,14 +13,88 @@ function writeString(exports, text) {
   return { ptr, len: bytes.length };
 }
 
+const audioHost = {
+  ctx: null,
+  master: 1,
+  next: 1,
+  voices: {},
+  ensure() {
+    if (this.ctx) {
+      return this.ctx;
+    }
+    const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
+    if (!AC) {
+      return null;
+    }
+    try {
+      this.ctx = new AC();
+    } catch (err) {
+      this.ctx = null;
+    }
+    return this.ctx;
+  },
+};
+
 export async function runRoseGold(wasmBytes, files, entry) {
+  let wasmExports = null;
   const imports = {
     env: {
       rg_now_ms: () => Date.now(),
+      rg_audio_webaudio: () => (audioHost.ensure() ? 1 : 0),
+      rg_audio_web_play: (ptr, frames, volumeMilli) => {
+        const ctx = audioHost.ensure();
+        if (!ctx || !wasmExports || frames <= 0) {
+          return 0;
+        }
+        if (ctx.state === "suspended") {
+          ctx.resume();
+        }
+        const samples = new Int16Array(wasmExports.memory.buffer, ptr, frames * 2);
+        const buffer = ctx.createBuffer(2, frames, 44100);
+        const left = buffer.getChannelData(0);
+        const right = buffer.getChannelData(1);
+        for (let i = 0; i < frames; i++) {
+          left[i] = samples[i * 2] / 32768;
+          right[i] = samples[i * 2 + 1] / 32768;
+        }
+        const src = ctx.createBufferSource();
+        const gain = ctx.createGain();
+        gain.gain.value = audioHost.master * (volumeMilli / 1000);
+        src.buffer = buffer;
+        src.connect(gain);
+        gain.connect(ctx.destination);
+        const id = audioHost.next++;
+        audioHost.voices[id] = { src, gain, playing: true };
+        src.onended = () => {
+          if (audioHost.voices[id]) {
+            audioHost.voices[id].playing = false;
+          }
+        };
+        src.start();
+        return id;
+      },
+      rg_audio_web_stop: (voice) => {
+        const slot = audioHost.voices[voice];
+        if (!slot) {
+          return;
+        }
+        try {
+          slot.src.stop();
+        } catch (err) {}
+        slot.playing = false;
+      },
+      rg_audio_web_playing: (voice) => {
+        const slot = audioHost.voices[voice];
+        return slot && slot.playing ? 1 : 0;
+      },
+      rg_audio_web_set_volume: (volumeMilli) => {
+        audioHost.master = Math.max(0, Math.min(1, volumeMilli / 1000));
+      },
     },
   };
   const { instance } = await WebAssembly.instantiate(wasmBytes, imports);
   const exports = instance.exports;
+  wasmExports = exports;
   exports.rg_reset();
   for (const file of files) {
     const path = writeString(exports, file.path);

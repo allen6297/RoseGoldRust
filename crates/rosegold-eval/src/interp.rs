@@ -160,6 +160,8 @@ use crate::value::*;
 mod compile;
 #[path = "llvm.rs"]
 mod llvm;
+#[path = "audio.rs"]
+mod audio;
 #[path = "ui.rs"]
 mod ui;
 #[path = "vm.rs"]
@@ -1067,6 +1069,7 @@ fn is_host(name: &str) -> bool {
             | "__json"
             | "__regex"
             | "__ui"
+            | "__audio"
             | "hooks"
             | "events"
             | "world"
@@ -3557,6 +3560,9 @@ impl Interp {
         }
         if module == "__ui" {
             return self.call_ui(name, &args, line, col);
+        }
+        if module == "__audio" {
+            return self.call_audio(name, &args, line, col);
         }
         if module == "hooks" || module == "events" {
             return self.call_game_hook(module, name, args, line, col);

@@ -314,6 +314,7 @@ fn in_repo_pin(file_name: &str) -> Option<(&'static str, u32, u32)> {
         "ufcs_method.rg" => ("parse error", 8, 5),
         "ufcs_type.rg" => ("type error", 8, 14),
         "ui_try.rg" => ("type error", 5, 8),
+        "audio_try.rg" => ("type error", 5, 11),
         "unary_neg.rg" => ("type error", 3, 11),
         "undefined_symbol.rg" => ("type error", 3, 12),
         "undefined_var.rg" => ("type error", 3, 11),
