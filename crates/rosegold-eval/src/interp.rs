@@ -634,6 +634,118 @@ fn run_source_mode(source: &str, path: &str, argv: &[String], tree: bool) -> Out
     }
 }
 
+fn run_source_fn_mode(source: &str, path: &str, argv: &[String], name: &str) -> Outcome {
+    if name == "main" {
+        return run_source_mode(source, path, argv, false);
+    }
+    let (program, parse_diags) = rosegold_syntax::parse_source(source, path);
+    if let Some(d) = first_error(&parse_diags) {
+        let kind = if d.kind.is_empty() {
+            "parse error"
+        } else {
+            d.kind.as_str()
+        };
+        let file = if d.file.is_empty() {
+            path
+        } else {
+            d.file.as_str()
+        };
+        return fail(&located(kind, file, d.line, d.col, &d.message));
+    }
+    let (checker, diags) = rosegold_check::check_interpreted(program, path);
+    if let Some(d) = first_error(&diags) {
+        let kind = if d.kind.is_empty() {
+            "error"
+        } else {
+            d.kind.as_str()
+        };
+        let file = if d.file.is_empty() {
+            path
+        } else {
+            d.file.as_str()
+        };
+        return fail(&located(kind, file, d.line, d.col, &d.message));
+    }
+    let mut interp = Interp::new(checker, argv);
+    let Some(func) = resolve_run_fn(&interp, name) else {
+        return fail(&format!("unknown function '{name}'"));
+    };
+    if func.is_extern() {
+        return fail(&format!("cannot run extern function '{name}'"));
+    }
+    if func.is_abstract {
+        return fail(&format!("cannot run abstract function '{name}'"));
+    }
+    if required_args(&func) > 0 {
+        return fail(&format!(
+            "function '{name}' takes {} argument(s)",
+            required_args(&func)
+        ));
+    }
+    match interp.call_func(&func) {
+        Ok(v) => {
+            if !matches!(v, Value::Void) {
+                match interp.display_value(&v, func.span.line, 1) {
+                    Ok(text) => interp.emit(&format!("{text}\n")),
+                    Err(Halt::Runtime(message)) => return fail(&message),
+                    Err(Halt::Throw {
+                        value,
+                        line,
+                        col,
+                        file,
+                    }) => {
+                        return fail(&located_throw(&interp.file, &file, line, col, &value));
+                    }
+                }
+            }
+            Outcome {
+                ok: true,
+                out: std::mem::take(&mut interp.out),
+                message: String::new(),
+                exit_code: 0,
+            }
+        }
+        Err(Halt::Runtime(message)) => fail(&message),
+        Err(Halt::Throw {
+            value,
+            line,
+            col,
+            file,
+        }) => fail(&located_throw(&interp.file, &file, line, col, &value)),
+    }
+}
+
+fn required_args(func: &rosegold_syntax::FnDecl) -> usize {
+    let mut n = 0usize;
+    for i in 0..func.params.len() {
+        let has_default = func
+            .param_defaults
+            .get(i)
+            .and_then(|d| d.as_ref())
+            .is_some();
+        if !has_default {
+            n += 1;
+        }
+    }
+    n
+}
+
+fn resolve_run_fn(interp: &Interp, name: &str) -> Option<rosegold_check::FnRc> {
+    if let Some(func) = interp.fns.get(name).cloned() {
+        return Some(func);
+    }
+    let (module, fname) = name.rsplit_once('.')?;
+    let loaded = interp.checker.loaded.borrow();
+    let found = loaded.get(module)?;
+    let found = found.borrow();
+    found
+        .fns
+        .get(fname)
+        .cloned()
+        .or_else(|| found.exports.get(fname).cloned())
+        .or_else(|| found.from_fns.get(fname).cloned())
+}
+
 #[cfg(test)]
 pub(crate) fn load_for_test(source: &str, path: &str) -> Result<Interp, String> {
     let (program, parse_diags) = rosegold_syntax::parse_source(source, path);
@@ -768,6 +880,28 @@ pub fn run_file(path: &Path, argv: &[String]) -> Outcome {
         argv
     };
     run_source(&source, &display, args)
+}
+
+/// Run one named function. `main` keeps the same exit-code rules as [`run_file`].
+/// Any other function prints a non-`Void` return value and exits 0 on success.
+pub fn run_file_fn(path: &Path, argv: &[String], name: &str) -> Outcome {
+    let source = match fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(err) => return fail(&err.to_string()),
+    };
+    let display = path.display().to_string();
+    let owned;
+    let args: &[String] = if argv.is_empty() {
+        owned = vec![display.clone()];
+        &owned
+    } else {
+        argv
+    };
+    run_source_fn(&source, &display, args, name)
+}
+
+pub fn run_source_fn(source: &str, path: &str, argv: &[String], name: &str) -> Outcome {
+    on_interp_stack(|| run_source_fn_mode(source, path, argv, name))
 }
 
 pub fn run_file_tree_walk(path: &Path, argv: &[String]) -> Outcome {
@@ -1500,8 +1634,12 @@ impl Interp {
         let Some(func) = self.fns.get(name).cloned() else {
             return Err(self.runtime(&format!("unknown function '{name}'"), 0, 0));
         };
+        self.call_func(&func)
+    }
+
+    fn call_func(&mut self, func: &rosegold_check::FnRc) -> Result<Value, Halt> {
         let line = func.span.line;
-        let ret = match self.call_user(&func, Vec::new(), line, 1, None, None) {
+        let ret = match self.call_user(func, Vec::new(), line, 1, None, None) {
             Ok(v) => v,
             Err(Halt::Throw {
                 value,
@@ -5570,13 +5708,7 @@ impl Interp {
         Err(self.runtime(&format!("unknown function __time.{name}"), line, col))
     }
 
-    fn call_log(
-        &mut self,
-        name: &str,
-        args: &[Value],
-        line: u32,
-        col: u32,
-    ) -> Result<Value, Halt> {
+    fn call_log(&mut self, name: &str, args: &[Value], line: u32, col: u32) -> Result<Value, Halt> {
         if name == "level" {
             if !args.is_empty() {
                 return Err(self.runtime("__log.level takes 0 arguments", line, col));

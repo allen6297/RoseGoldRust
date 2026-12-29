@@ -11,10 +11,13 @@ Build `rg` (`cargo build -p rosegold-cli`) so `target/debug/rg` exists in the wo
 ## Commands
 
 - **RoseGold: Run File** (`rg run`)
+- **RoseGold: Run Function** (`rg run --fn` for a zero-argument function)
 - **RoseGold: Run Project** (`rg run` on the workspace `project.json`)
 - **RoseGold: Test File** (`rg test`)
 - **RoseGold: Check File** (`rg check`)
 - **RoseGold: Web File** (`rg web` to a sibling `.html` file)
 - **RoseGold: Restart Language Service**
+
+Code lenses show **Run** on `main` and on zero-argument functions, including nested `mod` functions. **Test** still runs the `@test` functions in the file. Run commands save dirty RoseGold buffers first, then start `rg` in the project directory or the file directory.
 
 Format Document uses the same `rosegold-syntax` formatter as `rg fmt`. Editor offsets and columns are UTF-16. Check, hover, usages, rename, and from-import completion read unsaved open buffers. Settings live under **RoseGold** (`rosegold.rg`, compact format, keep comments).

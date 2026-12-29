@@ -122,6 +122,19 @@ fn unknown_method_and_two_lines() {
 }
 
 #[test]
+fn runnables_protocol_lists_main_and_functions() {
+    let res = handle(
+        "{\"id\":11,\"method\":\"runnables\",\"path\":\"t.rg\",\"source\":\"fn greet(): Int {\\n    return 1;\\n}\\nfn add(a: Int, b: Int): Int {\\n    return a + b;\\n}\\nfn main(): Int {\\n    return 0;\\n}\\n\"}",
+    );
+    assert!(res.contains("\"ok\":true"), "{res}");
+    assert!(res.contains("\"name\":\"greet\""), "{res}");
+    assert!(res.contains("\"kind\":\"main\""), "{res}");
+    assert!(res.contains("\"runnable\":true"), "{res}");
+    assert!(res.contains("\"runnable\":false"), "{res}");
+    assert!(res.contains("takes 2 argument(s)"), "{res}");
+}
+
+#[test]
 fn rename_rejects_keyword() {
     let res = handle(
         "{\"id\":9,\"method\":\"rename\",\"path\":\"t.rg\",\"offset\":3,\"newName\":\"fn\",\"source\":\"fn main(): Int { return 0; }\"}",

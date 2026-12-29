@@ -912,7 +912,7 @@ Async is cooperative. `await` parks a `Future`. Time hosts schedule a timer or b
 The `rg` binary is built from `crates/rosegold-cli`. After `cargo build -p rosegold-cli`, the debug binary is `target/debug/rg` (`rg.exe` on Windows).
 
 ```text
-rg run [file] [args...]
+rg run [--fn name] [file] [args...]
 rg repl
 rg check [--json] [--stdin] [file|dir]
 rg test [--native] [file|dir]
@@ -932,6 +932,8 @@ Most commands accept a one-letter alias (`r`, `-r`, `--r` for `run`).
 ### `rg run`
 
 Typechecks and executes a file, or the `project.json` entry when the file is omitted. Extra arguments are available through `argv` / `argv_len`. The default path compiles each function to register bytecode and runs the VM. A function that cannot be lowered is a runtime error.
+
+`--fn name` calls one function instead of `main`. The function must take no required arguments; parameters with defaults are filled in. Nested module functions use a dotted name such as `util.ping`. `--fn main` keeps the usual `main` exit-code rules. Any other function prints a non-`Void` return value and exits 0 on success.
 
 ### `rg repl`
 
@@ -965,7 +967,7 @@ Builds the Godot 4 GDExtension host (`godot/src/rosegold_language.c`) and lowers
 
 ### `rg ide`
 
-Line-delimited JSON language service on stdin. Methods: `ping`, `check`, `hover`, `complete`, `goto`, `signature`, `usages`, `rename`, `format`, `inlays`, `tests`, `code_actions`. Editor offsets, columns, and ranges are UTF-16 code units. Requests may include unsaved open buffers; check, hover, usages, rename, and from-import completion read those buffers. Completions include the current `builtin/std` crates (`html`, `io` filesystem and byte APIs, and the rest) and TerraLite crates from `builtin/TerraLite`. Format uses the same `rosegold-syntax` formatter as `rg fmt`. The VS Code / Cursor extension in `vscode/` talks to `rg ide`.
+Line-delimited JSON language service on stdin. Methods: `ping`, `check`, `hover`, `complete`, `goto`, `signature`, `usages`, `rename`, `format`, `inlays`, `tests`, `runnables`, `code_actions`. Editor offsets, columns, and ranges are UTF-16 code units. Requests may include unsaved open buffers; check, hover, usages, rename, and from-import completion read those buffers. Completions include the current `builtin/std` crates (`html`, `io` filesystem and byte APIs, and the rest) and TerraLite crates from `builtin/TerraLite`. Format uses the same `rosegold-syntax` formatter as `rg fmt`. `runnables` lists `main` and the other functions in the file, including nested `mod` functions, and marks which ones can run with no required arguments. The VS Code / Cursor extension in `vscode/` talks to `rg ide` and starts `rg run` or `rg run --fn`.
 
 ### `rg ir`
 
