@@ -1097,6 +1097,7 @@ fn is_host(name: &str) -> bool {
             | "__json"
             | "__regex"
             | "__log"
+            | "__http"
             | "__ui"
             | "hooks"
             | "events"
@@ -3586,6 +3587,9 @@ impl Interp {
         if module == "__log" {
             return self.call_log(name, &args, line, col);
         }
+        if module == "__http" {
+            return self.call_http(name, &args, line, col);
+        }
         if module == "__regex" {
             return self.call_regex(name, &args, line, col);
         }
@@ -5502,6 +5506,80 @@ impl Interp {
             return Ok(Value::Void);
         }
         Err(self.runtime(&format!("unknown function __log.{name}"), line, col))
+    }
+
+    fn call_http(
+        &mut self,
+        name: &str,
+        args: &[Value],
+        line: u32,
+        col: u32,
+    ) -> Result<Value, Halt> {
+        if name != "request" {
+            return Err(self.runtime(&format!("unknown function __http.{name}"), line, col));
+        }
+        if args.len() != 5 {
+            return Err(self.runtime("__http.request takes 5 arguments", line, col));
+        }
+        let method = need_string(self, args, 0, "__http.request", line, col)?;
+        let url = need_string(self, args, 1, "__http.request", line, col)?;
+        let Value::Map(header_map) = &args[2] else {
+            return Err(self.io_throw("http.request headers must be a Map", line, col));
+        };
+        let mut headers = Vec::new();
+        {
+            let data = header_map.borrow();
+            for key in &data.order {
+                match data.fields.get(key) {
+                    Some(Value::String(value)) => headers.push((key.clone(), value.clone())),
+                    _ => {
+                        return Err(self.io_throw(
+                            "http.request header values must be String",
+                            line,
+                            col,
+                        ))
+                    }
+                }
+            }
+        }
+        let body = match &args[3] {
+            Value::Void => Vec::new(),
+            Value::String(text) => text.as_bytes().to_vec(),
+            Value::Array(items) => {
+                let mut out = Vec::new();
+                for item in items.borrow().iter() {
+                    let Value::Int(b) = item else {
+                        return Err(self.io_throw(
+                            "http.request body must be String or Array[Int]",
+                            line,
+                            col,
+                        ));
+                    };
+                    if *b < 0 || *b > 255 {
+                        return Err(self.io_throw("http.request byte out of range", line, col));
+                    }
+                    out.push(*b as u8);
+                }
+                out
+            }
+            _ => {
+                return Err(self.io_throw(
+                    "http.request body must be String or Array[Int]",
+                    line,
+                    col,
+                ))
+            }
+        };
+        let Value::Int(timeout_ms) = args[4] else {
+            return Err(self.io_throw("http.request timeout must be Int", line, col));
+        };
+        if timeout_ms <= 0 || timeout_ms > 600_000 {
+            return Err(self.io_throw("http.request invalid timeout", line, col));
+        }
+        match crate::http::request(&method, &url, &headers, &body, timeout_ms) {
+            Ok(resp) => Ok(crate::http::response_value(resp)),
+            Err(msg) => Err(self.io_throw(&msg, line, col)),
+        }
     }
 
     fn call_path(&self, name: &str, args: &[Value], line: u32, col: u32) -> Result<Value, Halt> {

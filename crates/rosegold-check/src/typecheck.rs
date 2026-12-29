@@ -2265,6 +2265,14 @@ impl<'a> TypeChecker<'a> {
                     miss(self);
                 }
             }
+            "__http" => {
+                if name == "request" {
+                    self.check_arity(&label, 5, n, line, col);
+                    self.require_try(true, name, line, col);
+                } else {
+                    miss(self);
+                }
+            }
             "__regex" => match name {
                 "replace" => self.check_arity(&label, 3, n, line, col),
                 "is_match" | "find" | "find_match" | "captures" | "findall" | "split" => {
@@ -5023,6 +5031,7 @@ fn host_return(module: &str, name: &str) -> String {
                 "Void".into()
             }
         }
+        "__http" => "Map".into(),
         "__regex" => match name {
             "valid" | "is_match" => "Bool".into(),
             "find" => "Int".into(),

@@ -544,6 +544,7 @@ fn main(): Int {
         "html",
         "csv",
         "url",
+        "http",
         "log",
         "ui",
         "ConfigAPI",
@@ -888,6 +889,7 @@ fn main(): Int {
         "html",
         "csv",
         "url",
+        "http",
         "log",
         "ConfigAPI",
     ] {

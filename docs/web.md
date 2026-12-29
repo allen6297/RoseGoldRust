@@ -77,4 +77,6 @@ The browser has no process environment and no standard input. `process.env` retu
 
 `time` date conversion, `csv`, and `url` are also pure computation on top of `time.now` and run in the browser. `log` writes to stderr on native hosts. The browser has no stderr, so log lines are appended to the page output with `print`.
 
+`http.get` and `http.request` run in the browser through synchronous `XMLHttpRequest`. The wasm runtime cannot await `fetch`, so the call blocks until the response arrives. CORS applies, and `file://` pages usually cannot make these requests. Serve the bundle with `rg web --serve`. HTTP calls leave the `io` sandbox.
+
 `rg web` looks for the runtime in this order: `ROSEGOLD_WASM`, `rosegold.wasm` next to `rg`, then `target/wasm32-unknown-unknown/release/rosegold_wasm.wasm`. If none of those exist and this repository is the working tree, it builds the wasm crate.

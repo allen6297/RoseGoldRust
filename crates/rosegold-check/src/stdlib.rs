@@ -24,6 +24,7 @@ const CHILDREN: &[&str] = &[
     "html",
     "csv",
     "url",
+    "http",
     "log",
     "ui",
     "GUIAPI",

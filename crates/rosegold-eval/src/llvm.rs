@@ -1731,6 +1731,7 @@ fn is_host_call(module: &str, name: &str) -> bool {
         ),
         "__json" => matches!(name, "parse" | "valid" | "stringify"),
         "__log" => matches!(name, "level" | "set_level" | "write"),
+        "__http" => matches!(name, "request"),
         "__regex" => matches!(
             name,
             "valid"
@@ -3384,6 +3385,7 @@ pub fn link_and_run(
             .arg(runtime.display().to_string());
         add_ffi_link_inputs(&mut cmd, &native, checker_uses_ffi(checker));
         add_macos_ui_link(&mut cmd, &native);
+        add_http_link(&mut cmd);
         if cfg!(windows) {
             cmd.args([
                 "-luser32",
@@ -3582,6 +3584,7 @@ pub fn link_godot(checker: &Checker, output: Option<&Path>, cwd: &Path) -> Nativ
             .arg(host.display().to_string());
         add_ffi_link_inputs(&mut cmd, &native, checker_uses_ffi(checker));
         add_macos_ui_link(&mut cmd, &native);
+        add_http_link(&mut cmd);
         if !cfg!(windows) {
             cmd.arg("-fPIC");
         }
@@ -3717,10 +3720,12 @@ fn add_macos_ui_link(cmd: &mut Command, native: &Path) {
         return;
     }
     let source = native.join("host_cocoa.m");
+    let http = native.join("host_http_mac.m");
     cmd.arg("-fobjc-arc")
         .arg("-x")
         .arg("objective-c")
         .arg(source.display().to_string())
+        .arg(http.display().to_string())
         .arg("-x")
         .arg("none")
         .args([
@@ -3731,6 +3736,12 @@ fn add_macos_ui_link(cmd: &mut Command, native: &Path) {
             "-framework",
             "CoreGraphics",
         ]);
+}
+
+fn add_http_link(cmd: &mut Command) {
+    if cfg!(windows) {
+        cmd.arg("-lwinhttp");
+    }
 }
 
 fn checker_uses_ffi(checker: &Checker) -> bool {
@@ -3787,6 +3798,9 @@ fn godot_stamp(ir: &str, native: &Path, clang: &Path, ffi: bool) -> String {
         "host_godot.c",
         "host_rest.c",
         "host_derive.c",
+        "host_http.c",
+        "host_http.h",
+        "host_http_mac.m",
         "rg_value.h",
         "runtime.h",
         "ffi.c",
@@ -4410,6 +4424,9 @@ fn link_stamp(ir: &str, test: bool, native: &Path, clang: &Path, ffi: bool) -> S
         "stb_image.h",
         "host_rest.c",
         "host_derive.c",
+        "host_http.c",
+        "host_http.h",
+        "host_http_mac.m",
         "rg_value.h",
         "runtime.h",
         "ffi.c",
@@ -4539,6 +4556,8 @@ fn is_native_dir(dir: &Path) -> bool {
         && dir.join("host_cocoa.m").is_file()
         && dir.join("host_cocoa.h").is_file()
         && dir.join("host_img.c").is_file()
+        && dir.join("host_http.c").is_file()
+        && dir.join("host_http.h").is_file()
         && dir.join("rg_value.h").is_file()
 }
 

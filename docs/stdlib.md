@@ -367,6 +367,39 @@ fn main(): Int {
 | `parse_query(q) throws` | Query string to a `Map` of decoded keys and values |
 | `encode_query(pairs) throws` | Encode a `Map` as `key=value` pairs joined by `&` |
 
+## `http`
+
+`http` fetches `http` and `https` URLs. `get` is `request("GET", url)`. `request` accepts `headers` (`Map` of `String` to `String`), `body` (`String` or `Array[Int]` bytes), and `timeout` in milliseconds (default `30000`). Header names in the response are lowercase. Status codes in `400`–`599` are returned on `Response`; they do not throw. Network failures, timeouts, bad URLs, and TLS verification failures throw.
+
+HTTP calls leave the `io` working-directory sandbox in the same way `process.run` does. A program can contact any host the process can reach.
+
+Native hosts verify TLS certificates by default. The interpreter, bytecode VM, and LLVM runtime share one C client: WinHTTP on Windows, NSURLSession on macOS, and a POSIX HTTP/1.1 client on Linux. Linux HTTPS loads `libssl.so.3` or `libssl.so.1.1` at runtime and uses the system trust store. No extra `-dev` packages are required to build.
+
+`rg web` cannot await `fetch` because the WebAssembly runtime is synchronous, so the browser path uses synchronous `XMLHttpRequest`. CORS still applies: the page origin must be allowed by the remote server. Open the bundle with `rg web --serve` so the page has an `http://127.0.0.1` origin. A `file://` page is usually blocked. Browsers may ignore timeouts on synchronous XHR. Redirects follow the browser.
+
+```rg
+import http;
+from http import Response;
+
+fn main(): Int {
+    var caught = "";
+    do {
+        var bad = try http.get("not a url");
+        checks.eq(bad.status, 0);
+    } catch err {
+        caught = err;
+    }
+    checks.eq_string(caught, "http.get invalid URL");
+    return 0;
+}
+```
+
+| Name | Role |
+| --- | --- |
+| `data Response` | `status`, `headers`, `body`, `bytes` |
+| `get(url) throws` | GET `url` and return a `Response` |
+| `request(method, url, opts) throws` | Send `method` to `url`. `opts` defaults to `{}` |
+
 ## `log`
 
 `log` writes timestamped lines to standard error so program output on standard out stays separate. Each line is `time.iso(time.now())`, a level label, and the message. The default minimum level is `info`, so `debug` is silent until `set_level("debug")`. Levels are `debug`, `info`, `warn`, `error`, and `off`. The browser has no stderr, so `rg web` appends the same lines to the page output.

@@ -1,0 +1,63 @@
+import http;
+import str;
+from http import Response;
+
+fn main(): Int {
+    var caught = "";
+    do {
+        var bad = try http.get("not a url");
+        checks.eq(bad.status, 0);
+    } catch err {
+        caught = err;
+    }
+    checks.eq_string(caught, "http.get invalid URL");
+    caught = "";
+    do {
+        var bad_scheme = try http.get("mailto:dev@example.com");
+        checks.eq(bad_scheme.status, 0);
+    } catch err {
+        caught = err;
+    }
+    checks.eq_string(caught, "http.get unsupported scheme");
+    caught = "";
+    do {
+        var bad_method = try http.request("GET POST", "http://127.0.0.1/");
+        checks.eq(bad_method.status, 0);
+    } catch err {
+        caught = err;
+    }
+    checks.eq_string(caught, "http.request invalid method");
+    caught = "";
+    do {
+        var bad_opt = try http.request("GET", "http://127.0.0.1/", {"nope": "1"});
+        checks.eq(bad_opt.status, 0);
+    } catch err {
+        caught = err;
+    }
+    checks.eq_string(caught, "http.request unknown option");
+    caught = "";
+    do {
+        var bad_timeout = try http.request("GET", "http://127.0.0.1/", {"timeout": 0});
+        checks.eq(bad_timeout.status, 0);
+    } catch err {
+        caught = err;
+    }
+    checks.eq_string(caught, "http.request invalid timeout");
+    var live = process.env("RG_HTTP_TEST_URL");
+    if (live != null) {
+        var resp: Response = try http.get(live);
+        checks.eq(resp.status, 200);
+        checks.eq_string(resp.body, "hello");
+        checks.that(resp.bytes == str.bytes("hello"));
+        checks.eq_string(resp.headers["x-rosegold"], "ok");
+        var posted = try http.request("POST", live + "/echo", {"body": "ping", "headers": {"X-Test": "1"}});
+        checks.eq(posted.status, 200);
+        checks.eq_string(posted.body, "ping");
+        var missing = try http.get(live + "/missing");
+        checks.eq(missing.status, 404);
+        var redirected = try http.get(live + "/redirect");
+        checks.eq(redirected.status, 200);
+        checks.eq_string(redirected.body, "hello");
+    }
+    return 0;
+}
