@@ -1730,6 +1730,7 @@ fn is_host_call(module: &str, name: &str) -> bool {
                 | "read_stdin"
         ),
         "__json" => matches!(name, "parse" | "valid" | "stringify"),
+        "__log" => matches!(name, "level" | "set_level" | "write"),
         "__regex" => matches!(
             name,
             "valid"
