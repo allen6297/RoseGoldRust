@@ -168,6 +168,7 @@ pub fn is_host_module(name: &str) -> bool {
             | "__toml"
             | "__yaml"
             | "__regex"
+            | "__log"
             | "__ui"
             | "hooks"
             | "events"

@@ -1738,6 +1738,7 @@ fn is_host_call(module: &str, name: &str) -> bool {
             "gzip" | "gunzip" | "deflate" | "inflate" | "zlib" | "unzlib"
         ),
         "__toml" | "__yaml" => matches!(name, "parse" | "valid" | "stringify"),
+        "__log" => matches!(name, "level" | "set_level" | "write"),
         "__regex" => matches!(
             name,
             "valid"

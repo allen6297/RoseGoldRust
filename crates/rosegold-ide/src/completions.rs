@@ -254,11 +254,28 @@ fn add_member(
                 ("read_stdin", "io.read_stdin() throws"),
             ],
         ),
-        "time" => add_rows(
-            out,
-            "method",
-            &[("now", "time.now()"), ("sleep", "time.sleep(ms)")],
-        ),
+        "time" => {
+            add(out, "Date", "struct", "data Date");
+            add_rows(
+                out,
+                "method",
+                &[
+                    ("now", "time.now()"),
+                    ("sleep", "time.sleep(ms)"),
+                    ("delay", "time.delay(ms)"),
+                    ("parts", "time.parts(ms)"),
+                    (
+                        "from_parts",
+                        "time.from_parts(year, month, day, hour, minute, second, millisecond) throws",
+                    ),
+                    ("iso", "time.iso(ms)"),
+                    ("parse_iso", "time.parse_iso(s) throws"),
+                    ("valid_iso", "time.valid_iso(s)"),
+                    ("format", "time.format(ms, pattern) throws"),
+                    ("leap_year", "time.leap_year(year)"),
+                ],
+            );
+        }
         "path" => add_rows(
             out,
             "method",
@@ -373,6 +390,44 @@ fn add_member(
                 ("parse", "yaml.parse(s) throws"),
                 ("stringify", "yaml.stringify(v) throws"),
                 ("valid", "yaml.valid(s)"),
+            ],
+        ),
+        "csv" => add_rows(
+            out,
+            "method",
+            &[
+                ("parse", "csv.parse(s, delim) throws"),
+                ("parse_maps", "csv.parse_maps(s, delim) throws"),
+                ("stringify", "csv.stringify(rows, delim) throws"),
+                ("stringify_maps", "csv.stringify_maps(rows, headers, delim) throws"),
+            ],
+        ),
+        "url" => {
+            add(out, "Url", "struct", "data Url");
+            add_rows(
+                out,
+                "method",
+                &[
+                    ("parse", "url.parse(s) throws"),
+                    ("build", "url.build(u)"),
+                    ("valid", "url.valid(s)"),
+                    ("parse_query", "url.parse_query(q) throws"),
+                    ("encode_query", "url.encode_query(pairs) throws"),
+                ],
+            );
+        }
+        "log" => add_rows(
+            out,
+            "method",
+            &[
+                ("debug", "log.debug(msg)"),
+                ("info", "log.info(msg)"),
+                ("warn", "log.warn(msg)"),
+                ("error", "log.error(msg)"),
+                ("set_level", "log.set_level(name) throws"),
+                ("level", "log.level()"),
+                ("enabled", "log.enabled(name) throws"),
+                ("format_line", "log.format_line(name, msg) throws"),
             ],
         ),
         "regex" => add_rows(
