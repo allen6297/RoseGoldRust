@@ -2998,7 +2998,12 @@ impl Checker {
                         allowed = true;
                     }
                 }
-                if !allowed && e.text != "len" && e.text != "has" && e.text != "keys" {
+                if !allowed
+                    && e.text != "len"
+                    && e.text != "has"
+                    && e.text != "keys"
+                    && e.text != "values"
+                {
                     self.constexpr_fail(
                         e.span.line,
                         e.span.col,

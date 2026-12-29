@@ -229,6 +229,7 @@ fn builtin(site: &Site) -> Option<Sig> {
             return match site.name.as_str() {
                 "argv" => Some(params(&["i"])),
                 "argc" => Some(params(&[])),
+                "env" | "has_env" => Some(params(&["name"])),
                 _ => None,
             };
         }

@@ -18,6 +18,11 @@ fn main(): Int {
     checks.eq_string(keys[0], "ada");
     checks.eq_string(keys[1], "grace");
     checks.eq_string(keys[2], "linus");
+    var values = scores.values();
+    checks.eq(len(values), 3);
+    checks.eq(values[0], 11);
+    checks.eq(values[1], 12);
+    checks.eq(values[2], 9);
     checks.eq(scores.remove("grace"), 12);
     checks.that(!scores.has("grace"));
     checks.eq(len(scores), 2);

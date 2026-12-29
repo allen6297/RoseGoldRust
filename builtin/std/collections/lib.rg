@@ -207,3 +207,52 @@ fn all(xs: Array[Bool]): Bool {
     }
     return true;
 }
+
+fn sorted_by[T](xs: Array[T], cmp: fn(T, T): Int): Array[T] {
+    var out: Array[T] = [];
+    for x in xs {
+        out.push(x);
+    }
+    var i = 1;
+    while (i < len(out)) {
+        var j = i;
+        while (j > 0 && cmp(out[j], out[j - 1]) < 0) {
+            var tmp = out[j];
+            out[j] = out[j - 1];
+            out[j - 1] = tmp;
+            j -= 1;
+        }
+        i += 1;
+    }
+    return out;
+}
+
+fn sorted_ints(xs: Array[Int]): Array[Int] {
+    return sorted_by(xs, fn (a: Int, b: Int): Int {
+        if (a < b) {
+            return -1;
+        }
+        if (a > b) {
+            return 1;
+        }
+        return 0;
+    });
+}
+
+fn sorted_floats(xs: Array[Float]): Array[Float] {
+    return sorted_by(xs, fn (a: Float, b: Float): Int {
+        if (a < b) {
+            return -1;
+        }
+        if (a > b) {
+            return 1;
+        }
+        return 0;
+    });
+}
+
+fn sorted_strings(xs: Array[String]): Array[String] {
+    return sorted_by(xs, fn (a: String, b: String): Int {
+        return __str.cmp(a, b);
+    });
+}

@@ -1505,9 +1505,9 @@ impl<'a> Compiler<'a> {
             .is_some_and(|ty| self.checker.lookup_method(ty, &e.text).1.is_some());
         let builtin_method = match recv_ty.as_deref() {
             Some("Array") => matches!(e.text.as_str(), "len" | "push" | "pop"),
-            Some("Map") => matches!(
+            Some(ty) if ty == "Map" || ty.starts_with("Map[") => matches!(
                 e.text.as_str(),
-                "len" | "has" | "keys" | "remove" | "insert"
+                "len" | "has" | "keys" | "values" | "remove" | "insert"
             ),
             Some("String") => e.text == "len",
             None => method_op_id(&e.text) >= 0,
@@ -2487,6 +2487,7 @@ fn method_op_id(name: &str) -> i32 {
         "keys" => 5,
         "remove" => 6,
         "insert" => 7,
+        "values" => 8,
         _ => -1,
     }
 }

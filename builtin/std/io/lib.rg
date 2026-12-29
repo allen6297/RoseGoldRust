@@ -63,3 +63,11 @@ fn read_bytes(path: String) throws: Array[Int] {
 fn write_bytes(path: String, bytes: Array[Int]) throws {
     try __io.write_bytes(path, bytes);
 }
+
+fn read_line() throws {
+    return try __io.read_line();
+}
+
+fn read_stdin() throws: String {
+    return try __io.read_stdin();
+}

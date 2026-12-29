@@ -5,7 +5,7 @@ use indexmap::IndexMap;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::rc::Rc;
 
 use rosegold_check::{type_head, Checker, FnRc};
@@ -1673,7 +1673,7 @@ fn is_host_call(module: &str, name: &str) -> bool {
     }
     match module {
         "Future" => matches!(name, "all" | "race"),
-        "process" => matches!(name, "argv" | "argc"),
+        "process" => matches!(name, "argv" | "argc" | "env" | "has_env"),
         "checks" => matches!(name, "eq" | "neq" | "eq_string" | "that" | "truthy"),
         "__time" => matches!(name, "now" | "sleep" | "delay"),
         "__math" => matches!(
@@ -1701,6 +1701,7 @@ fn is_host_call(module: &str, name: &str) -> bool {
                 | "ends_with"
                 | "split"
                 | "find"
+                | "cmp"
                 | "length"
                 | "is_empty"
                 | "upper"
@@ -1722,6 +1723,8 @@ fn is_host_call(module: &str, name: &str) -> bool {
                 | "rename"
                 | "read_bytes"
                 | "write_bytes"
+                | "read_line"
+                | "read_stdin"
         ),
         "__json" => matches!(name, "parse" | "valid" | "stringify"),
         "__regex" => matches!(
@@ -2382,6 +2385,7 @@ fn method_op_id(name: &str) -> i32 {
         "keys" => 5,
         "remove" => 6,
         "insert" => 7,
+        "values" => 8,
         _ => -1,
     }
 }
@@ -3446,10 +3450,13 @@ pub fn link_and_run(
     }
     let mut exec_cmd = Command::new(&out);
     exec_cmd.args(argv).current_dir(cwd);
+    exec_cmd.stdin(Stdio::inherit());
+    exec_cmd.stdout(Stdio::piped());
+    exec_cmd.stderr(Stdio::piped());
     if headless {
         exec_cmd.env("RG_UI_HEADLESS", "1");
     }
-    let exec = exec_cmd.output();
+    let exec = exec_cmd.spawn().and_then(|child| child.wait_with_output());
     match exec {
         Ok(exec) => Native {
             ok: exec.status.success(),
