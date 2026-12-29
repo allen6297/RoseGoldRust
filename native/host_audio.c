@@ -331,6 +331,7 @@ static int (*p_snd_pcm_set_params)(snd_pcm_t *, int, int, unsigned int, unsigned
 static snd_pcm_sframes_t (*p_snd_pcm_writei)(snd_pcm_t *, const void *, snd_pcm_uframes_t);
 static int (*p_snd_pcm_recover)(snd_pcm_t *, int, int);
 static int (*p_snd_pcm_drop)(snd_pcm_t *);
+static int (*p_snd_pcm_nonblock)(snd_pcm_t *, int);
 static void (*p_snd_lib_error_set_handler)(void *);
 
 static void rg_audio_alsa_quiet(const char *file, int line, const char *fn, int err, const char *fmt, ...) {
@@ -358,6 +359,7 @@ static int rg_audio_alsa_open(void) {
             (snd_pcm_sframes_t (*)(snd_pcm_t *, const void *, snd_pcm_uframes_t)) dlsym(g_alsa, "snd_pcm_writei");
     p_snd_pcm_recover = (int (*)(snd_pcm_t *, int, int)) dlsym(g_alsa, "snd_pcm_recover");
     p_snd_pcm_drop = (int (*)(snd_pcm_t *)) dlsym(g_alsa, "snd_pcm_drop");
+    p_snd_pcm_nonblock = (int (*)(snd_pcm_t *, int)) dlsym(g_alsa, "snd_pcm_nonblock");
     if (p_snd_pcm_open == NULL || p_snd_pcm_close == NULL || p_snd_pcm_set_params == NULL
             || p_snd_pcm_writei == NULL) {
         return 0;
@@ -372,6 +374,10 @@ static int rg_audio_alsa_open(void) {
         g_pcm = NULL;
         return 0;
     }
+    /* A device that stops consuming must not freeze the mixer clock. */
+    if (p_snd_pcm_nonblock != NULL) {
+        p_snd_pcm_nonblock(g_pcm, 1);
+    }
     return 1;
 }
 
@@ -381,7 +387,8 @@ static void rg_audio_alsa_write(const int16_t *buf, int frames) {
         return;
     }
     wrote = p_snd_pcm_writei(g_pcm, buf, (snd_pcm_uframes_t) frames);
-    if (wrote < 0 && p_snd_pcm_recover != NULL) {
+    /* -EAGAIN: the device is not taking frames right now. Keep the clock moving. */
+    if (wrote < 0 && wrote != -11 && p_snd_pcm_recover != NULL) {
         p_snd_pcm_recover(g_pcm, (int) wrote, 1);
     }
 }
@@ -536,18 +543,46 @@ static void rg_audio_wasapi_close(void) {
 #endif
 
 #if defined(__APPLE__)
+#define RG_AQ_RING 8
 static AudioQueueRef g_queue;
 static int g_aq_live;
+static int16_t g_aq_ring[RG_AQ_RING][RG_AUDIO_FRAMES * RG_AUDIO_CH];
+static int g_aq_ring_r;
+static int g_aq_ring_n;
+static pthread_mutex_t g_aq_ring_lock = PTHREAD_MUTEX_INITIALIZER;
+static int g_aq_open_result;
+static int g_aq_open_done;
+static int g_aq_abandoned;
+
+static void rg_audio_aq_push(const int16_t *mix) {
+    pthread_mutex_lock(&g_aq_ring_lock);
+    if (g_aq_ring_n == RG_AQ_RING) {
+        g_aq_ring_r = (g_aq_ring_r + 1) % RG_AQ_RING;
+        g_aq_ring_n--;
+    }
+    memcpy(g_aq_ring[(g_aq_ring_r + g_aq_ring_n) % RG_AQ_RING], mix,
+            (size_t) RG_AUDIO_FRAMES * (size_t) RG_AUDIO_CH * sizeof(int16_t));
+    g_aq_ring_n++;
+    pthread_mutex_unlock(&g_aq_ring_lock);
+}
 
 static void rg_audio_aq_cb(void *user, AudioQueueRef queue, AudioQueueBufferRef buf) {
     int frames;
+    int bytes;
     (void) user;
-    if (!g_run) {
-        return;
-    }
     frames = (int) (buf->mAudioDataBytesCapacity / (RG_AUDIO_CH * sizeof(int16_t)));
-    rg_audio_mix((int16_t *) buf->mAudioData, frames);
-    buf->mAudioDataByteSize = (UInt32) (frames * RG_AUDIO_CH * (int) sizeof(int16_t));
+    bytes = frames * RG_AUDIO_CH * (int) sizeof(int16_t);
+    memset(buf->mAudioData, 0, (size_t) bytes);
+    pthread_mutex_lock(&g_aq_ring_lock);
+    if (g_aq_ring_n > 0) {
+        int copy = frames < RG_AUDIO_FRAMES ? frames : RG_AUDIO_FRAMES;
+        memcpy(buf->mAudioData, g_aq_ring[g_aq_ring_r],
+                (size_t) copy * (size_t) RG_AUDIO_CH * sizeof(int16_t));
+        g_aq_ring_r = (g_aq_ring_r + 1) % RG_AQ_RING;
+        g_aq_ring_n--;
+    }
+    pthread_mutex_unlock(&g_aq_ring_lock);
+    buf->mAudioDataByteSize = (UInt32) bytes;
     AudioQueueEnqueueBuffer(queue, buf, 0, NULL);
 }
 
@@ -592,6 +627,61 @@ static void rg_audio_aq_close(void) {
         g_queue = NULL;
     }
     g_aq_live = 0;
+    pthread_mutex_lock(&g_aq_ring_lock);
+    g_aq_ring_r = 0;
+    g_aq_ring_n = 0;
+    pthread_mutex_unlock(&g_aq_ring_lock);
+}
+
+static void *rg_audio_aq_open_worker(void *arg) {
+    int ok;
+    (void) arg;
+    ok = rg_audio_aq_open();
+    rg_audio_lock();
+    if (g_aq_abandoned) {
+        rg_audio_unlock();
+        if (ok) {
+            rg_audio_aq_close();
+        }
+        return NULL;
+    }
+    g_aq_open_result = ok;
+    g_aq_open_done = 1;
+    rg_audio_unlock();
+    return NULL;
+}
+
+/* Core Audio can block on a machine with no usable output. Fall back instead of hanging. */
+static int rg_audio_aq_open_timed(void) {
+    pthread_t th;
+    int waited = 0;
+    g_aq_open_result = 0;
+    g_aq_open_done = 0;
+    g_aq_abandoned = 0;
+    if (pthread_create(&th, NULL, rg_audio_aq_open_worker, NULL) != 0) {
+        return 0;
+    }
+    pthread_detach(th);
+    while (waited < 2000) {
+        int done;
+        rg_audio_lock();
+        done = g_aq_open_done;
+        rg_audio_unlock();
+        if (done) {
+            return g_aq_open_result;
+        }
+        rg_audio_sleep_ms(20);
+        waited += 20;
+    }
+    rg_audio_lock();
+    if (g_aq_open_done) {
+        int ok = g_aq_open_result;
+        rg_audio_unlock();
+        return ok;
+    }
+    g_aq_abandoned = 1;
+    rg_audio_unlock();
+    return 0;
 }
 #endif
 
@@ -606,7 +696,7 @@ static int rg_audio_open_device(void) {
     }
     return 0;
 #elif defined(__APPLE__)
-    if (rg_audio_aq_open()) {
+    if (rg_audio_aq_open_timed()) {
         snprintf(g_backend, sizeof(g_backend), "coreaudio");
         return 1;
     }
@@ -640,9 +730,12 @@ static void *rg_audio_thread(void *arg) {
     int16_t mix[RG_AUDIO_FRAMES * RG_AUDIO_CH];
     (void) arg;
 #if defined(__APPLE__)
+    /* The mixer thread is the clock. AudioQueue only copies frames that are ready,
+     * so a device that never drains cannot leave wait() blocked. */
     while (g_run) {
-        if (!g_device_ok) {
-            rg_audio_mix(mix, RG_AUDIO_FRAMES);
+        rg_audio_mix(mix, RG_AUDIO_FRAMES);
+        if (g_device_ok) {
+            rg_audio_aq_push(mix);
         }
         rg_audio_sleep_ms((RG_AUDIO_FRAMES * 1000) / RG_AUDIO_RATE);
     }
@@ -799,6 +892,14 @@ double rg_audio_volume(void) {
     return v;
 }
 
+static int rg_audio_thread_running(void) {
+#if defined(_WIN32)
+    return g_thread != NULL;
+#else
+    return g_thread_live;
+#endif
+}
+
 void rg_audio_wait(int64_t voice) {
     for (;;) {
         int done = 1;
@@ -813,7 +914,13 @@ void rg_audio_wait(int64_t voice) {
         if (done) {
             return;
         }
-        rg_audio_sleep_ms(5);
+        if (!rg_audio_thread_running()) {
+            int16_t mix[RG_AUDIO_FRAMES * RG_AUDIO_CH];
+            rg_audio_mix(mix, RG_AUDIO_FRAMES);
+            rg_audio_sleep_ms((RG_AUDIO_FRAMES * 1000) / RG_AUDIO_RATE);
+        } else {
+            rg_audio_sleep_ms(5);
+        }
     }
 }
 
