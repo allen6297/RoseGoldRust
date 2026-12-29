@@ -155,7 +155,7 @@ fn main(): Int {
 
 ## `helpers`
 
-TerraLite-oriented id and world helpers. `id`, `namespace_of`, `name_of`, `same_id`, `floor_block`, and `chunk_of` run anywhere. `holding`, `block_at`, `air`, `replace_block`, and `stack_at_least` call `player` / `world` and work only inside a hook.
+Loaded from `builtin/TerraLite/helpers`. TerraLite-oriented id and world helpers. `id`, `namespace_of`, `name_of`, `same_id`, `floor_block`, and `chunk_of` run anywhere. `holding`, `block_at`, `air`, `replace_block`, and `stack_at_least` call `player` / `world` and work only inside a hook.
 
 ```rg
 import helpers;
@@ -471,7 +471,7 @@ UFCS helpers: `on_click`, `on_change`, `button`, `label`, `field`, `area`, `form
 
 ## TerraLite
 
-These crates talk to the game host. Registration helpers can run in the standalone interpreter; hook-only calls (`settings.value`, `chat.say`, `player.*`, `world.*`) throw outside a hook.
+These crates live under `builtin/TerraLite/` and talk to the game host. Registration helpers can run in the standalone interpreter; hook-only calls (`settings.value`, `chat.say`, `player.*`, `world.*`) throw outside a hook.
 
 ### `ConfigAPI`
 

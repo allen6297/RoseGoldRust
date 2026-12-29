@@ -907,7 +907,15 @@ mod tests {
         assert!(root.join("math").join("lib.rg").is_file());
         assert!(root.join("str").join("lib.rg").is_file());
         assert!(root.join("collections").join("lib.rg").is_file());
-        assert!(root.join("helpers").join("lib.rg").is_file());
+        let helpers = helpers_dir(&root).expect("helpers");
+        let bundled_helpers =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../builtin/TerraLite/helpers");
+        assert!(
+            same_file(&helpers, &bundled_helpers),
+            "{}",
+            helpers.display()
+        );
+        assert!(helpers.join("lib.rg").is_file());
         assert!(crate_name_of_file("/__rg_no_stdlib__/mods/probe.rg").is_empty());
         assert!(root.join("lib.rg").is_file());
     }
@@ -932,11 +940,12 @@ mod tests {
         let from = "/missing/TerraLite/mods/guide/src/mod.rg";
         let file = crate_dir("ModAPI", from).expect("ModAPI");
         let bundled =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../builtin/std/TerraLite/ModAPI.rg");
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../builtin/TerraLite/ModAPI.rg");
         assert!(same_file(&file, &bundled), "{}", file.display());
         assert!(file.is_file());
         let shown = generic(&weakly_canonical(&file)).to_lowercase();
-        assert!(shown.contains("rosegoldrust/builtin/std/terralite/modapi.rg"));
+        assert!(shown.contains("rosegoldrust/builtin/terralite/modapi.rg"));
+        assert!(!shown.contains("/std/terralite/"));
         assert!(!shown.contains("/tlmodapi"));
         let std_mod = crate_dir("std.ModAPI", from).expect("std.ModAPI");
         assert!(same_file(&std_mod, &bundled));
@@ -945,7 +954,7 @@ mod tests {
 
     #[test]
     fn terralite_api_files_accept_host_calls() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../builtin/std/TerraLite");
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../builtin/TerraLite");
         for name in [
             "ModAPI.rg",
             "Blocks.rg",
@@ -997,7 +1006,7 @@ mod tests {
         for name in ["Blocks", "Items", "Entities", "BlockEntities", "ConfigAPI"] {
             let file = crate_dir(name, from).unwrap_or_else(|| panic!("{name}"));
             let bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../builtin/std/TerraLite")
+                .join("../../builtin/TerraLite")
                 .join(format!("{name}.rg"));
             assert!(same_file(&file, &bundled), "{}", file.display());
             assert!(file.is_file());

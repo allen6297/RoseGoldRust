@@ -1,6 +1,6 @@
 // Item registration helpers. import Items;
 // places makes a held item put a block. stack sets the hotbar limit (1 to 64).
-// Lives at builtin/std/TerraLite/Items.rg (same folder as ModAPI).
+// Lives at builtin/TerraLite/Items.rg (same folder as ModAPI).
 class Item {
     var id: String = "";
     var name: String = "";
