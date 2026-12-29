@@ -2509,6 +2509,13 @@ static void rg_http_call(RGValue *dest, const char *name, RGValue *args, int32_t
             return;
         }
         value = headers->entries[i].value.p != NULL ? headers->entries[i].value.p : "";
+        if (key[0] == '\0' || strchr(key, ':') != NULL || strchr(key, '\r') != NULL || strchr(key, '\n') != NULL
+                || strchr(value, '\r') != NULL || strchr(value, '\n') != NULL) {
+            free(header_lines);
+            rg_throw_str("http.request invalid header");
+            rg_set_void(dest);
+            return;
+        }
         add = strlen(key) + strlen(value) + 3;
         if (header_n + add + 1 > header_cap) {
             size_t next = header_cap < 64 ? 64 : header_cap;

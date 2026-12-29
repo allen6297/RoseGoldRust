@@ -9,6 +9,7 @@
 #endif
 #endif
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -262,7 +263,11 @@ void rg_http_exchange(
         free(wmethod);
         if (err == ERROR_WINHTTP_TIMEOUT) {
             rg_http_set_error(out, "http: timeout");
-        } else if (err == ERROR_WINHTTP_SECURE_FAILURE) {
+        } else if (err == ERROR_WINHTTP_SECURE_FAILURE || err == ERROR_WINHTTP_SECURE_CERT_DATE_INVALID
+                || err == ERROR_WINHTTP_SECURE_CERT_CN_INVALID || err == ERROR_WINHTTP_SECURE_INVALID_CA
+                || err == ERROR_WINHTTP_SECURE_CERT_REV_FAILED || err == ERROR_WINHTTP_SECURE_CHANNEL_ERROR
+                || err == ERROR_WINHTTP_SECURE_INVALID_CERT || err == ERROR_WINHTTP_SECURE_CERT_REVOKED
+                || err == ERROR_WINHTTP_SECURE_CERT_WRONG_USAGE) {
             rg_http_set_error(out, "http: TLS certificate verification failed");
         } else {
             rg_http_set_error(out, "http: request failed");
@@ -393,6 +398,7 @@ void rg_http_result_free(RGHttpResult *out) {
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/types.h>
+#include <strings.h>
 #include <unistd.h>
 
 typedef struct RGHttpUrl {
@@ -1228,6 +1234,124 @@ static int rg_http_read_response(
     return 1;
 }
 
+static int rg_http_req_add(char *buf, size_t cap, int *n, const char *fmt, ...) {
+    va_list ap;
+    int wrote;
+    if (buf == NULL || n == NULL || *n < 0 || (size_t) *n >= cap) {
+        return 0;
+    }
+    va_start(ap, fmt);
+    wrote = vsnprintf(buf + *n, cap - (size_t) *n, fmt, ap);
+    va_end(ap);
+    if (wrote < 0 || (size_t) wrote >= cap - (size_t) *n) {
+        return 0;
+    }
+    *n += wrote;
+    return 1;
+}
+
+static int rg_http_header_forbidden(const char *line) {
+    const char *colon;
+    size_t nlen;
+    if (line == NULL) {
+        return 1;
+    }
+    if (strchr(line, '\r') != NULL) {
+        return 1;
+    }
+    colon = strchr(line, ':');
+    if (colon == NULL || colon == line) {
+        return 1;
+    }
+    nlen = (size_t) (colon - line);
+    return nlen == 0;
+}
+
+static int rg_http_header_is_cred(const char *line) {
+    const char *colon = strchr(line, ':');
+    size_t nlen;
+    char name[64];
+    size_t i;
+    if (colon == NULL) {
+        return 0;
+    }
+    nlen = (size_t) (colon - line);
+    if (nlen >= sizeof(name)) {
+        nlen = sizeof(name) - 1;
+    }
+    for (i = 0; i < nlen; i++) {
+        char c = line[i];
+        if (c >= 'A' && c <= 'Z') {
+            c = (char) (c - 'A' + 'a');
+        }
+        name[i] = c;
+    }
+    name[nlen] = '\0';
+    return strcmp(name, "authorization") == 0 || strcmp(name, "cookie") == 0
+            || strcmp(name, "proxy-authorization") == 0;
+}
+
+static char *rg_http_strip_creds(const char *header_lines) {
+    char *out;
+    size_t n = 0;
+    size_t cap = 64;
+    const char *line;
+    if (header_lines == NULL) {
+        return rg_http_strdup("");
+    }
+    out = (char *) malloc(cap);
+    if (out == NULL) {
+        return NULL;
+    }
+    out[0] = '\0';
+    line = header_lines;
+    while (*line != '\0') {
+        const char *nl = strchr(line, '\n');
+        size_t len = nl != NULL ? (size_t) (nl - line) : strlen(line);
+        if (len > 0) {
+            char tmp[1024];
+            if (len >= sizeof(tmp)) {
+                len = sizeof(tmp) - 1;
+            }
+            memcpy(tmp, line, len);
+            tmp[len] = '\0';
+            if (!rg_http_header_is_cred(tmp)) {
+                size_t need = n + len + 2;
+                if (need > cap) {
+                    char *grown;
+                    while (cap < need) {
+                        cap *= 2;
+                    }
+                    grown = (char *) realloc(out, cap);
+                    if (grown == NULL) {
+                        free(out);
+                        return NULL;
+                    }
+                    out = grown;
+                }
+                memcpy(out + n, tmp, len);
+                n += len;
+                out[n++] = '\n';
+                out[n] = '\0';
+            }
+        }
+        if (nl == NULL) {
+            break;
+        }
+        line = nl + 1;
+    }
+    return out;
+}
+
+static int rg_http_same_origin(const char *a, const char *b) {
+    RGHttpUrl left;
+    RGHttpUrl right;
+    if (!rg_http_parse_url(a, &left) || !rg_http_parse_url(b, &right)) {
+        return 0;
+    }
+    return left.https == right.https && left.port == right.port && strcasecmp(left.host, right.host) == 0;
+}
+
 static void rg_http_resolve_redirect(const char *current, const char *location, char *out, size_t n) {
     if (strncmp(location, "http://", 7) == 0 || strncmp(location, "https://", 8) == 0) {
         snprintf(out, n, "%s", location);
@@ -1258,6 +1382,8 @@ void rg_http_exchange(
 ) {
     char current[4096];
     char verb[32];
+    char *owned_headers = NULL;
+    const char *send_headers = header_lines;
     int redirects = 0;
     if (out == NULL) {
         return;
@@ -1284,10 +1410,12 @@ void rg_http_exchange(
         char location[2048];
         int n;
         if (!rg_http_parse_url(current, &parsed)) {
+            free(owned_headers);
             rg_http_set_error(out, "http: invalid URL");
             return;
         }
         if (!rg_http_connect(&parsed, timeout_ms, &conn, err, sizeof(err))) {
+            free(owned_headers);
             rg_http_set_error(out, err);
             return;
         }
@@ -1305,16 +1433,38 @@ void rg_http_exchange(
             } else {
                 snprintf(host_header, sizeof(host_header), "%s", parsed.host);
             }
-            n = snprintf(req_head, sizeof(req_head),
-                    "%s %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n", verb, parsed.path, host_header);
+            n = 0;
+            if (!rg_http_req_add(req_head, sizeof(req_head), &n,
+                        "%s %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n", verb, parsed.path, host_header)) {
+                rg_http_close(&conn);
+                free(owned_headers);
+                rg_http_set_error(out, "http: request headers too large");
+                return;
+            }
         }
-        if (header_lines != NULL) {
-            const char *line = header_lines;
-            while (*line != '\0' && n > 0 && (size_t) n < sizeof(req_head) - 4) {
+        if (send_headers != NULL) {
+            const char *line = send_headers;
+            while (*line != '\0') {
                 const char *nl = strchr(line, '\n');
                 size_t len = nl != NULL ? (size_t) (nl - line) : strlen(line);
                 if (len > 0) {
-                    n += snprintf(req_head + n, sizeof(req_head) - (size_t) n, "%.*s\r\n", (int) len, line);
+                    char one[1024];
+                    if (len >= sizeof(one)) {
+                        rg_http_close(&conn);
+                        free(owned_headers);
+                        rg_http_set_error(out, "http: request headers too large");
+                        return;
+                    }
+                    memcpy(one, line, len);
+                    one[len] = '\0';
+                    if (rg_http_header_forbidden(one)
+                            || !rg_http_req_add(req_head, sizeof(req_head), &n, "%s\r\n", one)) {
+                        rg_http_close(&conn);
+                        free(owned_headers);
+                        rg_http_set_error(out, rg_http_header_forbidden(one) ? "http: invalid header"
+                                : "http: request headers too large");
+                        return;
+                    }
                 }
                 if (nl == NULL) {
                     break;
@@ -1322,19 +1472,30 @@ void rg_http_exchange(
                 line = nl + 1;
             }
         }
-        if (body_len > 0) {
-            n += snprintf(req_head + n, sizeof(req_head) - (size_t) n, "Content-Length: %zu\r\n", body_len);
+        if (body_len > 0
+                && !rg_http_req_add(req_head, sizeof(req_head), &n, "Content-Length: %zu\r\n", body_len)) {
+            rg_http_close(&conn);
+            free(owned_headers);
+            rg_http_set_error(out, "http: request headers too large");
+            return;
         }
-        n += snprintf(req_head + n, sizeof(req_head) - (size_t) n, "\r\n");
+        if (!rg_http_req_add(req_head, sizeof(req_head), &n, "\r\n")) {
+            rg_http_close(&conn);
+            free(owned_headers);
+            rg_http_set_error(out, "http: request headers too large");
+            return;
+        }
         if (!rg_http_write_all(&conn, (unsigned char *) req_head, (size_t) n, timeout_ms)
                 || (body_len > 0 && !rg_http_write_all(&conn, body, body_len, timeout_ms))) {
             rg_http_close(&conn);
+            free(owned_headers);
             rg_http_set_error(out, "http: write failed");
             return;
         }
         if (!rg_http_read_response(&conn, timeout_ms, &status, &headers, &resp_body, &resp_len, location,
                     sizeof(location), err, sizeof(err))) {
             rg_http_close(&conn);
+            free(owned_headers);
             rg_http_set_error(out, err);
             return;
         }
@@ -1346,8 +1507,22 @@ void rg_http_exchange(
             if (strncmp(next, "http://", 7) != 0 && strncmp(next, "https://", 8) != 0) {
                 free(headers);
                 free(resp_body);
+                free(owned_headers);
                 rg_http_set_error(out, "http: invalid redirect");
                 return;
+            }
+            if (strncmp(current, "https://", 8) == 0 && strncmp(next, "http://", 7) == 0) {
+                free(headers);
+                free(resp_body);
+                free(owned_headers);
+                rg_http_set_error(out, "http: refused HTTPS redirect to HTTP");
+                return;
+            }
+            if (!rg_http_same_origin(current, next)) {
+                char *stripped = rg_http_strip_creds(send_headers);
+                free(owned_headers);
+                owned_headers = stripped;
+                send_headers = owned_headers;
             }
             snprintf(current, sizeof(current), "%s", next);
             if (status == 303) {
@@ -1360,6 +1535,7 @@ void rg_http_exchange(
             redirects++;
             continue;
         }
+        free(owned_headers);
         out->status = status;
         out->headers = headers;
         out->body = resp_body;

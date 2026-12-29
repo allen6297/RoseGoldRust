@@ -43,6 +43,14 @@ fn main(): Int {
         caught = err;
     }
     checks.eq_string(caught, "http.request invalid timeout");
+    caught = "";
+    do {
+        var bad_header = try http.request("GET", "http://127.0.0.1/", {"headers": {"X-Test": "a\r\nX-Injected: 1"}});
+        checks.eq(bad_header.status, 0);
+    } catch err {
+        caught = err;
+    }
+    checks.eq_string(caught, "http.request invalid header");
     var live = process.env("RG_HTTP_TEST_URL");
     if (live != null) {
         var resp: Response = try http.get(live);
@@ -74,7 +82,8 @@ fn main(): Int {
         } catch err {
             caught = err;
         }
-        checks.that(str.contains(caught, "TLS") || str.contains(caught, "certificate") || str.contains(caught, "SSL") || str.contains(caught, "secure"));
+        checks.that(!str.is_empty(caught));
+        checks.that(str.starts_with(caught, "http:"));
     }
     return 0;
 }

@@ -5531,7 +5531,19 @@ impl Interp {
             let data = header_map.borrow();
             for key in &data.order {
                 match data.fields.get(key) {
-                    Some(Value::String(value)) => headers.push((key.clone(), value.clone())),
+                    Some(Value::String(value))
+                        if !key.is_empty()
+                            && !key.contains(':')
+                            && !key.contains('\r')
+                            && !key.contains('\n')
+                            && !value.contains('\r')
+                            && !value.contains('\n') =>
+                    {
+                        headers.push((key.clone(), value.clone()))
+                    }
+                    Some(Value::String(_)) => {
+                        return Err(self.io_throw("http.request invalid header", line, col))
+                    }
                     _ => {
                         return Err(self.io_throw(
                             "http.request header values must be String",

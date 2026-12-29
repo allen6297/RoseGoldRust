@@ -29,6 +29,7 @@ fn request_labeled(method: String, target: String, opts: Map, label: String) thr
     if (opts.has("headers")) {
         headers = opts["headers"];
     }
+    try checked_headers(headers, label);
     var body = "";
     if (opts.has("body")) {
         body = opts["body"];
@@ -56,6 +57,19 @@ fn checked_method(method: String, label: String) throws: String {
         i += 1;
     }
     return verb;
+}
+
+fn has_break(s: String): Bool {
+    return str.find(s, "\r") >= 0 || str.find(s, "\n") >= 0;
+}
+
+fn checked_headers(headers: Map, label: String) throws {
+    for name in headers {
+        var value = headers[name];
+        if (str.is_empty(name) || str.find(name, ":") >= 0 || has_break(name) || has_break(value)) {
+            throw label + " invalid header";
+        }
+    }
 }
 
 fn checked_url(target: String, label: String) throws: String {
