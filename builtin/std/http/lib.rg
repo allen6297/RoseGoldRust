@@ -72,8 +72,24 @@ fn checked_headers(headers: Map, label: String) throws {
     }
 }
 
+fn has_ctl(s: String): Bool {
+    var i = 0;
+    var n = str.length(s);
+    while (i < n) {
+        var ch = s[i];
+        if (ch == "\r" || ch == "\n" || ch == " " || ch == "\t") {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
 fn checked_url(target: String, label: String) throws: String {
     var parsed: Url = Url { scheme: "", userinfo: "", host: "", port: -1, path: "", query: "", fragment: "" };
+    if (has_ctl(target)) {
+        throw label + " invalid URL";
+    }
     do {
         parsed = try url.parse(target);
     } catch err {

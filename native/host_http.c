@@ -502,6 +502,12 @@ static int rg_http_parse_url(const char *url, RGHttpUrl *out) {
     if (url == NULL || out == NULL) {
         return 0;
     }
+    for (p = url; *p != '\0'; p++) {
+        unsigned char ch = (unsigned char) *p;
+        if (ch <= 0x20 || ch == 0x7f) {
+            return 0;
+        }
+    }
     memset(out, 0, sizeof(*out));
     if (strncmp(url, "https://", 8) == 0) {
         out->https = 1;

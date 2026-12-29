@@ -51,6 +51,14 @@ fn main(): Int {
         caught = err;
     }
     checks.eq_string(caught, "http.request invalid header");
+    caught = "";
+    do {
+        var bad_path = try http.get("http://127.0.0.1/\r\nX-Injected: 1");
+        checks.eq(bad_path.status, 0);
+    } catch err {
+        caught = err;
+    }
+    checks.eq_string(caught, "http.get invalid URL");
     var live = process.env("RG_HTTP_TEST_URL");
     if (live != null) {
         var resp: Response = try http.get(live);
