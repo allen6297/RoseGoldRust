@@ -60,7 +60,8 @@ enum {
     RG_M_HAS = 4,
     RG_M_KEYS = 5,
     RG_M_REMOVE = 6,
-    RG_M_INSERT = 7
+    RG_M_INSERT = 7,
+    RG_M_VALUES = 8
 };
 
 typedef struct RGValue {

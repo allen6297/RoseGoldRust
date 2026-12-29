@@ -1100,6 +1100,45 @@ static void rg_io_call(RGValue *dest, const char *name, RGValue *args, int32_t a
         free(path);
         return;
     }
+    if (strcmp(name, "read_line") == 0) {
+        RGBuf buf;
+        int c;
+        if (argc != 0) {
+            rg_fail("io.read_line takes 0 arguments");
+            return;
+        }
+        memset(&buf, 0, sizeof(buf));
+        c = fgetc(stdin);
+        if (c == EOF) {
+            rg_set_void(dest);
+            return;
+        }
+        while (c != EOF && c != '\n') {
+            rg_buf_ch(&buf, (char) c);
+            c = fgetc(stdin);
+        }
+        if (buf.n > 0 && buf.s[buf.n - 1] == '\r') {
+            buf.n--;
+        }
+        rg_set_string(dest, rg_buf_take(&buf));
+        free(buf.s);
+        return;
+    }
+    if (strcmp(name, "read_stdin") == 0) {
+        RGBuf buf;
+        int c;
+        if (argc != 0) {
+            rg_fail("io.read_stdin takes 0 arguments");
+            return;
+        }
+        memset(&buf, 0, sizeof(buf));
+        while ((c = fgetc(stdin)) != EOF) {
+            rg_buf_ch(&buf, (char) c);
+        }
+        rg_set_string(dest, rg_buf_take(&buf));
+        free(buf.s);
+        return;
+    }
     rg_fail("unknown function __io");
 }
 

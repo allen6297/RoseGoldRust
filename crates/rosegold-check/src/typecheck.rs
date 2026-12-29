@@ -944,6 +944,12 @@ impl<'a> TypeChecker<'a> {
         if is_array_ty(&obj) || is_map_ty(&obj) || obj == "String" || obj == "Str" {
             return if e.text == "len" {
                 "Int".into()
+            } else if is_map_ty(&obj) && e.text == "keys" {
+                "Array[String]".into()
+            } else if is_map_ty(&obj) && e.text == "values" {
+                map_values_ty(&obj)
+            } else if is_map_ty(&obj) && e.text == "has" {
+                "Bool".into()
             } else {
                 String::new()
             };
@@ -1170,6 +1176,7 @@ impl<'a> TypeChecker<'a> {
                 "len" => "Int".into(),
                 "has" => "Bool".into(),
                 "keys" => "Array[String]".into(),
+                "values" => map_values_ty(&obj),
                 "insert" => "Void".into(),
                 "remove" => String::new(),
                 _ => String::new(),
@@ -2167,7 +2174,7 @@ impl<'a> TypeChecker<'a> {
                 }
             }
             "process" => {
-                if name == "argv" {
+                if name == "argv" || name == "env" || name == "has_env" {
                     self.check_arity(&label, 1, n, line, col);
                 } else if name == "argc" {
                     self.check_arity(&label, 0, n, line, col);
@@ -2185,7 +2192,7 @@ impl<'a> TypeChecker<'a> {
             },
             "__str" => match name {
                 "slice" | "replace" => self.check_arity(&label, 3, n, line, col),
-                "repeat" | "contains" | "starts_with" | "ends_with" | "split" | "find" => {
+                "repeat" | "contains" | "starts_with" | "ends_with" | "split" | "find" | "cmp" => {
                     self.check_arity(&label, 2, n, line, col)
                 }
                 "length" | "is_empty" | "upper" | "lower" | "trim" => {
@@ -2200,6 +2207,10 @@ impl<'a> TypeChecker<'a> {
                 }
                 "read_text" | "read_lines" | "list_dir" | "mkdir" | "read_bytes" => {
                     self.check_arity(&label, 1, n, line, col);
+                    self.require_try(true, name, line, col);
+                }
+                "read_line" | "read_stdin" => {
+                    self.check_arity(&label, 0, n, line, col);
                     self.require_try(true, name, line, col);
                 }
                 "exists" | "remove" => self.check_arity(&label, 1, n, line, col),
@@ -2515,7 +2526,7 @@ impl<'a> TypeChecker<'a> {
         }
         if is_map_ty(obj) {
             match e.text.as_str() {
-                "len" | "keys" => {
+                "len" | "keys" | "values" => {
                     self.check_arity(&format!("{obj}.{}", e.text), 0, n, e.span.line, e.span.col);
                     return;
                 }
@@ -4719,6 +4730,21 @@ fn future_elem(ty: &str) -> String {
 fn is_map_ty(ty: &str) -> bool {
     ty == "Map" || (ty.len() > 4 && ty.starts_with("Map[") && ty.ends_with(']'))
 }
+fn map_values_ty(ty: &str) -> String {
+    let args = types::type_arg_list(ty);
+    let elem = if args.len() >= 2 {
+        args[1].clone()
+    } else if args.len() == 1 {
+        args[0].clone()
+    } else {
+        String::new()
+    };
+    if elem.is_empty() {
+        "Array".into()
+    } else {
+        format!("Array[{elem}]")
+    }
+}
 fn is_numeric(ty: &str) -> bool {
     ty == "Int" || ty == "Float"
 }
@@ -4910,6 +4936,12 @@ fn host_return(module: &str, name: &str) -> String {
     if module == "process" && name == "argc" {
         return "Int".into();
     }
+    if module == "process" && name == "has_env" {
+        return "Bool".into();
+    }
+    if module == "process" && name == "env" {
+        return String::new();
+    }
     match module {
         "__math" => {
             if matches!(
@@ -4930,14 +4962,15 @@ fn host_return(module: &str, name: &str) -> String {
             }
         }
         "__str" => match name {
-            "length" | "find" => "Int".into(),
+            "length" | "find" | "cmp" => "Int".into(),
             "contains" | "starts_with" | "ends_with" | "is_empty" => "Bool".into(),
             "split" => "Array[String]".into(),
             _ => "String".into(),
         },
         "__io" => match name {
             "exists" | "remove" => "Bool".into(),
-            "read_text" => "String".into(),
+            "read_text" | "read_stdin" => "String".into(),
+            "read_line" => String::new(),
             "read_lines" | "list_dir" => "Array[String]".into(),
             "read_bytes" => "Array[Int]".into(),
             _ => "Void".into(),

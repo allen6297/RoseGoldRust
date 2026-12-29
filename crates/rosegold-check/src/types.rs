@@ -66,6 +66,9 @@ pub fn subst_type(ty: &str, env: &HashMap<String, String>) -> String {
     if ty.is_empty() {
         return String::new();
     }
+    if let Some(substituted) = subst_fn_type(ty, env) {
+        return substituted;
+    }
     let args = type_arg_list(ty);
     let mut head = type_head(ty);
     if args.is_empty() {
@@ -76,6 +79,55 @@ pub fn subst_type(ty: &str, env: &HashMap<String, String>) -> String {
         head = mapped.clone();
     }
     type_apply(&head, &out)
+}
+
+fn subst_fn_type(ty: &str, env: &HashMap<String, String>) -> Option<String> {
+    if !ty.starts_with("fn(") {
+        return None;
+    }
+    let chars: Vec<char> = ty.chars().collect();
+    let mut i = 3;
+    let mut depth = 1;
+    let mut cur = String::new();
+    let mut params = Vec::new();
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '(' {
+            depth += 1;
+            cur.push(c);
+        } else if c == ')' {
+            depth -= 1;
+            if depth == 0 {
+                let trimmed = cur.trim();
+                if !trimmed.is_empty() {
+                    params.push(subst_type(trimmed, env));
+                }
+                i += 1;
+                let ret = if i < chars.len() && chars[i] == ':' {
+                    chars[i + 1..].iter().collect::<String>()
+                } else {
+                    "Void".into()
+                };
+                let ret = subst_type(ret.trim(), env);
+                let mut out = String::from("fn(");
+                out.push_str(&params.join(", "));
+                out.push(')');
+                if ret != "Void" {
+                    out.push(':');
+                    out.push_str(&ret);
+                }
+                return Some(out);
+            }
+            cur.push(c);
+        } else if c == ',' && depth == 1 {
+            params.push(subst_type(cur.trim(), env));
+            cur.clear();
+        } else {
+            cur.push(c);
+        }
+        i += 1;
+    }
+    None
 }
 
 pub fn type_env_from(params: &[TypeParam], args: &[String]) -> HashMap<String, String> {

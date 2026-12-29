@@ -71,4 +71,6 @@ The browser runtime is the same parser, checker, and bytecode VM as `rg run`. It
 
 The browser cannot open the user's disk. `std.io` uses an in-memory virtual filesystem rooted at `/app`. Text and binary reads and writes, directory listing, `mkdir`, `copy`, and `rename` operate on that virtual filesystem. Files the program writes appear under the page output as text.
 
+The browser has no process environment and no standard input. `process.env` returns `null`, `process.has_env` is false, `io.read_line` returns `null`, and `io.read_stdin` returns `""`.
+
 `rg web` looks for the runtime in this order: `ROSEGOLD_WASM`, `rosegold.wasm` next to `rg`, then `target/wasm32-unknown-unknown/release/rosegold_wasm.wasm`. If none of those exist and this repository is the working tree, it builds the wasm crate.

@@ -779,3 +779,14 @@ fn io_filesystem_ops_stay_inside_sandbox() {
     assert!(!escaped_copy, "copy escaped the sandbox");
     assert!(!escaped_write, "write or rename escaped the sandbox");
 }
+
+#[test]
+fn process_env_reads_and_missing() {
+    let source = "fn main(): Int {\n    checks.that(process.has_env(\"RG_EVAL_ENV_TEST\"));\n    checks.eq_string(process.env(\"RG_EVAL_ENV_TEST\"), \"from-eval\");\n    checks.that(!process.has_env(\"RG_EVAL_ENV_MISSING\"));\n    checks.that(process.env(\"RG_EVAL_ENV_MISSING\") == null);\n    return 0;\n}\n";
+    std::env::set_var("RG_EVAL_ENV_TEST", "from-eval");
+    std::env::remove_var("RG_EVAL_ENV_MISSING");
+    let result = run_source(source, "env.rg", &["env.rg".to_string()]);
+    std::env::remove_var("RG_EVAL_ENV_TEST");
+    assert!(result.ok, "{}", result.message);
+}
+

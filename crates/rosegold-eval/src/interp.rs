@@ -64,6 +64,77 @@ fn host_unix_ms() -> i64 {
     }
 }
 
+fn host_has_env(name: &str) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = name;
+        false
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::env::var_os(name).is_some()
+    }
+}
+
+fn host_env(name: &str) -> Option<String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = name;
+        None
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
+    }
+}
+
+fn host_read_line() -> Result<Option<String>, String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        Ok(None)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut buf = String::new();
+        let n = std::io::BufRead::read_line(&mut std::io::stdin().lock(), &mut buf)
+            .map_err(|err| format!("cannot read stdin: {err}"))?;
+        if n == 0 {
+            return Ok(None);
+        }
+        if buf.ends_with('\n') {
+            buf.pop();
+            if buf.ends_with('\r') {
+                buf.pop();
+            }
+        }
+        Ok(Some(buf))
+    }
+}
+
+fn host_read_stdin() -> Result<String, String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        Ok(String::new())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut buf = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf)
+            .map_err(|err| format!("cannot read stdin: {err}"))?;
+        Ok(buf)
+    }
+}
+
+fn utf16_cmp(a: &str, b: &str) -> i64 {
+    let left: Vec<u16> = a.encode_utf16().collect();
+    let right: Vec<u16> = b.encode_utf16().collect();
+    match left.cmp(&right) {
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
+    }
+}
+
 fn host_sleep_ms(ms: u64) {
     #[cfg(target_arch = "wasm32")]
     {
@@ -3436,6 +3507,23 @@ impl Interp {
             }
             return Ok(Value::Int(self.argv.len() as i64));
         }
+        if module == "process" && name == "has_env" {
+            if args.len() != 1 {
+                return Err(self.runtime("process.has_env takes 1 argument", line, col));
+            }
+            let key = need_string(self, &args, 0, "process.has_env", line, col)?;
+            return Ok(Value::Bool(host_has_env(&key)));
+        }
+        if module == "process" && name == "env" {
+            if args.len() != 1 {
+                return Err(self.runtime("process.env takes 1 argument", line, col));
+            }
+            let key = need_string(self, &args, 0, "process.env", line, col)?;
+            return Ok(match host_env(&key) {
+                Some(value) => Value::String(value),
+                None => Value::Void,
+            });
+        }
         if module == "checks" {
             return self.call_checks(name, &args, line, col);
         }
@@ -4924,6 +5012,12 @@ impl Interp {
                 }
                 Ok(Value::Int(utf16_find(&need_str(0)?, &need_str(1)?)))
             }
+            "cmp" => {
+                if args.len() != 2 {
+                    return Err(self.runtime("str.cmp takes 2 arguments", line, col));
+                }
+                Ok(Value::Int(utf16_cmp(&need_str(0)?, &need_str(1)?)))
+            }
             _ => Err(self.runtime(&format!("unknown function __str.{name}"), line, col)),
         }
     }
@@ -5185,6 +5279,25 @@ impl Interp {
                         line,
                         col,
                     )),
+                }
+            }
+            "read_line" => {
+                if !args.is_empty() {
+                    return Err(self.runtime("io.read_line takes 0 arguments", line, col));
+                }
+                match host_read_line() {
+                    Ok(Some(text)) => Ok(Value::String(text)),
+                    Ok(None) => Ok(Value::Void),
+                    Err(msg) => Err(self.io_throw(&msg, line, col)),
+                }
+            }
+            "read_stdin" => {
+                if !args.is_empty() {
+                    return Err(self.runtime("io.read_stdin takes 0 arguments", line, col));
+                }
+                match host_read_stdin() {
+                    Ok(text) => Ok(Value::String(text)),
+                    Err(msg) => Err(self.io_throw(&msg, line, col)),
                 }
             }
             _ => Err(self.runtime(&format!("unknown function __io.{name}"), line, col)),
@@ -5937,6 +6050,18 @@ impl Interp {
                     .map(Value::String)
                     .collect();
                 return Ok(Value::array(keys));
+            }
+            if name == "values" {
+                if !args.is_empty() {
+                    return Err(self.runtime("Map.values takes 0 arguments", line, col));
+                }
+                let dict = dict.borrow();
+                let values = dict
+                    .order
+                    .iter()
+                    .map(|key| dict.fields.get(key).cloned().unwrap_or(Value::Void))
+                    .collect();
+                return Ok(Value::array(values));
             }
             if name == "remove" {
                 if args.len() != 1 {

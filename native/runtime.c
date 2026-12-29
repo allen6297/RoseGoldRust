@@ -1247,6 +1247,39 @@ static char *rg_utf16_slice(const char *s, int64_t start, int64_t end) {
     return out;
 }
 
+static int64_t rg_utf16_cmp(const char *a, const char *b) {
+    size_t na = 0;
+    size_t nb = 0;
+    uint16_t *ua;
+    uint16_t *ub;
+    size_t i;
+    size_t n;
+    ua = rg_utf16_units(a, &na);
+    ub = rg_utf16_units(b, &nb);
+    n = na < nb ? na : nb;
+    for (i = 0; i < n; i++) {
+        if (ua[i] < ub[i]) {
+            free(ua);
+            free(ub);
+            return -1;
+        }
+        if (ua[i] > ub[i]) {
+            free(ua);
+            free(ub);
+            return 1;
+        }
+    }
+    free(ua);
+    free(ub);
+    if (na < nb) {
+        return -1;
+    }
+    if (na > nb) {
+        return 1;
+    }
+    return 0;
+}
+
 static int64_t rg_utf16_find(const char *hay, const char *needle) {
     const char *hit;
     const unsigned char *p;
@@ -2207,6 +2240,18 @@ void rg_method(RGValue *dest, RGValue *base, int32_t argc, int32_t op) {
             rg_set_void(dest);
             return;
         }
+        if (op == RG_M_VALUES) {
+            if (nargs != 0) {
+                rg_fail("Map.values takes 0 arguments");
+                return;
+            }
+            RGArray *arr = rg_alloc_array(m->len);
+            for (int32_t i = 0; i < m->len; i++) {
+                rg_copy(&arr->items[i], &m->entries[i].value);
+            }
+            rg_set_array(dest, arr);
+            return;
+        }
         rg_fail("Map has no method");
         return;
     }
@@ -3040,6 +3085,8 @@ void rg_call_method(RGValue *dest, RGValue *base, int32_t argc, const char *name
             op = RG_M_REMOVE;
         } else if (strcmp(name, "insert") == 0) {
             op = RG_M_INSERT;
+        } else if (strcmp(name, "values") == 0) {
+            op = RG_M_VALUES;
         }
         if (op != 0) {
             rg_method(dest, base, argc, op);
@@ -4568,6 +4615,32 @@ static void rg_process_call(RGValue *dest, const char *name, RGValue *args, int3
         rg_set_string(dest, g_argv[i] != NULL ? g_argv[i] : "");
         return;
     }
+    if (strcmp(name, "has_env") == 0) {
+        const char *key;
+        if (argc != 1) {
+            rg_fail("process.has_env takes 1 argument");
+            return;
+        }
+        key = rg_arg_str(args, 0, argc, "process.has_env");
+        rg_set_bool(dest, getenv(key) != NULL);
+        return;
+    }
+    if (strcmp(name, "env") == 0) {
+        const char *key;
+        const char *val;
+        if (argc != 1) {
+            rg_fail("process.env takes 1 argument");
+            return;
+        }
+        key = rg_arg_str(args, 0, argc, "process.env");
+        val = getenv(key);
+        if (val == NULL) {
+            rg_set_void(dest);
+            return;
+        }
+        rg_set_string(dest, val);
+        return;
+    }
     rg_fail("unknown function process");
     return;
 }
@@ -4997,6 +5070,18 @@ static void rg_str_call(RGValue *dest, const char *name, RGValue *args, int32_t 
         s = rg_arg_str(args, 0, argc, "__str.find");
         sub = rg_arg_str(args, 1, argc, "__str.find");
         rg_set_int(dest, rg_utf16_find(s, sub));
+        return;
+    }
+    if (strcmp(name, "cmp") == 0) {
+        const char *a;
+        const char *b;
+        if (argc != 2) {
+            rg_fail("str.cmp takes 2 arguments");
+            return;
+        }
+        a = rg_arg_str(args, 0, argc, "__str.cmp");
+        b = rg_arg_str(args, 1, argc, "__str.cmp");
+        rg_set_int(dest, rg_utf16_cmp(a, b));
         return;
     }
     rg_fail("unknown function __str");

@@ -708,6 +708,57 @@ fn llvm_filesystem_ops_stay_inside_sandbox() {
 }
 
 #[test]
+fn stdin_and_env_work_on_interpreter_and_llvm() {
+    let dir = std::env::temp_dir().join(format!("rg-stdin-env-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("stdin.rg"),
+        "import io;\nfn main(): Int {\n    print(try io.read_line());\n    print(try io.read_line());\n    print(try io.read_stdin());\n    print(try io.read_line() == null);\n    print(process.env(\"RG_CLI_ENV_TEST\"));\n    print(process.has_env(\"RG_CLI_ENV_TEST\"));\n    print(process.has_env(\"RG_CLI_ENV_MISSING\"));\n    return 0;\n}\n",
+    )
+    .unwrap();
+    let exe = env!("CARGO_BIN_EXE_rg");
+    for args in [&["run", "stdin.rg"][..], &["llvm", "--run", "stdin.rg"][..]] {
+        if args[0] == "llvm" && !clang_available() {
+            eprintln!("skipping llvm stdin run: clang not on PATH");
+            continue;
+        }
+        let mut child = Command::new(exe)
+            .args(args)
+            .current_dir(&dir)
+            .env("RG_CLI_ENV_TEST", "from-cli")
+            .env_remove("RG_CLI_ENV_MISSING")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn rg");
+        {
+            use std::io::Write;
+            child
+                .stdin
+                .as_mut()
+                .unwrap()
+                .write_all(b"hello\r\nworld\nrest")
+                .unwrap();
+        }
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(
+            out.status.code().unwrap_or(1),
+            0,
+            "args={args:?} stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+            "hello\nworld\nrest\ntrue\nfrom-cli\ntrue\nfalse\n",
+            "args={args:?}"
+        );
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn llvm_uncaught_runtime_error_keeps_message() {
     if !clang_available() {
         eprintln!("skipping llvm_uncaught_runtime_error_keeps_message: clang not on PATH");

@@ -211,6 +211,8 @@ fn add_member(
                 ("rename", "io.rename(src, dst) throws"),
                 ("read_bytes", "io.read_bytes(path) throws"),
                 ("write_bytes", "io.write_bytes(path, bytes) throws"),
+                ("read_line", "io.read_line() throws"),
+                ("read_stdin", "io.read_stdin() throws"),
             ],
         ),
         "time" => add_rows(
@@ -311,7 +313,12 @@ fn add_member(
         "process" => add_rows(
             out,
             "method",
-            &[("argv", "process.argv(i)"), ("argc", "process.argc()")],
+            &[
+                ("argv", "process.argv(i)"),
+                ("argc", "process.argc()"),
+                ("env", "process.env(name) — value or null"),
+                ("has_env", "process.has_env(name)"),
+            ],
         ),
         _ => add_unknown_recv(out, recv, program, source, path, offset),
     }

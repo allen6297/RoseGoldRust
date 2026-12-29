@@ -146,6 +146,12 @@ fn main(): Int {
 | `slice[T](xs, start, end)` | Half-open slice with clamped indexes |
 | `flatten[T](rows)` | Concatenate `Array[Array[T]]` |
 | `any(xs)` / `all(xs)` | `Array[Bool]`. Empty `any` is false; empty `all` is true |
+| `sorted_ints(xs)` | Stable copy of `Array[Int]` in ascending order |
+| `sorted_floats(xs)` | Stable copy of `Array[Float]` in ascending order. `NaN` compares equal to every value |
+| `sorted_strings(xs)` | Stable copy of `Array[String]` in UTF-16 order |
+| `sorted_by[T](xs, cmp)` | Stable copy ordered by `cmp(a, b)`. Negative means `a` comes first, `0` keeps the original order, positive means `b` comes first |
+
+`sorted_*` and `sorted_by` return a new array and leave the input unchanged.
 
 ## `helpers`
 
@@ -219,6 +225,32 @@ Binary data uses `Array[Int]`. Each element is one byte in `0 .. 255`. The langu
 | `rename(src, dst) throws` | Rename or move a file or directory |
 | `read_bytes(path) throws` | Whole file as `Array[Int]` bytes |
 | `write_bytes(path, bytes) throws` | Write `Array[Int]` bytes |
+| `read_line() throws` | Next stdin line without the terminator. `null` at end of input. An empty line is `""` |
+| `read_stdin() throws` | Rest of stdin as a string. Empty when stdin is already at end of input |
+
+`read_line` and `read_stdin` read the process standard input. They throw when stdin cannot be read as UTF-8 text. `rg web` has no browser stdin, so `read_line` returns `null` and `read_stdin` returns `""`.
+
+## `process`
+
+`process` is a host module, not a `builtin/std` crate. `argv` and `argc` match the built-in `argv` / `argv_len` functions. Environment reads do not change the process environment.
+
+```rg
+fn main(): Int {
+    checks.that(process.argc() >= 1);
+    checks.that(!process.has_env("RG_MISSING_ENV_XYZ"));
+    checks.that(process.env("RG_MISSING_ENV_XYZ") == null);
+    return 0;
+}
+```
+
+| Name | Role |
+| --- | --- |
+| `argv(i)` | Process argument `i` as `String` |
+| `argc()` | Number of process arguments |
+| `env(name)` | Environment value, or `null` when `name` is missing |
+| `has_env(name)` | True when `name` is set, including when the value is empty |
+
+`rg web` reports every environment variable as missing.
 
 ## `path`
 

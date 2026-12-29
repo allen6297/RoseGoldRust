@@ -144,7 +144,7 @@ Of those stored entries, the game uses two:
 
 TerraLite does not ship its own std. `Session::load` uses the Rust tree.
 
-Language hosts: `checks` (`eq`, `neq`, `eq_string`, `that`, `truthy`), `process` (`argv`, `argc`), `__math`, `__str`, `__io`, `__uuid`, `__time`, `__path`, `__json`, `__regex`, `__ui`. Top-level `print`, `len`, `assert`, `argv`, and `argv_len` are the interpreter, not TerraLite.
+Language hosts: `checks` (`eq`, `neq`, `eq_string`, `that`, `truthy`), `process` (`argv`, `argc`, `env`, `has_env`), `__math`, `__str`, `__io`, `__uuid`, `__time`, `__path`, `__json`, `__regex`, `__ui`. Top-level `print`, `len`, `assert`, `argv`, and `argv_len` are the interpreter, not TerraLite.
 
 Std children: `std.math`, `std.str`, `std.io`, `std.vec`, `std.time`, `std.path`, `std.json`, `std.regex`, `std.ui`, `std.collections`, `std.helpers`, `std.ModAPI`, `std.Blocks`, `std.Items`, `std.Entities`, `std.BlockEntities`, `std.GUIAPI`, `std.SettingsAPI`.
 
