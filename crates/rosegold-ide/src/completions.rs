@@ -362,6 +362,36 @@ fn add_member(
                 ("valid", "json.valid(s)"),
             ],
         ),
+        "compress" => add_rows(
+            out,
+            "method",
+            &[
+                ("gzip", "compress.gzip(bytes) throws"),
+                ("gunzip", "compress.gunzip(bytes) throws"),
+                ("deflate", "compress.deflate(bytes) throws"),
+                ("inflate", "compress.inflate(bytes) throws"),
+                ("zlib", "compress.zlib(bytes) throws"),
+                ("unzlib", "compress.unzlib(bytes) throws"),
+            ],
+        ),
+        "toml" => add_rows(
+            out,
+            "method",
+            &[
+                ("parse", "toml.parse(s) throws"),
+                ("stringify", "toml.stringify(v) throws"),
+                ("valid", "toml.valid(s)"),
+            ],
+        ),
+        "yaml" => add_rows(
+            out,
+            "method",
+            &[
+                ("parse", "yaml.parse(s) throws"),
+                ("stringify", "yaml.stringify(v) throws"),
+                ("valid", "yaml.valid(s)"),
+            ],
+        ),
         "csv" => add_rows(
             out,
             "method",
@@ -507,6 +537,8 @@ fn add_member(
                 ("argc", "process.argc()"),
                 ("env", "process.env(name) — value or null"),
                 ("has_env", "process.has_env(name)"),
+                ("run", "process.run(program, args) throws"),
+                ("run_opts", "process.run_opts(program, args, opts) throws"),
             ],
         ),
         _ => add_unknown_recv(out, recv, program, source, path, offset),

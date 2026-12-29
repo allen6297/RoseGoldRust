@@ -2178,6 +2178,12 @@ impl<'a> TypeChecker<'a> {
                     self.check_arity(&label, 1, n, line, col);
                 } else if name == "argc" {
                     self.check_arity(&label, 0, n, line, col);
+                } else if name == "run" {
+                    self.check_arity(&label, 2, n, line, col);
+                    self.require_try(true, name, line, col);
+                } else if name == "run_opts" {
+                    self.check_arity(&label, 3, n, line, col);
+                    self.require_try(true, name, line, col);
                 } else {
                     miss(self);
                 }
@@ -2251,6 +2257,23 @@ impl<'a> TypeChecker<'a> {
                     self.check_arity(&label, 1, n, line, col);
                     self.require_try(true, name, line, col);
                 } else if name == "valid" || name == "stringify" {
+                    self.check_arity(&label, 1, n, line, col);
+                } else {
+                    miss(self);
+                }
+            }
+            "__compress" => match name {
+                "gzip" | "gunzip" | "deflate" | "inflate" | "zlib" | "unzlib" => {
+                    self.check_arity(&label, 1, n, line, col);
+                    self.require_try(true, name, line, col);
+                }
+                _ => miss(self),
+            },
+            "__toml" | "__yaml" => {
+                if name == "parse" || name == "stringify" {
+                    self.check_arity(&label, 1, n, line, col);
+                    self.require_try(true, name, line, col);
+                } else if name == "valid" {
                     self.check_arity(&label, 1, n, line, col);
                 } else {
                     miss(self);
@@ -4954,6 +4977,9 @@ fn host_return(module: &str, name: &str) -> String {
     if module == "process" && name == "env" {
         return String::new();
     }
+    if module == "process" && (name == "run" || name == "run_opts") {
+        return "Map".into();
+    }
     match module {
         "__math" => {
             if matches!(
@@ -5008,6 +5034,16 @@ fn host_return(module: &str, name: &str) -> String {
         }
         "__path" => "String".into(),
         "__json" => {
+            if name == "valid" {
+                "Bool".into()
+            } else if name == "stringify" {
+                "String".into()
+            } else {
+                String::new()
+            }
+        }
+        "__compress" => "Array[Int]".into(),
+        "__toml" | "__yaml" => {
             if name == "valid" {
                 "Bool".into()
             } else if name == "stringify" {
