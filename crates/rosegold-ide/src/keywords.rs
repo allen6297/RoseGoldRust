@@ -90,8 +90,8 @@ pub const EXPORT_HINTS: &[(&str, &str)] = &[
 ];
 
 pub const TYPES: &[&str] = &[
-    "Int", "Float", "String", "Bool", "Void", "Array", "Map", "Range", "Future", "UUID", "Vec2",
-    "Vec3", "Window", "Color",
+    "Int", "Float", "String", "Str", "Bool", "Void", "Ptr", "Array", "Map", "Range", "Future",
+    "UUID", "Vec2", "Vec3", "Window", "Color",
 ];
 
 pub fn is_keyword(name: &str) -> bool {

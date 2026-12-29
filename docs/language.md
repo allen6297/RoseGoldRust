@@ -730,7 +730,7 @@ Lookup order:
 
 Dotted names map to directories. A module directory is every `.rg` file in it. Cycles are `cyclic import of module 'name'`.
 
-Child crates of `std` load by short name (`import math`) or dotted name (`import std.math`). `from std.math import clamp` binds the exported function directly. TerraLite crates live under `builtin/std/TerraLite/` and import as `ConfigAPI`, `GUIAPI`, `SettingsAPI`, `ModAPI`, and the rest.
+Child crates of `std` load by short name (`import math`) or dotted name (`import std.math`). `from std.math import clamp` binds the exported function directly. TerraLite crates live under `builtin/TerraLite/` and import as `ConfigAPI`, `GUIAPI`, `SettingsAPI`, `ModAPI`, `helpers`, and the rest.
 
 ```rg
 mod util {
@@ -965,7 +965,7 @@ Builds the Godot 4 GDExtension host (`godot/src/rosegold_language.c`) and lowers
 
 ### `rg ide`
 
-Line-delimited JSON language service on stdin. Methods: `ping`, `check`, `hover`, `complete`, `goto`, `signature`, `usages`, `rename`, `format`, `inlays`, `tests`, `code_actions`. Editor offsets, columns, and ranges are UTF-16 code units. Requests may include unsaved open buffers; check, hover, usages, rename, and from-import completion read those buffers. Format uses the same `rosegold-syntax` formatter as `rg fmt`. The VS Code / Cursor extension in `vscode/` talks to `rg ide`.
+Line-delimited JSON language service on stdin. Methods: `ping`, `check`, `hover`, `complete`, `goto`, `signature`, `usages`, `rename`, `format`, `inlays`, `tests`, `code_actions`. Editor offsets, columns, and ranges are UTF-16 code units. Requests may include unsaved open buffers; check, hover, usages, rename, and from-import completion read those buffers. Completions include the current `builtin/std` crates (`html`, `io` filesystem and byte APIs, and the rest) and TerraLite crates from `builtin/TerraLite`. Format uses the same `rosegold-syntax` formatter as `rg fmt`. The VS Code / Cursor extension in `vscode/` talks to `rg ide`.
 
 ### `rg ir`
 

@@ -541,6 +541,7 @@ fn main(): Int {
         "path",
         "json",
         "regex",
+        "html",
         "ui",
         "ConfigAPI",
         "v4",
@@ -563,6 +564,8 @@ fn main(): Int {
     );
     assert!(has(&labels, "abs"), "{labels:?}");
     assert!(has(&labels, "sqrt"), "{labels:?}");
+    assert!(has(&labels, "tan"), "{labels:?}");
+    assert!(has(&labels, "pi"), "{labels:?}");
 }
 
 #[test]
@@ -574,6 +577,8 @@ fn main(): |
     );
     assert!(has(&labels, "Int"), "{labels:?}");
     assert!(has(&labels, "String"), "{labels:?}");
+    assert!(has(&labels, "Ptr"), "{labels:?}");
+    assert!(has(&labels, "Str"), "{labels:?}");
     assert!(!has(&labels, "fn"), "{labels:?}");
 }
 
@@ -2450,4 +2455,146 @@ fn method_on_imported_class_uses_unsaved_buffer() {
 fn sig(src: &str) -> Option<SignatureInfo> {
     let (text, at) = caret(src);
     signature_at(&text, "sig.rg", at)
+}
+
+#[test]
+fn io_members_include_filesystem_and_bytes() {
+    let labels = labels_at(
+        "\
+import io;
+fn main(): Int {
+    io.|
+    return 0;
+}
+",
+        &script_path(),
+    );
+    for name in [
+        "exists",
+        "list_dir",
+        "mkdir",
+        "copy",
+        "rename",
+        "read_bytes",
+        "write_bytes",
+    ] {
+        assert!(has(&labels, name), "{labels:?}");
+    }
+}
+
+#[test]
+fn html_and_collections_members() {
+    let html = labels_at(
+        "\
+import html;
+fn main(): Int {
+    html.|
+    return 0;
+}
+",
+        &script_path(),
+    );
+    for name in ["page", "tag", "rule", "write", "escape"] {
+        assert!(has(&html, name), "{html:?}");
+    }
+    let collections = labels_at(
+        "\
+import collections;
+fn main(): Int {
+    collections.|
+    return 0;
+}
+",
+        &script_path(),
+    );
+    for name in ["join", "unique", "flatten", "slice"] {
+        assert!(has(&collections, name), "{collections:?}");
+    }
+}
+
+#[test]
+fn helpers_and_guiapi_load_from_relocated_terralite() {
+    let helpers = labels_at(
+        "\
+import helpers;
+fn main(): Int {
+    helpers.|
+    return 0;
+}
+",
+        &script_path(),
+    );
+    assert!(has(&helpers, "id"), "{helpers:?}");
+    assert!(has(&helpers, "chunk_of"), "{helpers:?}");
+
+    let gui = labels_at(
+        "\
+import GUIAPI;
+fn main(): Int {
+    GUIAPI.|
+    return 0;
+}
+",
+        &script_path(),
+    );
+    assert!(has(&gui, "createScreen"), "{gui:?}");
+    assert!(has(&gui, "addElement"), "{gui:?}");
+
+    let loc = go_at(
+        "\
+import helpers;
+fn main(): Int {
+    return helpers.i|d(\"ns\", \"stone\") == \"ns:stone\";
+}
+",
+        &script_path(),
+    )
+    .expect("helpers.id");
+    let path = loc.path.replace('\\', "/");
+    assert!(
+        path.contains("builtin/TerraLite/helpers/lib.rg"),
+        "{}",
+        loc.path
+    );
+
+    let loc = go_at(
+        "\
+import GUIAPI;
+fn main(): Int {
+    GUIAPI.createScree|n(\"notes\", GUIAPI.vec(1, 1), GUIAPI.vec(0, 0));
+    return 0;
+}
+",
+        &script_path(),
+    )
+    .expect("GUIAPI.createScreen");
+    let path = loc.path.replace('\\', "/");
+    assert!(path.contains("builtin/TerraLite/GUIAPI.rg"), "{}", loc.path);
+}
+
+#[test]
+fn check_accepts_html_io_and_helpers_imports() {
+    let html = handle(
+        "{\"id\":21,\"method\":\"check\",\"path\":\"/missing/rosegold-src/page.rg\",\"source\":\"import html;\\nimport io;\\nfn main(): Int {\\n    print(html.page(\\\"Hi\\\", html.rule(\\\"body\\\", \\\"margin: 0;\\\"), html.tag(\\\"p\\\", {}, html.text(\\\"ok\\\"))));\\n    return 0;\\n}\\n\"}",
+    );
+    assert!(html.contains("\"ok\":true"), "{html}");
+    assert!(!html.contains("\"severity\":\"error\""), "{html}");
+
+    let helpers = handle(
+        "{\"id\":22,\"method\":\"check\",\"path\":\"/missing/rosegold-src/helpers.rg\",\"source\":\"import helpers;\\nfn main(): Int {\\n    checks.eq_string(helpers.id(\\\"ns\\\", \\\"stone\\\"), \\\"ns:stone\\\");\\n    return 0;\\n}\\n\"}",
+    );
+    assert!(helpers.contains("\"ok\":true"), "{helpers}");
+    assert!(!helpers.contains("\"severity\":\"error\""), "{helpers}");
+}
+
+#[test]
+fn io_list_dir_signature() {
+    let info = signature_at(
+        "import io;\nfn main(): Int {\n    try io.list_dir(|\"notes\");\n    return 0;\n}\n",
+        &script_path(),
+        "import io;\nfn main(): Int {\n    try io.list_dir(".len(),
+    )
+    .expect("list_dir signature");
+    assert_eq!(info.name, "list_dir");
+    assert!(info.label.contains("path"), "{}", info.label);
 }

@@ -89,6 +89,43 @@
     "body": "import ${1:ui};",
     "description": "import crate"
   },
+  "import html": {
+    "prefix": "html",
+    "body": [
+      "import html;",
+      "",
+      "fn main(): Int {",
+      "    var css = html.rule(\"body\", \"${1:margin: 2rem;}\");",
+      "    var body = html.tag(\"h1\", {}, html.text(\"${2:Hello}\"));",
+      "    print(html.page(\"${3:Hello}\", css, body));",
+      "    return 0;",
+      "}"
+    ],
+    "description": "build an HTML page with std.html"
+  },
+  "import io": {
+    "prefix": "io",
+    "body": [
+      "import io;",
+      "",
+      "fn main(): Int {",
+      "    try io.mkdir(\"${1:notes}\");",
+      "    try io.write_text(\"${1:notes}/${2:note.txt}\", \"${3:hi}\");",
+      "    var names = try io.list_dir(\"${1:notes}\");",
+      "    print(names);",
+      "    return 0;",
+      "}"
+    ],
+    "description": "sandboxed filesystem IO"
+  },
+  "io.bytes": {
+    "prefix": "write_bytes",
+    "body": [
+      "try io.write_bytes(\"${1:blob.bin}\", [${2:104}, ${3:105}]);",
+      "var bytes = try io.read_bytes(\"${1:blob.bin}\");"
+    ],
+    "description": "read and write Array[Int] bytes"
+  },
   "import helpers": {
     "prefix": "helpers",
     "body": "import helpers;",

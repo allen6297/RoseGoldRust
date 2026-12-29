@@ -1,6 +1,6 @@
 # RoseGold standard library
 
-`builtin/std` is RoseGold source plus host modules. `import std` loads the root crate (`UUID`). Child crates load by short name (`import math`) or dotted name (`import std.math`). TerraLite APIs live under `builtin/std/TerraLite/` and import as `ConfigAPI`, `GUIAPI`, and the rest.
+`builtin/std` is RoseGold source plus host modules. `import std` loads the root crate (`UUID`). Child crates load by short name (`import math`) or dotted name (`import std.math`). TerraLite APIs live under `builtin/TerraLite/` and import as `ConfigAPI`, `GUIAPI`, `helpers`, and the rest.
 
 RoseGold has no `Option` or `Result` types. Missing values use `null` or a caller-supplied fallback. `null` has type `Void`. Failures use `throws` / `try` / `do` / `catch`. Thrown values are strings.
 

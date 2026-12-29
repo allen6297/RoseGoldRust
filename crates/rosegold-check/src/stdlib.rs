@@ -264,22 +264,51 @@ pub fn crate_dir(name: &str, from_file: &str) -> Option<PathBuf> {
     if child == "TerraLite" || child.starts_with("TerraLite.") {
         return None;
     }
+    if child == "helpers" {
+        if let Some(dir) = helpers_dir(&root) {
+            return Some(dir);
+        }
+    }
     if let Some(file) = terralite_api_file(&root, child) {
         return Some(file);
     }
     Some(stdlib_child_dir(&root, child))
 }
 
-/// Single-file TerraLite APIs under `builtin/std/TerraLite/`.
+/// TerraLite APIs and helpers live in `builtin/TerraLite/`, next to `builtin/std`.
+fn terralite_root(std_root: &Path) -> PathBuf {
+    std_root
+        .parent()
+        .map(|parent| parent.join("TerraLite"))
+        .unwrap_or_else(|| PathBuf::from("TerraLite"))
+}
+
+fn helpers_dir(std_root: &Path) -> Option<PathBuf> {
+    let relocated = terralite_root(std_root).join("helpers");
+    if crate::vfs::is_dir(&relocated) && crate::vfs::is_file(relocated.join("lib.rg")) {
+        return Some(relocated);
+    }
+    let legacy = std_root.join("helpers");
+    if crate::vfs::is_dir(&legacy) && crate::vfs::is_file(legacy.join("lib.rg")) {
+        return Some(legacy);
+    }
+    None
+}
+
+/// Single-file TerraLite APIs under `builtin/TerraLite/`.
 fn terralite_api_file(root: &Path, child: &str) -> Option<PathBuf> {
     let name = match child {
         "ModAPI" | "Blocks" | "Items" | "Entities" | "BlockEntities" | "GUIAPI" | "SettingsAPI"
         | "ConfigAPI" => child,
         _ => return None,
     };
-    let file = root.join("TerraLite").join(format!("{name}.rg"));
-    if crate::vfs::is_file(&file) {
-        Some(file)
+    let relocated = terralite_root(root).join(format!("{name}.rg"));
+    if crate::vfs::is_file(&relocated) {
+        return Some(relocated);
+    }
+    let legacy = root.join("TerraLite").join(format!("{name}.rg"));
+    if crate::vfs::is_file(&legacy) {
+        Some(legacy)
     } else {
         None
     }
@@ -466,6 +495,12 @@ pub fn export_index(from_file: &str) -> ExportIndex {
             if *child == "ui" {
                 if let Some(ui) = bundled_ui_dir() {
                     index_dir(&ui, "ui", &mut idx);
+                    continue;
+                }
+            }
+            if *child == "helpers" {
+                if let Some(dir) = helpers_dir(root) {
+                    index_dir(&dir, "helpers", &mut idx);
                     continue;
                 }
             }
@@ -766,19 +801,36 @@ pub fn crate_name_of_file(path: &str) -> String {
     };
     let file_s = lexical_abs_string(Path::new(path));
     let root_s = lexical_abs_string(&root);
-    let rel = if let Some(rest) = file_s.strip_prefix(&root_s) {
+    if let Some(rel) = relative_under(&file_s, &root_s) {
+        return crate_name_from_std_rel(&rel);
+    }
+    if let Some(parent) = root.parent() {
+        let tl_s = lexical_abs_string(&parent.join("TerraLite"));
+        if let Some(rel) = relative_under(&file_s, &tl_s) {
+            return crate_name_from_terralite_rel(&rel);
+        }
+    }
+    String::new()
+}
+
+fn relative_under(file_s: &str, root_s: &str) -> Option<String> {
+    let rest = if let Some(rest) = file_s.strip_prefix(root_s) {
         rest
     } else if file_s.to_lowercase().starts_with(&root_s.to_lowercase())
         && file_s.len() >= root_s.len()
     {
         &file_s[root_s.len()..]
     } else {
-        return String::new();
+        return None;
     };
-    let rel = rel.trim_start_matches('/');
+    let rel = rest.trim_start_matches('/');
     if rel.is_empty() || rel == "." || rel.starts_with("..") {
-        return String::new();
+        return None;
     }
+    Some(rel.to_string())
+}
+
+fn crate_name_from_std_rel(rel: &str) -> String {
     let parent = match Path::new(rel).parent() {
         Some(p) => generic(p),
         None => String::new(),
@@ -787,14 +839,7 @@ pub fn crate_name_of_file(path: &str) -> String {
         return "std".to_string();
     }
     if parent == "TerraLite" {
-        let stem = Path::new(rel)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("");
-        if is_stdlib_child(stem) {
-            return format!("std.{stem}");
-        }
-        return String::new();
+        return crate_name_from_terralite_rel(rel);
     }
     let mut crate_name = String::from("std");
     for part in parent.split('/') {
@@ -805,6 +850,27 @@ pub fn crate_name_of_file(path: &str) -> String {
         crate_name.push_str(part);
     }
     crate_name
+}
+
+fn crate_name_from_terralite_rel(rel: &str) -> String {
+    let parent = match Path::new(rel).parent() {
+        Some(p) => generic(p),
+        None => String::new(),
+    };
+    if parent.is_empty() || parent == "." {
+        let stem = Path::new(rel)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        if is_stdlib_child(stem) {
+            return format!("std.{stem}");
+        }
+        return String::new();
+    }
+    if parent == "helpers" {
+        return "std.helpers".to_string();
+    }
+    String::new()
 }
 
 #[cfg(test)]
