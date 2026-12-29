@@ -4691,6 +4691,8 @@ static void rg_checks_call(RGValue *dest, const char *name, RGValue *args, int32
     return;
 }
 
+static void rg_process_run(RGValue *dest, RGValue *args, int32_t argc, int with_opts);
+
 static void rg_process_call(RGValue *dest, const char *name, RGValue *args, int32_t argc) {
     if (strcmp(name, "argc") == 0 || strcmp(name, "argv_len") == 0) {
         if (argc != 0) {
@@ -4738,6 +4740,14 @@ static void rg_process_call(RGValue *dest, const char *name, RGValue *args, int3
             return;
         }
         rg_set_string(dest, val);
+        return;
+    }
+    if (strcmp(name, "run") == 0) {
+        rg_process_run(dest, args, argc, 0);
+        return;
+    }
+    if (strcmp(name, "run_opts") == 0) {
+        rg_process_run(dest, args, argc, 1);
         return;
     }
     rg_fail("unknown function process");
@@ -5453,6 +5463,18 @@ static void rg_path_call(RGValue *dest, const char *name, RGValue *args, int32_t
 #include "host_derive.c"
 #define RG_AUDIO_RUNTIME 1
 #include "host_audio.c"
+#define MINIZ_NO_STDIO
+#define MINIZ_NO_ARCHIVE_APIS
+#define MINIZ_NO_TIME
+#include "vendor/miniz/miniz.h"
+#include "vendor/miniz/miniz.c"
+#include "vendor/tomlc99/toml.h"
+#include "host_extra.c"
+#include "vendor/tomlc99/toml.c"
+#undef malloc
+#undef free
+#undef calloc
+#undef strdup
 
 void rg_host_call(RGValue *dest, const char *module, const char *name, RGValue *args, int32_t argc) {
     if (dest == NULL) {
@@ -5575,6 +5597,18 @@ void rg_host_call(RGValue *dest, const char *module, const char *name, RGValue *
     }
     if (strcmp(module, "__json") == 0) {
         rg_json_call(dest, name, args, argc);
+        return;
+    }
+    if (strcmp(module, "__compress") == 0) {
+        rg_compress_call(dest, name, args, argc);
+        return;
+    }
+    if (strcmp(module, "__toml") == 0) {
+        rg_toml_call(dest, name, args, argc);
+        return;
+    }
+    if (strcmp(module, "__yaml") == 0) {
+        rg_yaml_call(dest, name, args, argc);
         return;
     }
     if (strcmp(module, "__log") == 0) {

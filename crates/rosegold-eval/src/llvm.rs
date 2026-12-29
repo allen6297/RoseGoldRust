@@ -1673,7 +1673,10 @@ fn is_host_call(module: &str, name: &str) -> bool {
     }
     match module {
         "Future" => matches!(name, "all" | "race"),
-        "process" => matches!(name, "argv" | "argc" | "env" | "has_env"),
+        "process" => matches!(
+            name,
+            "argv" | "argc" | "env" | "has_env" | "run" | "run_opts"
+        ),
         "checks" => matches!(name, "eq" | "neq" | "eq_string" | "that" | "truthy"),
         "__time" => matches!(name, "now" | "sleep" | "delay"),
         "__math" => matches!(
@@ -1748,6 +1751,11 @@ fn is_host_call(module: &str, name: &str) -> bool {
                 | "sample_rate"
                 | "channels"
         ),
+        "__compress" => matches!(
+            name,
+            "gzip" | "gunzip" | "deflate" | "inflate" | "zlib" | "unzlib"
+        ),
+        "__toml" | "__yaml" => matches!(name, "parse" | "valid" | "stringify"),
         "__log" => matches!(name, "level" | "set_level" | "write"),
         "__regex" => matches!(
             name,
@@ -3820,6 +3828,11 @@ fn godot_stamp(ir: &str, native: &Path, clang: &Path, ffi: bool) -> String {
         "host_godot.c",
         "host_rest.c",
         "host_derive.c",
+        "host_extra.c",
+        "vendor/miniz/miniz.c",
+        "vendor/miniz/miniz.h",
+        "vendor/tomlc99/toml.c",
+        "vendor/tomlc99/toml.h",
         "rg_value.h",
         "runtime.h",
         "ffi.c",
@@ -4445,6 +4458,11 @@ fn link_stamp(ir: &str, test: bool, native: &Path, clang: &Path, ffi: bool) -> S
         "stb_image.h",
         "host_rest.c",
         "host_derive.c",
+        "host_extra.c",
+        "vendor/miniz/miniz.c",
+        "vendor/miniz/miniz.h",
+        "vendor/tomlc99/toml.c",
+        "vendor/tomlc99/toml.h",
         "rg_value.h",
         "runtime.h",
         "ffi.c",
