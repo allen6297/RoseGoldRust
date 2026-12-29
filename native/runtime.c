@@ -248,6 +248,7 @@ static const char *g_clip = "";
 static int32_t g_argc;
 static char **g_argv;
 static int32_t g_rng_seeded;
+static uint64_t g_rng_state;
 static RGSlotGet g_slot_get;
 static RGSlotPut g_slot_put;
 static RGSlotDel g_slot_del;
@@ -1099,6 +1100,65 @@ static int rg_utf8_next(const unsigned char **p, const unsigned char *end, uint3
     }
     *p += n + 1;
     *cp = u;
+    return 1;
+}
+
+static int rg_utf8_valid(const unsigned char *s, size_t n) {
+    size_t i = 0;
+    if (s == NULL) {
+        return n == 0;
+    }
+    while (i < n) {
+        unsigned char c = s[i];
+        size_t need;
+        uint32_t cp;
+        size_t j;
+        if (c < 0x80) {
+            i += 1;
+            continue;
+        }
+        if ((c & 0xE0) == 0xC0) {
+            need = 1;
+            cp = c & 0x1F;
+            if (c < 0xC2) {
+                return 0;
+            }
+        } else if ((c & 0xF0) == 0xE0) {
+            need = 2;
+            cp = c & 0x0F;
+        } else if ((c & 0xF8) == 0xF0) {
+            need = 3;
+            cp = c & 0x07;
+            if (c > 0xF4) {
+                return 0;
+            }
+        } else {
+            return 0;
+        }
+        if (i + need >= n) {
+            return 0;
+        }
+        for (j = 1; j <= need; j++) {
+            unsigned char cc = s[i + j];
+            if ((cc & 0xC0) != 0x80) {
+                return 0;
+            }
+            cp = (cp << 6) | (cc & 0x3F);
+        }
+        if (need == 2 && cp < 0x800) {
+            return 0;
+        }
+        if (need == 3 && cp < 0x10000) {
+            return 0;
+        }
+        if (cp >= 0xD800 && cp <= 0xDFFF) {
+            return 0;
+        }
+        if (cp > 0x10FFFF) {
+            return 0;
+        }
+        i += need + 1;
+    }
     return 1;
 }
 
@@ -4401,12 +4461,36 @@ void rg_set_argv(int32_t argc, char **argv) {
     g_argv = NULL;
 }
 
-static uint32_t rg_rand32(void) {
+static void rg_rng_ensure(void) {
     if (!g_rng_seeded) {
-        srand((unsigned) (rg_now_ms() ^ 0x9e3779b9u));
+        uint64_t seed = ((uint64_t) rg_now_ms()) * 1000000ULL + 0x123456789abcdef0ULL;
+        g_rng_state = seed | 1ULL;
         g_rng_seeded = 1;
     }
-    return ((uint32_t) rand() << 16) ^ (uint32_t) rand();
+}
+
+static uint64_t rg_rng_next_u64(void) {
+    rg_rng_ensure();
+    g_rng_state = g_rng_state * 6364136223846793005ULL + 1ULL;
+    return g_rng_state;
+}
+
+static uint32_t rg_rand32(void) {
+    return (uint32_t) (rg_rng_next_u64() >> 32);
+}
+
+static int32_t rg_rand_int(int32_t n) {
+    uint32_t bits;
+    if (n <= 0) {
+        return 0;
+    }
+    bits = (uint32_t) (rg_rng_next_u64() >> 33);
+    return (int32_t) (bits % (uint32_t) n);
+}
+
+static double rg_rand_f64(void) {
+    uint64_t bits = rg_rng_next_u64() >> 11;
+    return (double) bits / 9007199254740992.0;
 }
 
 static int32_t rg_rand_bytes(unsigned char *out, size_t n) {
@@ -4691,7 +4775,7 @@ static void rg_math_call(RGValue *dest, const char *name, RGValue *args, int32_t
         if (n > INT_MAX) {
             n = INT_MAX;
         }
-        rg_set_int(dest, (int64_t) (rg_rand32() % (uint32_t) n));
+        rg_set_int(dest, (int64_t) rg_rand_int((int32_t) n));
         return;
     }
     if (strcmp(name, "random") == 0) {
@@ -4699,7 +4783,19 @@ static void rg_math_call(RGValue *dest, const char *name, RGValue *args, int32_t
             rg_fail("__math.random takes 0 arguments");
             return;
         }
-        rg_set_float(dest, (double) rg_rand32() / 4294967296.0);
+        rg_set_float(dest, rg_rand_f64());
+        return;
+    }
+    if (strcmp(name, "seed") == 0) {
+        int64_t n;
+        if (argc != 1) {
+            rg_fail("__math.seed takes 1 argument");
+            return;
+        }
+        n = rg_arg_int(args, 0, argc, "__math.seed");
+        g_rng_state = (uint64_t) n;
+        g_rng_seeded = 1;
+        rg_set_void(dest);
         return;
     }
     if (strcmp(name, "to_float") == 0) {
@@ -5082,6 +5178,82 @@ static void rg_str_call(RGValue *dest, const char *name, RGValue *args, int32_t 
         a = rg_arg_str(args, 0, argc, "__str.cmp");
         b = rg_arg_str(args, 1, argc, "__str.cmp");
         rg_set_int(dest, rg_utf16_cmp(a, b));
+        return;
+    }
+    if (strcmp(name, "bytes") == 0) {
+        const char *s;
+        size_t n;
+        size_t i;
+        RGArray *arr;
+        if (argc != 1) {
+            rg_fail("str.bytes takes 1 argument");
+            return;
+        }
+        s = rg_arg_str(args, 0, argc, "__str.bytes");
+        n = strlen(s);
+        arr = rg_alloc_array((int32_t) n);
+        for (i = 0; i < n; i++) {
+            rg_set_int(&arr->items[i], (unsigned char) s[i]);
+        }
+        rg_set_array(dest, arr);
+        return;
+    }
+    if (strcmp(name, "utf8") == 0) {
+        RGArray *arr;
+        int32_t i;
+        char *buf;
+        if (argc != 1) {
+            rg_fail("str.utf8 takes 1 argument");
+            return;
+        }
+        arr = rg_as_array(args != NULL ? &args[0] : NULL);
+        if (arr == NULL) {
+            rg_fail("str.utf8 expects Array[Int]");
+            return;
+        }
+        buf = (char *) malloc((size_t) arr->len + 1);
+        if (buf == NULL) {
+            rg_die("out of memory");
+        }
+        for (i = 0; i < arr->len; i++) {
+            int64_t b;
+            if (arr->items[i].kind != RG_INT) {
+                free(buf);
+                rg_fail("str.utf8 expects Array[Int]");
+                return;
+            }
+            b = arr->items[i].i;
+            if (b < 0 || b > 255) {
+                RGValue err;
+                free(buf);
+                memset(&err, 0, sizeof(err));
+                rg_set_string(&err, "str.utf8 byte out of range");
+                rg_throw(&err);
+                rg_drop(&err);
+                return;
+            }
+            if (b == 0) {
+                RGValue err;
+                free(buf);
+                memset(&err, 0, sizeof(err));
+                rg_set_string(&err, "str.utf8 cannot contain NUL");
+                rg_throw(&err);
+                rg_drop(&err);
+                return;
+            }
+            buf[i] = (char) b;
+        }
+        buf[arr->len] = '\0';
+        if (!rg_utf8_valid((const unsigned char *) buf, (size_t) arr->len)) {
+            RGValue err;
+            free(buf);
+            memset(&err, 0, sizeof(err));
+            rg_set_string(&err, "str.utf8 invalid UTF-8");
+            rg_throw(&err);
+            rg_drop(&err);
+            return;
+        }
+        rg_set_string_take(dest, buf);
         return;
     }
     rg_fail("unknown function __str");

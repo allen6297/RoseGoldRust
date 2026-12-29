@@ -61,6 +61,7 @@ Integer helpers use checked `Int`. `abs(int_min())` and `gcd(int_min(), 0)` retu
 | `gcd(a, b)` | Non-negative gcd; `gcd(0, 0)` is `0` |
 | `pow(a, b)` | Integer power. Negative `b` returns `0` |
 | `rand_int(n)` | Uniform `Int` in `0 .. n`. `n` must be `> 0` |
+| `seed(n)` | Set the generator used by `random` and `rand_int`. The same seed repeats the same sequence on the interpreter, bytecode VM, LLVM runtime, and browser |
 | `sin` / `cos` / `tan` | Radians. `tan` throws on division by zero when `cos` is `0` |
 | `atan2(y, x)` | Angle of `(x, y)` |
 | `sqrt(n)` | Square root. `n` must be `>= 0` |
@@ -73,6 +74,8 @@ Integer helpers use checked `Int`. `abs(int_min())` and `gcd(int_min(), 0)` retu
 | `pi()` / `tau()` | `3.141592653589793` and `2π` |
 | `rad(degrees)` / `deg(radians)` | Angle conversion |
 | `random()` | Float in `[0, 1)` |
+
+Without `seed`, the generator starts from the clock. After `math.seed(n)`, `random` and `rand_int` use a shared 64-bit LCG, so a program can repeat a sequence.
 | `lerp(a, b, t)` | `a + (b - a) * t` |
 | `move_toward(current, target, delta)` | Step toward `target` by `|delta|` |
 
@@ -114,6 +117,19 @@ fn main(): Int {
 | `strip_prefix` / `strip_suffix` | Remove the affix when present |
 | `pad_unit(fill)` | First unit of `fill`, or space when `fill` is empty |
 | `pad_left` / `pad_right` | Pad to `width` with `pad_unit(fill)` |
+| `bytes(s)` | UTF-8 bytes of `s` as `Array[Int]` in `0 .. 255` |
+| `utf8(raw) throws` | UTF-8 string from bytes. Throws on a value outside `0 .. 255`, a NUL byte, or invalid UTF-8 |
+| `hex_encode(s) throws` / `hex_encode_bytes(raw) throws` | Lowercase hex. Byte values must be in `0 .. 255` |
+| `hex_decode(s) throws` / `hex_decode_bytes(s) throws` | Decode hex. Odd length or a non-hex digit throws `str.hex_decode invalid hex`. `hex_decode` also throws when the bytes are not a UTF-8 string |
+| `base64_encode(s) throws` / `base64_encode_bytes(raw) throws` | Standard Base64 with padding |
+| `base64_decode(s) throws` / `base64_decode_bytes(s) throws` | Decode standard Base64. Invalid input throws `str.base64_decode invalid base64` |
+| `base64url_encode(s) throws` / `base64url_encode_bytes(raw) throws` | URL-safe Base64 (`-` and `_`) with padding |
+| `base64url_decode(s) throws` / `base64url_decode_bytes(s) throws` | Decode URL-safe Base64 |
+| `url_encode(s) throws` / `url_encode_bytes(raw) throws` | Percent-encode UTF-8 bytes. Unreserved characters `A-Z a-z 0-9 - _ . ~` stay unchanged |
+| `url_decode(s) throws` / `url_decode_bytes(s) throws` | Decode percent-encoding. `+` stays `+`. Invalid `%` sequences throw `str.url_decode invalid percent-encoding` |
+| `sha256(s) throws` / `sha256_bytes(raw) throws` | SHA-256 checksum as lowercase hex. `sha256` hashes the UTF-8 bytes of `s` |
+
+`bytes` and the `*_bytes` encode functions pair with `io.read_bytes` / `io.write_bytes`. Decode-to-string helpers throw when the decoded bytes are not valid UTF-8; use the `*_bytes` decode functions for arbitrary binary data.
 
 ## `collections`
 
@@ -142,6 +158,11 @@ fn main(): Int {
 | `reversed[T](xs)` | Copy in reverse order |
 | `concat[T](a, b)` | Concatenate |
 | `unique[T](xs)` | First occurrence of each item |
+| `union[T](a, b)` | First-seen union of `a` then `b` |
+| `intersection[T](a, b)` | Items in both arrays, in first-seen order from `a` |
+| `difference[T](a, b)` | Items in `a` that are not in `b`, first-seen order, without duplicates |
+| `is_subset[T](xs, ys)` | True when every item of `xs` is in `ys` |
+| `contains_all[T](xs, items)` | True when `xs` contains every item of `items` |
 | `take[T](xs, n)` / `drop[T](xs, n)` | Prefix / suffix. Negative `n` is treated as `0` |
 | `slice[T](xs, start, end)` | Half-open slice with clamped indexes |
 | `flatten[T](rows)` | Concatenate `Array[Array[T]]` |

@@ -462,6 +462,10 @@ impl Rng {
         let bits = self.next_u64() >> 11;
         (bits as f64) / ((1u64 << 53) as f64)
     }
+
+    fn seed(&mut self, n: i64) {
+        self.0 = n as u64;
+    }
 }
 
 pub struct Interp {
@@ -4820,6 +4824,16 @@ impl Interp {
             }
             return Ok(Value::Float(self.rng.next_f64()));
         }
+        if name == "seed" {
+            if args.len() != 1 {
+                return Err(self.runtime("__math.seed takes 1 argument", line, col));
+            }
+            let Value::Int(n) = args[0] else {
+                return Err(self.runtime("__math.seed expects Int", line, col));
+            };
+            self.rng.seed(n);
+            return Ok(Value::Void);
+        }
         if matches!(
             name,
             "sin" | "cos" | "sqrt" | "floor" | "ceil" | "to_int" | "to_float"
@@ -5017,6 +5031,31 @@ impl Interp {
                     return Err(self.runtime("str.cmp takes 2 arguments", line, col));
                 }
                 Ok(Value::Int(utf16_cmp(&need_str(0)?, &need_str(1)?)))
+            }
+            "bytes" => {
+                if args.len() != 1 {
+                    return Err(self.runtime("str.bytes takes 1 argument", line, col));
+                }
+                let s = need_str(0)?;
+                Ok(Value::array(
+                    s.as_bytes()
+                        .iter()
+                        .map(|b| Value::Int(*b as i64))
+                        .collect(),
+                ))
+            }
+            "utf8" => {
+                if args.len() != 1 {
+                    return Err(self.runtime("str.utf8 takes 1 argument", line, col));
+                }
+                let bytes = bytes_from_array(self, &args[0], "str.utf8", line, col)?;
+                if bytes.contains(&0) {
+                    return Err(self.io_throw("str.utf8 cannot contain NUL", line, col));
+                }
+                match String::from_utf8(bytes) {
+                    Ok(s) => Ok(Value::String(s)),
+                    Err(_) => Err(self.io_throw("str.utf8 invalid UTF-8", line, col)),
+                }
             }
             _ => Err(self.runtime(&format!("unknown function __str.{name}"), line, col)),
         }
@@ -6895,16 +6934,26 @@ fn rename_sandboxed_path(src: &Path, dst: &Path) -> std::io::Result<()> {
 }
 
 fn bytes_from_value(ip: &Interp, value: &Value, line: u32, col: u32) -> Result<Vec<u8>, Halt> {
+    bytes_from_array(ip, value, "io.write_bytes", line, col)
+}
+
+fn bytes_from_array(
+    ip: &Interp,
+    value: &Value,
+    label: &str,
+    line: u32,
+    col: u32,
+) -> Result<Vec<u8>, Halt> {
     let Value::Array(items) = value else {
-        return Err(ip.runtime("io.write_bytes expects Array[Int]", line, col));
+        return Err(ip.runtime(&format!("{label} expects Array[Int]"), line, col));
     };
     let mut out = Vec::new();
     for item in items.borrow().iter() {
         let Value::Int(n) = item else {
-            return Err(ip.runtime("io.write_bytes expects Array[Int]", line, col));
+            return Err(ip.runtime(&format!("{label} expects Array[Int]"), line, col));
         };
         if *n < 0 || *n > 255 {
-            return Err(ip.io_throw("io.write_bytes byte out of range", line, col));
+            return Err(ip.io_throw(&format!("{label} byte out of range"), line, col));
         }
         out.push(*n as u8);
     }

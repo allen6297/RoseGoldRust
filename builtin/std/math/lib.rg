@@ -89,6 +89,10 @@ fn rand_int(n: Int): Int {
     return __math.rand_int(n);
 }
 
+fn seed(n: Int) {
+    __math.seed(n);
+}
+
 fn sin(n: Float): Float {
     return __math.sin(n);
 }
