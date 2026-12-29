@@ -18,7 +18,6 @@ fn main(): Int {
     checks.eq(try time.parse_iso("1970-01-01"), 0);
     checks.eq(try time.parse_iso("1970-01-01T01:00:00+01:00"), 0);
     checks.eq(try time.parse_iso("1969-12-31T19:00:00-05:00"), 0);
-
     var known = time.parts(1700000000000);
     checks.eq(known.year, 2023);
     checks.eq(known.month, 11);
@@ -30,7 +29,6 @@ fn main(): Int {
     checks.eq_string(time.iso(1700000000000), "2023-11-14T22:13:20.000Z");
     checks.eq(try time.parse_iso("2023-11-14T22:13:20.000Z"), 1700000000000);
     checks.eq(try time.from_parts(2023, 11, 14, 22, 13, 20, 0), 1700000000000);
-
     var leap = time.parts(try time.from_parts(2024, 2, 29, 12, 0, 0, 7));
     checks.eq(leap.year, 2024);
     checks.eq(leap.month, 2);
@@ -41,7 +39,6 @@ fn main(): Int {
     checks.that(time.leap_year(2000));
     checks.that(!time.leap_year(1900));
     checks.that(!time.leap_year(2023));
-
     var before = time.parts(-1);
     checks.eq(before.year, 1969);
     checks.eq(before.month, 12);
@@ -51,13 +48,11 @@ fn main(): Int {
     checks.eq(before.second, 59);
     checks.eq(before.millisecond, 999);
     checks.eq(before.weekday, 3);
-
     checks.eq_string(try time.format(0, "%Y-%m-%d %H:%M:%S.%f %a %A %z %Z"), "1970-01-01 00:00:00.000 Thu Thursday +0000 UTC");
     checks.eq_string(try time.format(1700000000000, "%F %T %%"), "2023-11-14 22:13:20 %");
     checks.eq_string(try time.format(0, "%j %w %u %b %B"), "001 4 4 Jan January");
     checks.that(time.valid_iso("2023-11-14T22:13:20Z"));
     checks.that(!time.valid_iso("not-a-date"));
-
     var caught = "";
     do {
         var bad = try time.parse_iso("2023-13-01");
@@ -82,7 +77,6 @@ fn main(): Int {
         caught = err;
     }
     checks.eq_string(caught, "time.format unknown directive");
-
     var now_parts: Date = time.parts(time.now());
     checks.that(now_parts.year >= 2020);
     return 0;

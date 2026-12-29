@@ -17,17 +17,14 @@ fn main(): Int {
     checks.eq_string(log.level(), "off");
     checks.that(!try log.enabled("error"));
     try log.set_level("info");
-
     var line = try log.format_line("warn", "disk almost full");
     checks.that(str.ends_with(line, " WARN disk almost full"));
     checks.that(str.contains(line, "T"));
     checks.that(time.valid_iso(str.slice(line, 0, 24)));
-
     log.debug("hidden");
     log.info("hello");
     log.warn("careful");
     log.error("boom");
-
     var caught = "";
     do {
         try log.set_level("verbose");
