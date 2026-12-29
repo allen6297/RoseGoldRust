@@ -427,9 +427,40 @@ static void rg_toml_escape(RGBuf *b, const char *s) {
 }
 
 static const char *rg_toml_stringify_value(const RGValue *v, RGBuf *b, int depth);
+static const char *rg_buf_cstr(RGBuf *b);
 
 static int rg_toml_is_table(const RGValue *v) {
     return v != NULL && (v->kind == RG_MAP || v->kind == RG_STRUCT);
+}
+
+static int rg_toml_bare_key(const char *key) {
+    const unsigned char *p;
+    if (key == NULL || key[0] == 0) {
+        return 0;
+    }
+    for (p = (const unsigned char *) key; *p != 0; p++) {
+        if (!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9')
+                    || *p == '_' || *p == '-')) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void rg_toml_write_key(RGBuf *b, const char *key) {
+    if (rg_toml_bare_key(key)) {
+        rg_buf_str(b, key);
+    } else {
+        rg_toml_escape(b, key);
+    }
+}
+
+static void rg_toml_append_path(RGBuf *b, const char *prefix, const char *key) {
+    if (prefix != NULL && prefix[0] != 0) {
+        rg_buf_str(b, prefix);
+        rg_buf_ch(b, '.');
+    }
+    rg_toml_write_key(b, key);
 }
 
 static const char *rg_toml_stringify_table(const RGValue *v, RGBuf *b, int depth, const char *prefix) {
@@ -448,17 +479,16 @@ static const char *rg_toml_stringify_table(const RGValue *v, RGBuf *b, int depth
         int32_t j;
         int all_tables = 1;
         if (rg_toml_is_table(val)) {
-            char next[512];
-            if (prefix != NULL && prefix[0] != 0) {
-                snprintf(next, sizeof(next), "%s.%s", prefix, key);
-            } else {
-                snprintf(next, sizeof(next), "%s", key);
-            }
+            RGBuf next = {0};
+            const char *path;
+            rg_toml_append_path(&next, prefix, key);
+            path = rg_buf_cstr(&next);
             rg_buf_ch(b, '[');
-            rg_buf_str(b, next);
+            rg_buf_str(b, path);
             rg_buf_str(b, "]\n");
             {
-                const char *err = rg_toml_stringify_table(val, b, depth + 1, next);
+                const char *err = rg_toml_stringify_table(val, b, depth + 1, path);
+                free(next.s);
                 if (err != NULL) {
                     return err;
                 }
@@ -474,26 +504,26 @@ static const char *rg_toml_stringify_table(const RGValue *v, RGBuf *b, int depth
                 }
             }
             if (all_tables) {
-                char next[512];
-                if (prefix != NULL && prefix[0] != 0) {
-                    snprintf(next, sizeof(next), "%s.%s", prefix, key);
-                } else {
-                    snprintf(next, sizeof(next), "%s", key);
-                }
+                RGBuf next = {0};
+                const char *path;
+                rg_toml_append_path(&next, prefix, key);
+                path = rg_buf_cstr(&next);
                 for (j = 0; j < arr->len; j++) {
                     const char *err;
                     rg_buf_str(b, "[[");
-                    rg_buf_str(b, next);
+                    rg_buf_str(b, path);
                     rg_buf_str(b, "]]\n");
-                    err = rg_toml_stringify_table(&arr->items[j], b, depth + 1, next);
+                    err = rg_toml_stringify_table(&arr->items[j], b, depth + 1, path);
                     if (err != NULL) {
+                        free(next.s);
                         return err;
                     }
                 }
+                free(next.s);
                 continue;
             }
         }
-        rg_buf_str(b, key);
+        rg_toml_write_key(b, key);
         rg_buf_str(b, " = ");
         {
             const char *err = rg_toml_stringify_value(val, b, depth + 1);
@@ -562,7 +592,7 @@ static const char *rg_toml_stringify_value(const RGValue *v, RGBuf *b, int depth
             if (i > 0) {
                 rg_buf_str(b, ", ");
             }
-            rg_buf_str(b, key);
+            rg_toml_write_key(b, key);
             rg_buf_str(b, " = ");
             err = rg_toml_stringify_value(val, b, depth + 1);
             if (err != NULL) {
@@ -676,17 +706,34 @@ static void yaml_strip_comment(char *line) {
 
 static int yaml_unsupported(const char *line) {
     const char *p = line;
-    while (*p == ' ') {
+    char quote = 0;
+    int i = 0;
+    while (*p == ' ' || *p == '\t') {
         p++;
     }
-    if (*p == '&' || *p == '*' || *p == '!') {
-        yaml_fail("YAML anchors, aliases, and tags are not supported");
-        return 1;
-    }
-    if (strstr(p, ": &") || strstr(p, ": *") || strstr(p, ": !") || strstr(p, "- &")
-            || strstr(p, "- *") || strstr(p, "- !")) {
-        yaml_fail("YAML anchors, aliases, and tags are not supported");
-        return 1;
+    while (p[i] != 0) {
+        char c = p[i];
+        if (quote == 0) {
+            if (c == '\'' || c == '"') {
+                quote = c;
+            } else if (c == '#' && (i == 0 || p[i - 1] == ' ' || p[i - 1] == '\t')) {
+                break;
+            } else if (c == '&' || c == '*' || c == '!') {
+                char prev = i == 0 ? 0 : p[i - 1];
+                if (i == 0 || prev == ' ' || prev == '\t' || prev == ':' || prev == '-' || prev == '['
+                        || prev == '{' || prev == ',') {
+                    yaml_fail("YAML anchors, aliases, and tags are not supported");
+                    return 1;
+                }
+            }
+        } else if (c == quote) {
+            if (quote == '"' && i > 0 && p[i - 1] == '\\') {
+                i++;
+                continue;
+            }
+            quote = 0;
+        }
+        i++;
     }
     return 0;
 }
@@ -1297,15 +1344,46 @@ static int rg_yaml_parse_wrap(const char *src, RGValue *dest) {
     return 1;
 }
 
+static int yaml_looks_number(const char *s) {
+    char *end;
+    const char *t;
+    if (s == NULL || s[0] == 0) {
+        return 0;
+    }
+    t = s[0] == '+' ? s + 1 : s;
+    if (t[0] == '0' && (t[1] == 'x' || t[1] == 'X')) {
+        if (t[2] == 0) {
+            return 0;
+        }
+        strtoll(t + 2, &end, 16);
+        return end != t + 2 && *end == 0;
+    }
+    strtoll(t, &end, 10);
+    if (end != t && *end == 0) {
+        return 1;
+    }
+    if (strchr(s, '.') || strchr(s, 'e') || strchr(s, 'E')) {
+        double x = strtod(s, &end);
+        return end != s && *end == 0 && isfinite(x);
+    }
+    return 0;
+}
+
 static void yaml_quote_into(RGBuf *b, const char *s) {
     int need = 0;
     const char *p;
+    size_t n;
     if (s == NULL || s[0] == 0) {
         need = 1;
-    } else if (strchr(s, ':') || strchr(s, '#') || strchr(s, '\n') || s[0] == ' ' || s[0] == '-'
-            || s[0] == '[' || s[0] == '{' || strcmp(s, "true") == 0 || strcmp(s, "false") == 0
-            || strcmp(s, "null") == 0) {
-        need = 1;
+    } else {
+        n = strlen(s);
+        if (strchr(s, ':') || strchr(s, '#') || strchr(s, '\n') || s[0] == ' ' || s[n - 1] == ' '
+                || s[0] == '-' || s[0] == '[' || s[0] == '{' || s[0] == '\'' || s[0] == '"'
+                || s[0] == '&' || s[0] == '*' || s[0] == '!' || strcmp(s, "true") == 0
+                || strcmp(s, "false") == 0 || strcmp(s, "null") == 0 || strcmp(s, "~") == 0
+                || yaml_looks_number(s)) {
+            need = 1;
+        }
     }
     if (!need) {
         rg_buf_str(b, s);
@@ -1318,6 +1396,10 @@ static void yaml_quote_into(RGBuf *b, const char *s) {
             rg_buf_ch(b, *p);
         } else if (*p == '\n') {
             rg_buf_str(b, "\\n");
+        } else if (*p == '\t') {
+            rg_buf_str(b, "\\t");
+        } else if (*p == '\r') {
+            rg_buf_str(b, "\\r");
         } else {
             rg_buf_ch(b, *p);
         }
@@ -1627,6 +1709,119 @@ static int rg_win_program_is_path(const char *program) {
     }
     return 0;
 }
+
+static int rg_win_ends_with_ci(const char *s, const char *suf) {
+    size_t n;
+    size_t m;
+    size_t i;
+    if (s == NULL || suf == NULL) {
+        return 0;
+    }
+    n = strlen(s);
+    m = strlen(suf);
+    if (n < m) {
+        return 0;
+    }
+    for (i = 0; i < m; i++) {
+        char a = s[n - m + i];
+        char b = suf[i];
+        if (a >= 'A' && a <= 'Z') {
+            a = (char) (a - 'A' + 'a');
+        }
+        if (b >= 'A' && b <= 'Z') {
+            b = (char) (b - 'A' + 'a');
+        }
+        if (a != b) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int rg_win_is_batch(const char *path) {
+    return rg_win_ends_with_ci(path, ".bat") || rg_win_ends_with_ci(path, ".cmd");
+}
+
+static int rg_win_has_newline(const char *s) {
+    const char *p;
+    if (s == NULL) {
+        return 0;
+    }
+    for (p = s; *p != 0; p++) {
+        if (*p == '\r' || *p == '\n') {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static char *rg_win_dup(const char *s) {
+    size_t n;
+    char *out;
+    if (s == NULL) {
+        s = "";
+    }
+    n = strlen(s);
+    out = (char *) malloc(n + 1);
+    if (out == NULL) {
+        rg_die("out of memory");
+    }
+    memcpy(out, s, n + 1);
+    return out;
+}
+
+static char *rg_win_resolve_program(const char *program) {
+    char buf[MAX_PATH];
+    DWORD n;
+    if (program == NULL) {
+        program = "";
+    }
+    if (rg_win_program_is_path(program)) {
+        n = GetFullPathNameA(program, MAX_PATH, buf, NULL);
+        if (n > 0 && n < MAX_PATH) {
+            return rg_win_dup(buf);
+        }
+        return rg_win_dup(program);
+    }
+    n = SearchPathA(NULL, program, NULL, MAX_PATH, buf, NULL);
+    if (n == 0 || n >= MAX_PATH) {
+        n = SearchPathA(NULL, program, ".exe", MAX_PATH, buf, NULL);
+    }
+    if (n == 0 || n >= MAX_PATH) {
+        return rg_win_dup(program);
+    }
+    return rg_win_dup(buf);
+}
+
+static void rg_win_cmd_exe(char *out, DWORD cap) {
+    DWORD got = GetEnvironmentVariableA("ComSpec", out, cap);
+    UINT n;
+    if (got > 0 && got < cap) {
+        return;
+    }
+    n = GetSystemDirectoryA(out, cap);
+    if (n == 0 || n + 8 >= cap) {
+        strncpy(out, "cmd.exe", cap);
+        out[cap - 1] = 0;
+        return;
+    }
+    memcpy(out + n, "\\cmd.exe", 9);
+}
+
+static void rg_win_append_bat_quoted(RGBuf *cmd, const char *arg) {
+    const char *p = arg != NULL ? arg : "";
+    rg_buf_ch(cmd, '"');
+    for (; *p != 0; p++) {
+        if (*p == '"') {
+            rg_buf_str(cmd, "\"\"");
+        } else if (*p == '%') {
+            rg_buf_str(cmd, "%%");
+        } else {
+            rg_buf_ch(cmd, *p);
+        }
+    }
+    rg_buf_ch(cmd, '"');
+}
 #endif
 
 static void rg_run_result(RGValue *dest, int code, const char *out, const char *err) {
@@ -1704,38 +1899,72 @@ static void rg_process_run(RGValue *dest, RGValue *args, int32_t argc, int with_
         SetHandleInformation(in_w, HANDLE_FLAG_INHERIT, 0);
         SetHandleInformation(out_r, HANDLE_FLAG_INHERIT, 0);
         SetHandleInformation(err_r, HANDLE_FLAG_INHERIT, 0);
-        rg_win_append_quoted(&cmd, program);
-        for (i = 0; i < nargs; i++) {
-            rg_buf_ch(&cmd, ' ');
-            rg_win_append_quoted(&cmd, argv_items[i]);
-        }
-        rg_buf_cstr(&cmd);
-        memset(&si, 0, sizeof(si));
-        si.cb = sizeof(si);
-        si.dwFlags = STARTF_USESTDHANDLES;
-        si.hStdInput = in_r;
-        si.hStdOutput = out_w;
-        si.hStdError = err_w;
-        memset(&pi, 0, sizeof(pi));
         {
-            char *env_block = rg_win_env_block(env);
-            const char *app = rg_win_program_is_path(program) ? program : NULL;
-            if (!CreateProcessA(app, cmd.s, NULL, NULL, TRUE, 0, env_block,
-                        (cwd != NULL && cwd[0] != 0) ? cwd : NULL, &si, &pi)) {
-                CloseHandle(in_r);
-                CloseHandle(in_w);
-                CloseHandle(out_r);
-                CloseHandle(out_w);
-                CloseHandle(err_r);
-                CloseHandle(err_w);
-                free(env_block);
-                free(cmd.s);
-                free(argv_items);
-                rg_throw_str("cannot run process");
-                rg_set_void(dest);
-                return;
+            char *resolved = rg_win_resolve_program(program);
+            int batch = rg_win_is_batch(resolved) || rg_win_is_batch(program);
+            char cmd_exe[MAX_PATH];
+            if (batch) {
+                for (i = 0; i < nargs; i++) {
+                    if (rg_win_has_newline(argv_items[i])) {
+                        CloseHandle(in_r);
+                        CloseHandle(in_w);
+                        CloseHandle(out_r);
+                        CloseHandle(out_w);
+                        CloseHandle(err_r);
+                        CloseHandle(err_w);
+                        free(resolved);
+                        free(argv_items);
+                        rg_throw_str("process.run cannot pass newlines to a batch file");
+                        rg_set_void(dest);
+                        return;
+                    }
+                }
+                rg_win_cmd_exe(cmd_exe, MAX_PATH);
+                rg_win_append_quoted(&cmd, cmd_exe);
+                rg_buf_str(&cmd, " /d /v:off /s /c \"");
+                rg_win_append_bat_quoted(&cmd, resolved);
+                for (i = 0; i < nargs; i++) {
+                    rg_buf_ch(&cmd, ' ');
+                    rg_win_append_bat_quoted(&cmd, argv_items[i]);
+                }
+                rg_buf_ch(&cmd, '"');
+            } else {
+                rg_win_append_quoted(&cmd, resolved);
+                for (i = 0; i < nargs; i++) {
+                    rg_buf_ch(&cmd, ' ');
+                    rg_win_append_quoted(&cmd, argv_items[i]);
+                }
             }
-            free(env_block);
+            rg_buf_cstr(&cmd);
+            memset(&si, 0, sizeof(si));
+            si.cb = sizeof(si);
+            si.dwFlags = STARTF_USESTDHANDLES;
+            si.hStdInput = in_r;
+            si.hStdOutput = out_w;
+            si.hStdError = err_w;
+            memset(&pi, 0, sizeof(pi));
+            {
+                char *env_block = rg_win_env_block(env);
+                const char *app = batch ? cmd_exe : resolved;
+                if (!CreateProcessA(app, cmd.s, NULL, NULL, TRUE, 0, env_block,
+                            (cwd != NULL && cwd[0] != 0) ? cwd : NULL, &si, &pi)) {
+                    CloseHandle(in_r);
+                    CloseHandle(in_w);
+                    CloseHandle(out_r);
+                    CloseHandle(out_w);
+                    CloseHandle(err_r);
+                    CloseHandle(err_w);
+                    free(env_block);
+                    free(resolved);
+                    free(cmd.s);
+                    free(argv_items);
+                    rg_throw_str("cannot run process");
+                    rg_set_void(dest);
+                    return;
+                }
+                free(env_block);
+            }
+            free(resolved);
         }
         CloseHandle(in_r);
         CloseHandle(out_w);

@@ -275,6 +275,8 @@ fn main(): Int {
 
 `run` and `run_opts` start another program and wait for it to finish. `args` is `Array[String]` and becomes the child argument list after `program`. The call does not invoke a shell. A missing program throws `cannot run '...'`. A non-zero exit is returned in `code`; it is not thrown. `stdout` and `stderr` are decoded as UTF-8 with replacement characters for invalid bytes.
 
+On Windows, a `.bat` or `.cmd` target is started through `cmd.exe` with quoted arguments so `&`, `|`, and `%` stay inside the argument. An argument that contains a newline throws `process.run cannot pass newlines to a batch file`.
+
 `run_opts` reads `opts` keys `cwd` (`String`), `env` (`Map` of string values), and `stdin` (`String`). Missing keys keep the current working directory, the current environment, and empty stdin. Provided `env` keys overlay the current environment.
 
 These calls are not limited to the `io` working-directory sandbox. The child can read and write any path the operating system allows. The repository has no capability flag for process launch.
@@ -354,7 +356,7 @@ fn main(): Int {
 
 ## `toml`
 
-TOML 1.0 parse and stringify. The root value is a map, matching JSON objects. Datetimes become strings. `parse` throws `invalid TOML` on bad input. `stringify` expects a map and throws when a value cannot be written as TOML.
+TOML 1.0 parse and stringify. The root value is a map, matching JSON objects. Datetimes become strings. `parse` throws `invalid TOML` on bad input. `stringify` expects a map and throws when a value cannot be written as TOML. Keys that are not bare (`A-Za-z0-9_-`) are quoted.
 
 ```rg
 import toml;
@@ -389,7 +391,7 @@ fn main(): Int {
 | Name | Role |
 | --- | --- |
 | `parse(s) throws` | Parse the YAML subset into maps, arrays, strings, numbers, bools, and null |
-| `stringify(v) throws` | Write a value as YAML |
+| `stringify(v) throws` | Write a value as YAML. Strings that would parse as another type, or that start with `!`, `&`, or `*`, are quoted |
 | `valid(s)` | True when `parse` would succeed |
 
 ## `csv`

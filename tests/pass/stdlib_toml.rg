@@ -21,5 +21,9 @@ fn main(): Int {
     var again = try toml.parse(text);
     checks.eq(again["n"], 1);
     checks.eq_string(again["s"], "hi");
+    var weird = try toml.stringify({"a=b": 1, "x.y": {"z": 2}});
+    var weird_again = try toml.parse(weird);
+    checks.eq(weird_again["a=b"], 1);
+    checks.eq(weird_again["x.y"]["z"], 2);
     return 0;
 }

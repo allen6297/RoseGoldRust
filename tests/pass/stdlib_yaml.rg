@@ -27,5 +27,10 @@ fn main(): Int {
     var again = try yaml.parse(text);
     checks.eq(again["n"], 1);
     checks.eq_string(again["s"], "hi");
+    var tagged = try yaml.stringify({"bang": "!foo", "amp": "&x", "star": "*y"});
+    var tagged_again = try yaml.parse(tagged);
+    checks.eq_string(tagged_again["bang"], "!foo");
+    checks.eq_string(tagged_again["amp"], "&x");
+    checks.eq_string(tagged_again["star"], "*y");
     return 0;
 }

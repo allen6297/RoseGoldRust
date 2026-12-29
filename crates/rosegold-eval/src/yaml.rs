@@ -354,20 +354,46 @@ fn strip_comment(line: &str) -> &str {
     line
 }
 
+fn unquoted_indicator(content: &str) -> bool {
+    let bytes = content.as_bytes();
+    let mut quote = 0u8;
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if quote == 0 {
+            if c == b'\'' || c == b'"' {
+                quote = c;
+            } else if c == b'&' || c == b'*' || c == b'!' {
+                if i == 0 {
+                    return true;
+                }
+                let prev = bytes[i - 1];
+                if prev == b' '
+                    || prev == b'\t'
+                    || prev == b':'
+                    || prev == b'-'
+                    || prev == b'['
+                    || prev == b'{'
+                    || prev == b','
+                {
+                    return true;
+                }
+            }
+        } else if c == quote {
+            if quote == b'"' && i > 0 && bytes[i - 1] == b'\\' {
+                i += 1;
+                continue;
+            }
+            quote = 0;
+        }
+        i += 1;
+    }
+    false
+}
+
 fn reject_unsupported(line: &str) -> Result<(), String> {
     let content = strip_comment(line).trim();
-    if content.starts_with('&')
-        || content.starts_with('*')
-        || content.starts_with('!')
-        || content.contains(" &")
-        || content.contains(" *")
-        || content.contains(": &")
-        || content.contains(": *")
-        || content.contains(": !")
-        || content.contains("- &")
-        || content.contains("- *")
-        || content.contains("- !")
-    {
+    if unquoted_indicator(content) {
         return Err("YAML anchors, aliases, and tags are not supported".to_string());
     }
     Ok(())
