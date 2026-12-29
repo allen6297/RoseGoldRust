@@ -5459,6 +5459,7 @@ static void rg_path_call(RGValue *dest, const char *name, RGValue *args, int32_t
     return;
 }
 
+#include "host_http.h"
 #include "host_rest.c"
 #include "host_derive.c"
 #define RG_AUDIO_RUNTIME 1
@@ -5475,6 +5476,7 @@ static void rg_path_call(RGValue *dest, const char *name, RGValue *args, int32_t
 #undef free
 #undef calloc
 #undef strdup
+#include "host_http.c"
 
 void rg_host_call(RGValue *dest, const char *module, const char *name, RGValue *args, int32_t argc) {
     if (dest == NULL) {
@@ -5613,6 +5615,10 @@ void rg_host_call(RGValue *dest, const char *module, const char *name, RGValue *
     }
     if (strcmp(module, "__log") == 0) {
         rg_log_call(dest, name, args, argc);
+        return;
+    }
+    if (strcmp(module, "__http") == 0) {
+        rg_http_call(dest, name, args, argc);
         return;
     }
     if (strcmp(module, "__regex") == 0) {

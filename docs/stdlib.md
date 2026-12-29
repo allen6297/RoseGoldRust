@@ -442,6 +442,41 @@ fn main(): Int {
 | `parse_query(q) throws` | Query string to a `Map` of decoded keys and values |
 | `encode_query(pairs) throws` | Encode a `Map` as `key=value` pairs joined by `&` |
 
+## `http`
+
+`http` fetches `http` and `https` URLs. `get` is `request("GET", url)`. `request` accepts `headers` (`Map` of `String` to `String`), `body` (`String` or `Array[Int]` bytes), and `timeout` in milliseconds (default `30000`). Header names in the response are lowercase. Status codes in `400`–`599` are returned on `Response`; they do not throw. Network failures, timeouts, bad URLs, and TLS verification failures throw.
+
+HTTP calls leave the `io` working-directory sandbox in the same way `process.run` does. A program can contact any host the process can reach.
+
+Native hosts verify TLS certificates by default. The interpreter, bytecode VM, and LLVM runtime share one C client: WinHTTP on Windows, NSURLSession on macOS, and a POSIX HTTP/1.1 client on Linux. Linux HTTPS loads `libssl.so.3` or `libssl.so.1.1` at runtime, uses the system trust store, checks the certificate hostname, and sends SNI. A missing `libssl` throws `http: TLS library not found`. An untrusted certificate or a certificate for a different host throws `http: TLS certificate verification failed`. No extra `-dev` packages are required to build.
+
+The client reads `Content-Length` and chunked bodies, follows up to 8 redirects, and rejects responses larger than 32 MiB. After 8 redirects the last 3xx response is returned. Header names and values cannot contain CR or LF. URLs cannot contain spaces or CR/LF. On Linux, a cross-origin redirect drops `Authorization`, `Cookie`, and `Proxy-Authorization`, and an HTTPS-to-HTTP redirect is refused.
+
+`rg web` cannot await `fetch` because the WebAssembly runtime is synchronous, so the browser path uses synchronous `XMLHttpRequest`. CORS still applies: the page origin must be allowed by the remote server. Open the bundle with `rg web --serve` so the page has an `http://127.0.0.1` origin. A `file://` page is usually blocked. Browsers may ignore timeouts on synchronous XHR. Redirects follow the browser.
+
+```rg
+import http;
+from http import Response;
+
+fn main(): Int {
+    var caught = "";
+    do {
+        var bad = try http.get("not a url");
+        checks.eq(bad.status, 0);
+    } catch err {
+        caught = err;
+    }
+    checks.eq_string(caught, "http.get invalid URL");
+    return 0;
+}
+```
+
+| Name | Role |
+| --- | --- |
+| `data Response` | `status`, `headers`, `body`, `bytes` |
+| `get(url) throws` | GET `url` and return a `Response` |
+| `request(method, url, opts) throws` | Send `method` to `url`. `opts` defaults to `{}` |
+
 ## `log`
 
 `log` writes timestamped lines to standard error so program output on standard out stays separate. Each line is `time.iso(time.now())`, a level label, and the message. The default minimum level is `info`, so `debug` is silent until `set_level("debug")`. Levels are `debug`, `info`, `warn`, `error`, and `off`. The browser has no stderr, so `rg web` appends the same lines to the page output.

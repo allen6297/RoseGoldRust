@@ -439,6 +439,17 @@ fn add_member(
                 ],
             );
         }
+        "http" => {
+            add(out, "Response", "struct", "data Response");
+            add_rows(
+                out,
+                "method",
+                &[
+                    ("get", "http.get(url) throws"),
+                    ("request", "http.request(method, url, opts) throws"),
+                ],
+            );
+        }
         "log" => add_rows(
             out,
             "method",

@@ -5,6 +5,7 @@ mod ffi;
 #[cfg(target_arch = "wasm32")]
 #[path = "ffi_wasm.rs"]
 mod ffi;
+mod http;
 mod interp;
 mod json;
 mod process;

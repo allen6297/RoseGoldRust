@@ -19,8 +19,41 @@ fn main() {
     fs::write(dir.join("ffi_cb.rs"), generate()).expect("write ffi_cb.rs");
     fs::write(dir.join("ffi_call.rs"), generate_calls()).expect("write ffi_call.rs");
     compile_macos_ui();
+    compile_http();
     compile_audio();
     compile_aarch64_sret();
+}
+
+fn compile_http() {
+    if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") {
+        return;
+    }
+    let manifest = env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+    let native = Path::new(&manifest).join("../../native");
+    let header = native.join("host_http.h");
+    println!("cargo:rerun-if-changed={}", header.display());
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        let source = native.join("host_http_mac.m");
+        println!("cargo:rerun-if-changed={}", source.display());
+        cc::Build::new()
+            .file(&source)
+            .include(&native)
+            .flag("-fobjc-arc")
+            .compile("rg_http");
+        println!("cargo:rustc-link-lib=framework=Foundation");
+        return;
+    }
+    let source = native.join("host_http.c");
+    println!("cargo:rerun-if-changed={}", source.display());
+    cc::Build::new()
+        .file(&source)
+        .include(&native)
+        .compile("rg_http");
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rustc-link-lib=winhttp");
+    } else {
+        println!("cargo:rustc-link-lib=dylib=dl");
+    }
 }
 
 fn compile_audio() {

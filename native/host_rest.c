@@ -2465,3 +2465,215 @@ static void rg_log_call(RGValue *dest, const char *name, RGValue *args, int32_t 
     }
     rg_fail("unknown function __log");
 }
+
+static void rg_http_call(RGValue *dest, const char *name, RGValue *args, int32_t argc) {
+    const char *method;
+    const char *url;
+    RGMap *headers;
+    char *header_lines = NULL;
+    size_t header_n = 0;
+    size_t header_cap = 0;
+    unsigned char *body = NULL;
+    size_t body_len = 0;
+    int64_t timeout_ms;
+    RGHttpResult result;
+    RGMap *out_map;
+    RGMap *header_map;
+    RGArray *bytes;
+    RGValue tmp;
+    int32_t i;
+    if (strcmp(name, "request") != 0) {
+        rg_fail("unknown function __http");
+        return;
+    }
+    if (argc != 5) {
+        rg_fail("__http.request takes 5 arguments");
+        return;
+    }
+    method = rg_arg_str(args, 0, argc, "__http.request");
+    url = rg_arg_str(args, 1, argc, "__http.request");
+    headers = rg_as_map(&args[2]);
+    if (headers == NULL) {
+        rg_throw_str("http.request headers must be a Map");
+        rg_set_void(dest);
+        return;
+    }
+    for (i = 0; i < headers->len; i++) {
+        const char *key = headers->entries[i].key != NULL ? headers->entries[i].key : "";
+        const char *value;
+        size_t add;
+        if (headers->entries[i].value.kind != RG_STRING) {
+            free(header_lines);
+            rg_throw_str("http.request header values must be String");
+            rg_set_void(dest);
+            return;
+        }
+        value = headers->entries[i].value.p != NULL ? headers->entries[i].value.p : "";
+        if (key[0] == '\0' || strchr(key, ':') != NULL || strchr(key, '\r') != NULL || strchr(key, '\n') != NULL
+                || strchr(value, '\r') != NULL || strchr(value, '\n') != NULL) {
+            free(header_lines);
+            rg_throw_str("http.request invalid header");
+            rg_set_void(dest);
+            return;
+        }
+        add = strlen(key) + strlen(value) + 3;
+        if (header_n + add + 1 > header_cap) {
+            size_t next = header_cap < 64 ? 64 : header_cap;
+            char *grown;
+            while (next < header_n + add + 1) {
+                next *= 2;
+            }
+            grown = (char *) realloc(header_lines, next);
+            if (grown == NULL) {
+                rg_die("out of memory");
+            }
+            header_lines = grown;
+            header_cap = next;
+        }
+        header_n += (size_t) snprintf(header_lines + header_n, header_cap - header_n, "%s: %s\n", key, value);
+    }
+    if (args[3].kind == RG_STRING) {
+        const char *text = args[3].p != NULL ? args[3].p : "";
+        body_len = strlen(text);
+        body = (unsigned char *) malloc(body_len > 0 ? body_len : 1);
+        if (body == NULL) {
+            rg_die("out of memory");
+        }
+        memcpy(body, text, body_len);
+    } else if (args[3].kind == RG_ARRAY) {
+        RGArray *arr = rg_as_array(&args[3]);
+        int32_t bi;
+        if (arr == NULL) {
+            free(header_lines);
+            rg_throw_str("http.request body must be String or Array[Int]");
+            rg_set_void(dest);
+            return;
+        }
+        body_len = (size_t) arr->len;
+        body = (unsigned char *) malloc(body_len > 0 ? body_len : 1);
+        if (body == NULL) {
+            rg_die("out of memory");
+        }
+        for (bi = 0; bi < arr->len; bi++) {
+            if (arr->items[bi].kind != RG_INT || arr->items[bi].i < 0 || arr->items[bi].i > 255) {
+                free(header_lines);
+                free(body);
+                rg_throw_str("http.request byte out of range");
+                rg_set_void(dest);
+                return;
+            }
+            body[bi] = (unsigned char) arr->items[bi].i;
+        }
+    } else if (args[3].kind != RG_VOID) {
+        free(header_lines);
+        rg_throw_str("http.request body must be String or Array[Int]");
+        rg_set_void(dest);
+        return;
+    }
+    if (args[4].kind != RG_INT) {
+        free(header_lines);
+        free(body);
+        rg_throw_str("http.request timeout must be Int");
+        rg_set_void(dest);
+        return;
+    }
+    timeout_ms = args[4].i;
+    if (timeout_ms <= 0 || timeout_ms > 600000) {
+        free(header_lines);
+        free(body);
+        rg_throw_str("http.request invalid timeout");
+        rg_set_void(dest);
+        return;
+    }
+    rg_http_exchange(method, url, header_lines != NULL ? header_lines : "", body, body_len,
+            (int) timeout_ms, &result);
+    free(header_lines);
+    free(body);
+    if (result.error != NULL) {
+        rg_throw_str(result.error);
+        rg_http_result_free(&result);
+        rg_set_void(dest);
+        return;
+    }
+    out_map = rg_alloc_map(4);
+    header_map = rg_alloc_map(4);
+    bytes = rg_alloc_array(0);
+    memset(&tmp, 0, sizeof(tmp));
+    rg_set_int(&tmp, result.status);
+    rg_map_put(out_map, "status", &tmp);
+    if (result.headers != NULL) {
+        char *line = result.headers;
+        while (*line != '\0') {
+            char *nl = strchr(line, '\n');
+            char *colon;
+            if (nl != NULL) {
+                *nl = '\0';
+            }
+            colon = strchr(line, ':');
+            if (colon != NULL) {
+                char *value = colon + 1;
+                *colon = '\0';
+                while (*value == ' ') {
+                    value++;
+                }
+                rg_set_string(&tmp, value);
+                rg_map_put(header_map, line, &tmp);
+            }
+            if (nl == NULL) {
+                break;
+            }
+            line = nl + 1;
+        }
+    }
+    rg_drop(&tmp);
+    memset(&tmp, 0, sizeof(tmp));
+    rg_set_map(&tmp, header_map);
+    rg_map_put(out_map, "headers", &tmp);
+    rg_drop(&tmp);
+    for (i = 0; i < (int32_t) result.body_len; i++) {
+        memset(&tmp, 0, sizeof(tmp));
+        rg_set_int(&tmp, result.body[i]);
+        bytes = rg_array_push(bytes, &tmp);
+    }
+    memset(&tmp, 0, sizeof(tmp));
+    rg_set_array(&tmp, bytes);
+    rg_map_put(out_map, "bytes", &tmp);
+    rg_drop(&tmp);
+    {
+        char *text = (char *) malloc(result.body_len + 1);
+        if (text == NULL) {
+            rg_die("out of memory");
+        }
+        if (result.body_len > 0 && result.body != NULL) {
+            memcpy(text, result.body, result.body_len);
+        }
+        text[result.body_len] = '\0';
+        /* Keep a UTF-8 body when possible; otherwise replace with a lossy copy. */
+        {
+            int ok = 1;
+            size_t p = 0;
+            while (p < result.body_len) {
+                unsigned char c = result.body[p];
+                if (c < 0x80) {
+                    p++;
+                } else {
+                    ok = 0;
+                    break;
+                }
+            }
+            if (!ok) {
+                for (p = 0; p < result.body_len; p++) {
+                    if (result.body[p] >= 0x80) {
+                        text[p] = '?';
+                    }
+                }
+            }
+        }
+        memset(&tmp, 0, sizeof(tmp));
+        rg_set_string_take(&tmp, text);
+        rg_map_put(out_map, "body", &tmp);
+        rg_drop(&tmp);
+    }
+    rg_http_result_free(&result);
+    rg_set_map(dest, out_map);
+}
