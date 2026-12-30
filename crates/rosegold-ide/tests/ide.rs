@@ -477,6 +477,66 @@ class bi|rd extends animal {
 }
 
 #[test]
+fn blank_line_stops_docs_above() {
+    let (text, at) = caret(
+        "\
+/// module note
+
+/// add two numbers
+fn add(a: Int, b: Int): Int {
+    return a + b;
+}
+fn main(): Int {
+    return ad|d(1, 2);
+}
+",
+    );
+    let info = hover_at(&text, "t.rg", at).unwrap();
+    assert_eq!(info.doc, "add two numbers");
+}
+
+#[test]
+fn field_and_const_docs() {
+    let (text, at) = caret(
+        "\
+data Point {
+    /// horizontal
+    x: Int;
+}
+/// answer
+const N: Int = 1;
+fn main(): Int {
+    var p = Point { x: 1 };
+    return p.|x + N;
+}
+",
+    );
+    let info = hover_at(&text, "t.rg", at).unwrap();
+    assert_eq!(info.kind, "field");
+    assert_eq!(info.doc, "horizontal");
+}
+
+#[test]
+fn stdlib_math_abs_docs() {
+    let path = repo_root().join("examples").join("hello.rg");
+    let (text, at) = caret(
+        "\
+import math;
+fn main(): Int {
+    return math.ab|s(-1);
+}
+",
+    );
+    let info = hover_at(&text, &path.display().to_string(), at).unwrap();
+    assert_eq!(info.name, "abs");
+    assert!(
+        info.doc.contains("Absolute value"),
+        "stdlib hover should show /// docs, got {:?}",
+        info.doc
+    );
+}
+
+#[test]
 fn nothing_inside_string_hover() {
     let (text, at) = caret(
         "\

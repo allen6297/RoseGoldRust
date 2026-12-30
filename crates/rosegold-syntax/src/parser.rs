@@ -1244,8 +1244,16 @@ impl Parser {
 
     fn take_leading_comments(&mut self) -> Vec<String> {
         let mut out = Vec::new();
+        let mut last_end = 0u32;
         while self.i < self.tokens.len() && is_comment(self.tokens[self.i].kind) {
-            out.push(self.tokens[self.i].text.clone());
+            let tok = &self.tokens[self.i];
+            if last_end > 0 && tok.span.line > last_end + 1 {
+                // Keep a blank line between comment groups so module docs stay
+                // separate from the next item's docs after `rg fmt`.
+                out.push(String::new());
+            }
+            last_end = tok.span.line + tok.text.chars().filter(|c| *c == '\n').count() as u32;
+            out.push(tok.text.clone());
             self.i += 1;
         }
         out
