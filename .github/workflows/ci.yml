@@ -56,6 +56,16 @@ jobs:
       - name: build rg
         run: cargo build -p rosegold-cli
 
+      - name: rosegold binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN=./target/debug/rosegold
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            BIN=./target/debug/rosegold.exe
+          fi
+          "$BIN" version | grep -q 'version :'
+
       - name: rg fmt --check
         shell: bash
         run: |

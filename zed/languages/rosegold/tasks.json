@@ -1,39 +1,34 @@
 [
   {
-    "label": "rg run $ZED_FILENAME",
-    "command": "rg_bin=\"${ROSEGOLD_RG:-}\"; if [ -z \"$rg_bin\" ] && [ -x \"$ZED_WORKTREE_ROOT/target/debug/rg\" ]; then rg_bin=\"$ZED_WORKTREE_ROOT/target/debug/rg\"; fi; if [ -z \"$rg_bin\" ] && [ -x \"$ZED_WORKTREE_ROOT/target/release/rg\" ]; then rg_bin=\"$ZED_WORKTREE_ROOT/target/release/rg\"; fi; if [ -z \"$rg_bin\" ]; then rg_bin=rg; fi; probe=$(\"$rg_bin\" --version 2>/dev/null || true); case \"$probe\" in *ripgrep*) echo \"RoseGold rg not found. PATH rg is ripgrep. Set ROSEGOLD_RG or build target/debug/rg.\" >&2; exit 1 ;; esac; ver=$(\"$rg_bin\" version 2>/dev/null || true); case \"$ver\" in \"version :\"*) ;; *) echo \"RoseGold rg not found. Set ROSEGOLD_RG or build target/debug/rg.\" >&2; exit 1 ;; esac; exec \"$rg_bin\" run \"$ZED_FILE\"",
-    "shell": { "program": "sh" },
+    "label": "rosegold run $ZED_FILENAME",
+    "command": "rosegold run \"$ZED_FILE\"",
     "tags": ["rg-main"],
     "save": "current",
     "cwd": "$ZED_DIRNAME"
   },
   {
-    "label": "rg run --fn $ZED_CUSTOM_rg_fn",
-    "command": "rg_bin=\"${ROSEGOLD_RG:-}\"; if [ -z \"$rg_bin\" ] && [ -x \"$ZED_WORKTREE_ROOT/target/debug/rg\" ]; then rg_bin=\"$ZED_WORKTREE_ROOT/target/debug/rg\"; fi; if [ -z \"$rg_bin\" ] && [ -x \"$ZED_WORKTREE_ROOT/target/release/rg\" ]; then rg_bin=\"$ZED_WORKTREE_ROOT/target/release/rg\"; fi; if [ -z \"$rg_bin\" ]; then rg_bin=rg; fi; probe=$(\"$rg_bin\" --version 2>/dev/null || true); case \"$probe\" in *ripgrep*) echo \"RoseGold rg not found. PATH rg is ripgrep. Set ROSEGOLD_RG or build target/debug/rg.\" >&2; exit 1 ;; esac; ver=$(\"$rg_bin\" version 2>/dev/null || true); case \"$ver\" in \"version :\"*) ;; *) echo \"RoseGold rg not found. Set ROSEGOLD_RG or build target/debug/rg.\" >&2; exit 1 ;; esac; exec \"$rg_bin\" run --fn \"$ZED_CUSTOM_rg_fn\" \"$ZED_FILE\"",
-    "shell": { "program": "sh" },
+    "label": "rosegold run --fn $ZED_CUSTOM_rg_fn",
+    "command": "rosegold run --fn \"$ZED_CUSTOM_rg_fn\" \"$ZED_FILE\"",
     "tags": ["rg-fn"],
     "save": "current",
     "cwd": "$ZED_DIRNAME"
   },
   {
-    "label": "rg test $ZED_FILENAME",
-    "command": "rg_bin=\"${ROSEGOLD_RG:-}\"; if [ -z \"$rg_bin\" ] && [ -x \"$ZED_WORKTREE_ROOT/target/debug/rg\" ]; then rg_bin=\"$ZED_WORKTREE_ROOT/target/debug/rg\"; fi; if [ -z \"$rg_bin\" ] && [ -x \"$ZED_WORKTREE_ROOT/target/release/rg\" ]; then rg_bin=\"$ZED_WORKTREE_ROOT/target/release/rg\"; fi; if [ -z \"$rg_bin\" ]; then rg_bin=rg; fi; probe=$(\"$rg_bin\" --version 2>/dev/null || true); case \"$probe\" in *ripgrep*) echo \"RoseGold rg not found. PATH rg is ripgrep. Set ROSEGOLD_RG or build target/debug/rg.\" >&2; exit 1 ;; esac; ver=$(\"$rg_bin\" version 2>/dev/null || true); case \"$ver\" in \"version :\"*) ;; *) echo \"RoseGold rg not found. Set ROSEGOLD_RG or build target/debug/rg.\" >&2; exit 1 ;; esac; exec \"$rg_bin\" test \"$ZED_FILE\"",
-    "shell": { "program": "sh" },
+    "label": "rosegold test $ZED_FILENAME",
+    "command": "rosegold test \"$ZED_FILE\"",
     "tags": ["rg-test"],
     "save": "current",
     "cwd": "$ZED_DIRNAME"
   },
   {
-    "label": "rg check $ZED_FILENAME",
-    "command": "rg_bin=\"${ROSEGOLD_RG:-}\"; if [ -z \"$rg_bin\" ] && [ -x \"$ZED_WORKTREE_ROOT/target/debug/rg\" ]; then rg_bin=\"$ZED_WORKTREE_ROOT/target/debug/rg\"; fi; if [ -z \"$rg_bin\" ] && [ -x \"$ZED_WORKTREE_ROOT/target/release/rg\" ]; then rg_bin=\"$ZED_WORKTREE_ROOT/target/release/rg\"; fi; if [ -z \"$rg_bin\" ]; then rg_bin=rg; fi; probe=$(\"$rg_bin\" --version 2>/dev/null || true); case \"$probe\" in *ripgrep*) echo \"RoseGold rg not found. PATH rg is ripgrep. Set ROSEGOLD_RG or build target/debug/rg.\" >&2; exit 1 ;; esac; ver=$(\"$rg_bin\" version 2>/dev/null || true); case \"$ver\" in \"version :\"*) ;; *) echo \"RoseGold rg not found. Set ROSEGOLD_RG or build target/debug/rg.\" >&2; exit 1 ;; esac; exec \"$rg_bin\" check \"$ZED_FILE\"",
-    "shell": { "program": "sh" },
+    "label": "rosegold check $ZED_FILENAME",
+    "command": "rosegold check \"$ZED_FILE\"",
     "save": "current",
     "cwd": "$ZED_DIRNAME"
   },
   {
-    "label": "rg fmt $ZED_FILENAME",
-    "command": "rg_bin=\"${ROSEGOLD_RG:-}\"; if [ -z \"$rg_bin\" ] && [ -x \"$ZED_WORKTREE_ROOT/target/debug/rg\" ]; then rg_bin=\"$ZED_WORKTREE_ROOT/target/debug/rg\"; fi; if [ -z \"$rg_bin\" ] && [ -x \"$ZED_WORKTREE_ROOT/target/release/rg\" ]; then rg_bin=\"$ZED_WORKTREE_ROOT/target/release/rg\"; fi; if [ -z \"$rg_bin\" ]; then rg_bin=rg; fi; probe=$(\"$rg_bin\" --version 2>/dev/null || true); case \"$probe\" in *ripgrep*) echo \"RoseGold rg not found. PATH rg is ripgrep. Set ROSEGOLD_RG or build target/debug/rg.\" >&2; exit 1 ;; esac; ver=$(\"$rg_bin\" version 2>/dev/null || true); case \"$ver\" in \"version :\"*) ;; *) echo \"RoseGold rg not found. Set ROSEGOLD_RG or build target/debug/rg.\" >&2; exit 1 ;; esac; exec \"$rg_bin\" fmt --write \"$ZED_FILE\"",
-    "shell": { "program": "sh" },
+    "label": "rosegold fmt $ZED_FILENAME",
+    "command": "rosegold fmt --write \"$ZED_FILE\"",
     "save": "current",
     "cwd": "$ZED_DIRNAME"
   }

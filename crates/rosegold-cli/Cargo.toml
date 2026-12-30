@@ -18,3 +18,8 @@ libloading = "0.8"
 [[bin]]
 name = "rg"
 path = "src/main.rs"
+
+# Distinct from ripgrep's `rg`. Zed run tasks invoke this name on every OS.
+[[bin]]
+name = "rosegold"
+path = "src/bin/rosegold.rs"
