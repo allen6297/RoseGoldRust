@@ -2041,6 +2041,19 @@ impl Checker {
                 .unwrap_or_else(|| PathBuf::from("."))
         };
         push_base(entry_parent, &mut bases);
+        // A submodule opened on its own is its own entry, so also search the
+        // enclosing project root and the parent of a folder module (`name/lib.rg`).
+        if let Some(proj) = self.project_of() {
+            push_base(proj.dir, &mut bases);
+        }
+        if let Some(root) = folder_module_parent(from_file) {
+            push_base(root, &mut bases);
+        }
+        if self.file != from_file {
+            if let Some(root) = folder_module_parent(&self.file) {
+                push_base(root, &mut bases);
+            }
+        }
         for base in &bases {
             let before = out.len();
             add_dir(&base.join(&stem), &mut out, &mut seen);
@@ -3625,6 +3638,18 @@ fn same_open_file(script: &Path, open: &str) -> bool {
         return true;
     }
     stdlib::lexical_abs_string(script).eq_ignore_ascii_case(&stdlib::lexical_abs_string(open_p))
+}
+
+/// Parent directory of a folder module file (`pkg/lib.rg` -> parent of `pkg`).
+fn folder_module_parent(file: &str) -> Option<PathBuf> {
+    if file.is_empty() {
+        return None;
+    }
+    let path = Path::new(file);
+    if path.file_name().and_then(|n| n.to_str()) != Some("lib.rg") {
+        return None;
+    }
+    path.parent()?.parent().map(|p| p.to_path_buf())
 }
 
 fn file_has_mod(source: &str, name: &str) -> bool {
