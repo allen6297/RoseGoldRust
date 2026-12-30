@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use rosegold_check::{
-    crate_of, export_index, files_for_crate, list_rg_files, lookup, stdlib_children, type_head,
+    crate_of, export_index, files_for_crate, list_rg_files, lookup, stdlib_children_from, type_head,
     Project,
 };
 use rosegold_syntax::*;
@@ -85,7 +85,7 @@ pub fn suggest(source: &str, path: &str, offset: usize) -> Vec<Item> {
     if idents::after_import_or_from(&prefix) {
         let recv = member_recv(&prefix);
         if recv == "std" {
-            add_stdlib_children(&mut out);
+            add_stdlib_children(&mut out, path);
         } else {
             add_import_crates(&mut out, path);
         }
@@ -142,426 +142,8 @@ fn add_member(
     };
     match key.as_str() {
         "std" => {
-            add_stdlib_children(out);
-            add(out, "v4", "function", "std.v4()");
-            add(out, "nil", "function", "std.nil()");
-            add(out, "parse", "function", "std.parse(s) throws");
-            add(out, "valid", "function", "std.valid(s)");
-            add(out, "UUID", "struct", "data UUID");
-        }
-        "math" => add_rows(
-            out,
-            "method",
-            &[
-                ("int_min", "math.int_min()"),
-                ("abs", "math.abs(n)"),
-                ("sign", "math.sign(n)"),
-                ("min", "math.min(a, b)"),
-                ("max", "math.max(a, b)"),
-                ("clamp", "math.clamp(v, lo, hi)"),
-                ("even", "math.even(n)"),
-                ("odd", "math.odd(n)"),
-                ("gcd", "math.gcd(a, b)"),
-                ("pow", "math.pow(a, b) — Int"),
-                ("rand_int", "math.rand_int(n)"),
-                ("seed", "math.seed(n)"),
-                ("sin", "math.sin(n)"),
-                ("cos", "math.cos(n)"),
-                ("tan", "math.tan(n)"),
-                ("atan2", "math.atan2(y, x)"),
-                ("sqrt", "math.sqrt(n)"),
-                ("hypot", "math.hypot(a, b)"),
-                ("powf", "math.powf(a, b) — Float"),
-                ("to_int", "math.to_int(n)"),
-                ("to_float", "math.to_float(n)"),
-                ("floor", "math.floor(n)"),
-                ("ceil", "math.ceil(n)"),
-                ("round", "math.round(n)"),
-                ("fabs", "math.fabs(n)"),
-                ("minf", "math.minf(a, b)"),
-                ("maxf", "math.maxf(a, b)"),
-                ("clampf", "math.clampf(v, lo, hi)"),
-                ("pi", "math.pi()"),
-                ("tau", "math.tau()"),
-                ("rad", "math.rad(degrees)"),
-                ("deg", "math.deg(radians)"),
-                ("random", "math.random() — 0..1"),
-                ("lerp", "math.lerp(a, b, t)"),
-                ("move_toward", "math.move_toward(current, target, delta)"),
-            ],
-        ),
-        "str" => add_rows(
-            out,
-            "method",
-            &[
-                ("contains", "str.contains(s, sub)"),
-                ("starts_with", "str.starts_with(s, prefix)"),
-                ("ends_with", "str.ends_with(s, suffix)"),
-                ("length", "str.length(s)"),
-                ("is_empty", "str.is_empty(s)"),
-                ("is_blank", "str.is_blank(s)"),
-                ("repeat", "str.repeat(s, n)"),
-                ("upper", "str.upper(s)"),
-                ("lower", "str.lower(s)"),
-                ("trim", "str.trim(s)"),
-                ("trim_start", "str.trim_start(s)"),
-                ("trim_end", "str.trim_end(s)"),
-                ("slice", "str.slice(s, start, end)"),
-                ("split", "str.split(s, sep)"),
-                ("lines", "str.lines(s)"),
-                ("replace", "str.replace(s, old, with)"),
-                ("find", "str.find(s, sub) — index or -1"),
-                ("last_find", "str.last_find(s, sub) — index or -1"),
-                ("count", "str.count(s, sub)"),
-                ("char_at", "str.char_at(s, i)"),
-                ("capitalize", "str.capitalize(s)"),
-                ("strip_prefix", "str.strip_prefix(s, prefix)"),
-                ("strip_suffix", "str.strip_suffix(s, suffix)"),
-                ("pad_left", "str.pad_left(s, width, fill)"),
-                ("pad_right", "str.pad_right(s, width, fill)"),
-                ("bytes", "str.bytes(s)"),
-                ("utf8", "str.utf8(raw) throws"),
-                ("hex_encode", "str.hex_encode(s) throws"),
-                ("hex_decode", "str.hex_decode(s) throws"),
-                ("base64_encode", "str.base64_encode(s) throws"),
-                ("base64_decode", "str.base64_decode(s) throws"),
-                ("base64url_encode", "str.base64url_encode(s) throws"),
-                ("base64url_decode", "str.base64url_decode(s) throws"),
-                ("url_encode", "str.url_encode(s) throws"),
-                ("url_decode", "str.url_decode(s) throws"),
-                ("sha256", "str.sha256(s) throws"),
-                ("sha256_bytes", "str.sha256_bytes(raw) throws"),
-            ],
-        ),
-        "io" => add_rows(
-            out,
-            "method",
-            &[
-                ("exists", "io.exists(path)"),
-                ("remove", "io.remove(path)"),
-                ("read_text", "io.read_text(path) throws"),
-                ("read_lines", "io.read_lines(path) throws"),
-                ("write_text", "io.write_text(path, content) throws"),
-                ("write_lines", "io.write_lines(path, lines) throws"),
-                ("append_text", "io.append_text(path, content) throws"),
-                ("list_dir", "io.list_dir(path) throws"),
-                ("mkdir", "io.mkdir(path) throws"),
-                ("copy", "io.copy(src, dst) throws"),
-                ("rename", "io.rename(src, dst) throws"),
-                ("read_bytes", "io.read_bytes(path) throws"),
-                ("write_bytes", "io.write_bytes(path, bytes) throws"),
-                ("read_line", "io.read_line() throws"),
-                ("read_stdin", "io.read_stdin() throws"),
-            ],
-        ),
-        "time" => {
-            add(out, "Date", "struct", "data Date");
-            add_rows(
-                out,
-                "method",
-                &[
-                    ("now", "time.now()"),
-                    ("sleep", "time.sleep(ms)"),
-                    ("delay", "time.delay(ms)"),
-                    ("parts", "time.parts(ms)"),
-                    (
-                        "from_parts",
-                        "time.from_parts(year, month, day, hour, minute, second, millisecond) throws",
-                    ),
-                    ("iso", "time.iso(ms)"),
-                    ("parse_iso", "time.parse_iso(s) throws"),
-                    ("valid_iso", "time.valid_iso(s)"),
-                    ("format", "time.format(ms, pattern) throws"),
-                    ("leap_year", "time.leap_year(year)"),
-                ],
-            );
-        }
-        "path" => add_rows(
-            out,
-            "method",
-            &[
-                ("join", "path.join(a, b)"),
-                ("parent", "path.parent(p)"),
-                ("stem", "path.stem(p)"),
-                ("filename", "path.filename(p)"),
-                ("extension", "path.extension(p)"),
-            ],
-        ),
-        "collections" => add_rows(
-            out,
-            "method",
-            &[
-                ("contains", "collections.contains(xs, item)"),
-                ("index_of", "collections.index_of(xs, item)"),
-                ("count", "collections.count(xs, item)"),
-                ("is_empty", "collections.is_empty(xs)"),
-                ("first", "collections.first(xs, fallback)"),
-                ("last", "collections.last(xs, fallback)"),
-                ("sum", "collections.sum(xs)"),
-                ("product", "collections.product(xs)"),
-                ("min", "collections.min(xs, fallback)"),
-                ("max", "collections.max(xs, fallback)"),
-                ("join", "collections.join(xs, sep)"),
-                ("reversed", "collections.reversed(xs)"),
-                ("concat", "collections.concat(a, b)"),
-                ("unique", "collections.unique(xs)"),
-                ("union", "collections.union(a, b)"),
-                ("intersection", "collections.intersection(a, b)"),
-                ("difference", "collections.difference(a, b)"),
-                ("is_subset", "collections.is_subset(xs, ys)"),
-                ("contains_all", "collections.contains_all(xs, items)"),
-                ("take", "collections.take(xs, n)"),
-                ("drop", "collections.drop(xs, n)"),
-                ("slice", "collections.slice(xs, start, end)"),
-                ("flatten", "collections.flatten(rows)"),
-                ("any", "collections.any(xs)"),
-                ("all", "collections.all(xs)"),
-            ],
-        ),
-        "helpers" => add_rows(
-            out,
-            "method",
-            &[
-                ("id", "helpers.id(namespace, name)"),
-                ("namespace_of", "helpers.namespace_of(id)"),
-                ("name_of", "helpers.name_of(id)"),
-                ("same_id", "helpers.same_id(left, right)"),
-                ("holding", "helpers.holding(id)"),
-                ("block_at", "helpers.block_at(x, y, z)"),
-                ("air", "helpers.air(x, y, z)"),
-                ("replace_block", "helpers.replace_block(x, y, z, was, next)"),
-                ("floor_block", "helpers.floor_block(n)"),
-                ("chunk_of", "helpers.chunk_of(n)"),
-                ("stack_at_least", "helpers.stack_at_least(slot, n)"),
-            ],
-        ),
-        "audio" => add_rows(
-            out,
-            "method",
-            &[
-                ("backend", "audio.backend()"),
-                ("load", "audio.load(path) throws"),
-                ("load_bytes", "audio.load_bytes(bytes) throws"),
-                ("play", "audio.play(sound) throws"),
-                ("play_file", "audio.play_file(path) throws"),
-                ("stop", "audio.stop(voice)"),
-                ("stop_all", "audio.stop_all()"),
-                ("set_volume", "audio.set_volume(volume)"),
-                ("volume", "audio.volume()"),
-                ("wait", "audio.wait(voice)"),
-                ("playing", "audio.playing(voice)"),
-                ("tone", "audio.tone(freq, duration_ms) throws"),
-                ("tone_wave", "audio.tone_wave(freq, duration_ms, wave) throws"),
-                ("unload", "audio.unload(sound)"),
-                ("duration_ms", "audio.duration_ms(sound)"),
-                ("sample_rate", "audio.sample_rate(sound)"),
-                ("channels", "audio.channels(sound)"),
-            ],
-        ),
-        "html" => add_rows(
-            out,
-            "method",
-            &[
-                ("escape", "html.escape(s)"),
-                ("text", "html.text(s)"),
-                ("attr", "html.attr(name, value)"),
-                ("void_tag", "html.void_tag(name, attrs)"),
-                ("tag", "html.tag(name, attrs, inner)"),
-                ("comment", "html.comment(s)"),
-                ("decl", "html.decl(css)"),
-                ("rule", "html.rule(selector, body)"),
-                ("sheet", "html.sheet(rules)"),
-                ("style_attr", "html.style_attr(decls)"),
-                ("page", "html.page(title, css, body)"),
-                ("write", "html.write(path, html) throws"),
-            ],
-        ),
-        "parsing" => add_rows(
-            out,
-            "module",
-            &[
-                ("json", "mod json"),
-                ("csv", "mod csv"),
-                ("toml", "mod toml"),
-                ("yaml", "mod yaml"),
-            ],
-        ),
-        "json" => add_rows(
-            out,
-            "method",
-            &[
-                ("parse", "json.parse(s) throws"),
-                ("stringify", "json.stringify(v)"),
-                ("valid", "json.valid(s)"),
-            ],
-        ),
-        "compress" => add_rows(
-            out,
-            "method",
-            &[
-                ("gzip", "compress.gzip(bytes) throws"),
-                ("gunzip", "compress.gunzip(bytes) throws"),
-                ("deflate", "compress.deflate(bytes) throws"),
-                ("inflate", "compress.inflate(bytes) throws"),
-                ("zlib", "compress.zlib(bytes) throws"),
-                ("unzlib", "compress.unzlib(bytes) throws"),
-            ],
-        ),
-        "toml" => add_rows(
-            out,
-            "method",
-            &[
-                ("parse", "toml.parse(s) throws"),
-                ("stringify", "toml.stringify(v) throws"),
-                ("valid", "toml.valid(s)"),
-            ],
-        ),
-        "yaml" => add_rows(
-            out,
-            "method",
-            &[
-                ("parse", "yaml.parse(s) throws"),
-                ("stringify", "yaml.stringify(v) throws"),
-                ("valid", "yaml.valid(s)"),
-            ],
-        ),
-        "csv" => add_rows(
-            out,
-            "method",
-            &[
-                ("parse", "csv.parse(s, delim) throws"),
-                ("parse_maps", "csv.parse_maps(s, delim) throws"),
-                ("stringify", "csv.stringify(rows, delim) throws"),
-                ("stringify_maps", "csv.stringify_maps(rows, headers, delim) throws"),
-            ],
-        ),
-        "url" => {
-            add(out, "Url", "struct", "data Url");
-            add_rows(
-                out,
-                "method",
-                &[
-                    ("parse", "url.parse(s) throws"),
-                    ("build", "url.build(u)"),
-                    ("valid", "url.valid(s)"),
-                    ("parse_query", "url.parse_query(q) throws"),
-                    ("encode_query", "url.encode_query(pairs) throws"),
-                ],
-            );
-        }
-        "http" => {
-            add(out, "Response", "struct", "data Response");
-            add_rows(
-                out,
-                "method",
-                &[
-                    ("get", "http.get(url) throws"),
-                    ("request", "http.request(method, url, opts) throws"),
-                ],
-            );
-        }
-        "log" => add_rows(
-            out,
-            "method",
-            &[
-                ("debug", "log.debug(msg)"),
-                ("info", "log.info(msg)"),
-                ("warn", "log.warn(msg)"),
-                ("error", "log.error(msg)"),
-                ("set_level", "log.set_level(name) throws"),
-                ("level", "log.level()"),
-                ("enabled", "log.enabled(name) throws"),
-                ("format_line", "log.format_line(name, msg) throws"),
-            ],
-        ),
-        "regex" => add_rows(
-            out,
-            "method",
-            &[
-                ("valid", "regex.valid(pattern)"),
-                (
-                    "is_match",
-                    "regex.is_match(pattern, text) — search anywhere",
-                ),
-                ("find", "regex.find(pattern, text) — start index or -1"),
-                (
-                    "find_match",
-                    "regex.find_match(pattern, text) — matched text or \"\"",
-                ),
-                (
-                    "captures",
-                    "regex.captures(pattern, text) — [full, g1, …] or []",
-                ),
-                (
-                    "findall",
-                    "regex.findall(pattern, text) — non-overlapping matches",
-                ),
-                (
-                    "replace",
-                    "regex.replace(pattern, text, with) — $1 backrefs",
-                ),
-                ("split", "regex.split(pattern, text)"),
-            ],
-        ),
-        "vec" => {
-            add(out, "Vec2", "class", "class Vec2");
-            add(out, "Vec3", "class", "class Vec3");
-        }
-        "ui" => {
-            add_rows(
-                out,
-                "function",
-                &[
-                    ("open", "ui.open(title, width, height) throws"),
-                    (
-                        "open_theme",
-                        "ui.open_theme(title, width, height, theme) throws",
-                    ),
-                    ("open_hidden", "ui.open_hidden(title, width, height) throws"),
-                    (
-                        "open_hidden_theme",
-                        "ui.open_hidden_theme(title, width, height, theme) throws",
-                    ),
-                    ("run", "ui.run()"),
-                    ("count", "ui.count()"),
-                    ("backend", "ui.backend()"),
-                    ("platform", "ui.platform()"),
-                    ("kind", "ui.kind()"),
-                    ("font_height", "ui.font_height()"),
-                    ("text_width", "ui.text_width(s)"),
-                    ("rgb", "ui.rgb(r, g, b)"),
-                    ("argb", "ui.argb(a, r, g, b)"),
-                    ("default_theme", "ui.default_theme()"),
-                    ("clipboard_get", "ui.clipboard_get()"),
-                    ("clipboard_set", "ui.clipboard_set(s)"),
-                    ("padding", "w.padding(n)"),
-                    ("background", "w.background(color)"),
-                    ("style", "w.style(Style { fill, pad })"),
-                    ("confirm", "ui.confirm(w, title, message, ok)"),
-                    ("alert", "ui.alert(w, title, message)"),
-                    ("menu", "ui.menu(w, items)"),
-                    ("button", "ui.button(theme, text)"),
-                    ("label", "ui.label(theme, text)"),
-                    ("field", "ui.field(theme, placeholder)"),
-                ],
-            );
-            add(out, "Color", "enum", "enum Color");
-            add(out, "Theme", "class", "class Theme");
-            add(out, "Window", "class", "class Window");
-            add(out, "Label", "class", "class Label");
-            add(out, "Button", "class", "class Button");
-            add(out, "TextField", "class", "class TextField");
-            add(out, "VStack", "class", "class VStack");
-            add(out, "HStack", "class", "class HStack");
-            add(out, "Style", "class", "class Style");
-            add(out, "Widget", "trait", "trait Widget");
-            add(out, "Checkbox", "class", "class Checkbox");
-            add(out, "Toggle", "class", "class Toggle");
-            add(out, "Slider", "class", "class Slider");
-            add(out, "Dropdown", "class", "class Dropdown");
-            add(out, "ScrollView", "class", "class ScrollView");
-            add(out, "Canvas", "class", "class Canvas");
-            add(out, "ImageView", "class", "class ImageView");
+            add_stdlib_children(out, path);
+            add_source_crate_members(out, "std", path);
         }
         "checks" => add_rows(
             out,
@@ -585,9 +167,12 @@ fn add_member(
                 ("run_opts", "process.run_opts(program, args, opts) throws"),
             ],
         ),
+        _ if !files_for_crate(&key, path).is_empty() => {
+            add_source_crate_members(out, &key, path);
+        }
         _ => add_unknown_recv(out, recv, program, source, path, offset),
     }
-    if key != "self" && key != "super" {
+    if key != "self" && key != "super" && files_for_crate(&key, path).is_empty() {
         add_crate_members(out, &key, path);
     }
 }
@@ -1164,15 +749,115 @@ fn after_at(prefix: &str) -> bool {
     i > 0 && chars[i - 1] == '@'
 }
 
-fn add_stdlib_children(out: &mut Vec<Item>) {
-    for child in stdlib_children() {
-        add(out, child, "module", &format!("std.{child}"));
+fn add_stdlib_children(out: &mut Vec<Item>, path: &str) {
+    for child in stdlib_children_from(path) {
+        add(out, &child, "module", &format!("std.{child}"));
+    }
+}
+
+fn add_source_crate_members(out: &mut Vec<Item>, crate_name: &str, path: &str) {
+    let nested = crate_name
+        .rsplit('.')
+        .next()
+        .filter(|name| *name != crate_name && *name != "std")
+        .map(|s| s.to_string());
+    for file in files_for_crate(crate_name, path) {
+        let shown = file.display().to_string();
+        let Some(src) = crate::buffers::read_text(&shown) else {
+            continue;
+        };
+        let program = parse_quiet(&src, &shown);
+        if let Some(module) = nested.as_deref() {
+            if let Some(found) = find_mod(&program.mods, module) {
+                add_mod_members(out, found);
+                continue;
+            }
+        }
+        add_program_members(out, &program);
+    }
+}
+
+fn find_mod<'a>(mods: &'a [ModDecl], name: &str) -> Option<&'a ModDecl> {
+    for m in mods {
+        if m.name == name {
+            return Some(m);
+        }
+        if let Some(found) = find_mod(&m.mods, name) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn add_program_members(out: &mut Vec<Item>, program: &Program) {
+    for func in &program.fns {
+        add_fn(out, func);
+    }
+    for st in &program.structs {
+        add(
+            out,
+            &st.name,
+            "struct",
+            if st.is_data { "data" } else { "struct" },
+        );
+    }
+    for class in &program.classes {
+        add(out, &class.name, "class", "class");
+    }
+    for tr in &program.traits {
+        add(out, &tr.name, "trait", "trait");
+    }
+    for en in &program.enums {
+        add(out, &en.name, "enum", "enum");
+    }
+    for m in &program.mods {
+        if m.is_pub {
+            add(out, &m.name, "module", &format!("mod {}", m.name));
+        }
+    }
+}
+
+fn add_mod_members(out: &mut Vec<Item>, module: &ModDecl) {
+    for func in &module.fns {
+        if func.is_pub {
+            add_fn(out, func);
+        }
+    }
+    for st in &module.structs {
+        if st.is_pub {
+            add(
+                out,
+                &st.name,
+                "struct",
+                if st.is_data { "data" } else { "struct" },
+            );
+        }
+    }
+    for class in &module.classes {
+        if class.is_pub {
+            add(out, &class.name, "class", "class");
+        }
+    }
+    for tr in &module.traits {
+        if tr.is_pub {
+            add(out, &tr.name, "trait", "trait");
+        }
+    }
+    for en in &module.enums {
+        if en.is_pub {
+            add(out, &en.name, "enum", "enum");
+        }
+    }
+    for nested in &module.mods {
+        if nested.is_pub {
+            add(out, &nested.name, "module", &format!("mod {}", nested.name));
+        }
     }
 }
 
 fn add_import_crates(out: &mut Vec<Item>, path: &str) {
     add(out, "std", "module", "stdlib");
-    add_stdlib_children(out);
+    add_stdlib_children(out, path);
     let start = if path.is_empty() {
         Path::new(".").to_path_buf()
     } else {

@@ -1,6 +1,6 @@
 # RoseGold standard library
 
-`builtin/std` is RoseGold source plus host modules. `import std` loads the root crate (`UUID`). Child crates load by short name (`import math`) or dotted name (`import std.math`). TerraLite APIs live under `builtin/TerraLite/` and import as `ConfigAPI`, `GUIAPI`, `helpers`, and the rest. `compress` is a child crate. JSON, CSV, TOML, and YAML live in `builtin/std/parsing.rg` as nested modules of `parsing`.
+`builtin/std` is RoseGold source plus host modules. `import std` loads the root crate (`UUID`). Child crates are discovered from the tree: any `name.rg` or `name/lib.rg` under `builtin/std` is a module, and nested `mod` blocks are imported as `name.nested`. Sibling library roots under `builtin/`, currently `TerraLite`, are discovered the same way and keep the short import names `ConfigAPI`, `GUIAPI`, `helpers`, and the rest. A builtin module wins over a project module with the same name. JSON, CSV, TOML, and YAML live in `builtin/std/parsing.rg` as nested modules of `parsing`.
 
 RoseGold has no `Option` or `Result` types. Missing values use `null` or a caller-supplied fallback. `null` has type `Void`. Failures use `throws` / `try` / `do` / `catch`. Thrown values are strings.
 

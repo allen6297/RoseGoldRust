@@ -20,8 +20,10 @@ pub use project::{Project, PROJECT_FILE};
 pub use stdlib::{
     crate_dir, crate_from_imports, crate_name_of_file, crate_of, export_index, files_for_crate,
     from_bind_crate, from_bind_exported, generic, godot_stub_dir, list_rg_files, lookup,
-    is_stdlib_file_crate_path, normalize_abs, same_rg_file, stdlib_children, weakly_canonical,
-    ExportIndex, StdlibExport,
+    canonical_stdlib_name_from, is_crate_stdlib_from, is_stdlib_file_crate_path, normalize_abs,
+    same_rg_file, std_root_children_from, stdlib_children, stdlib_children_from, weakly_canonical,
+    ExportIndex,
+    StdlibExport,
 };
 pub use types::{is_host_module, type_head};
 pub use vfs::{

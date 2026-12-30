@@ -159,9 +159,6 @@ def stage_layout(stage_root: Path, binary: Path, target: str, alias: Path | None
     shutil.copy2(readme, stage_root / "README.md")
     required = [
         stage_root / "builtin" / "std" / "lib.rg",
-        stage_root / "builtin" / "TerraLite" / "helpers" / "lib.rg",
-        stage_root / "builtin" / "TerraLite" / "ModAPI.rg",
-        stage_root / "builtin" / "TerraLite" / "ConfigAPI.rg",
         stage_root / "native" / "runtime.c",
         stage_root / "native" / "host_ui.c",
         stage_root / "native" / "host_cocoa.m",
@@ -172,6 +169,29 @@ def stage_layout(stage_root: Path, binary: Path, target: str, alias: Path | None
     for path in required:
         if not path.is_file():
             die(f"staged layout is missing {path.relative_to(stage_root)}")
+    for module_path in discovered_module_files(stage_root / "builtin"):
+        if not module_path.is_file():
+            die(f"staged layout is missing {module_path.relative_to(stage_root)}")
+
+
+def discovered_module_files(builtin: Path) -> list[Path]:
+    """Return `name.rg` and `name/lib.rg` modules under builtin library roots."""
+    found: list[Path] = []
+    if not builtin.is_dir():
+        return found
+    roots = [builtin / "std"]
+    for child in sorted(builtin.iterdir()):
+        if child.is_dir() and child.name not in {"std", "godot"} and not child.name.startswith("."):
+            roots.append(child)
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for entry in sorted(root.iterdir()):
+            if entry.is_file() and entry.suffix == ".rg" and entry.stem != "lib":
+                found.append(entry)
+            elif entry.is_dir() and (entry / "lib.rg").is_file():
+                found.append(entry / "lib.rg")
+    return found
 
 
 def write_tar_gz(stage_root: Path, archive: Path) -> None:
@@ -249,13 +269,14 @@ def smoke_extracted(root: Path, target: str) -> None:
         die(f"extracted archive binary is not executable: {alias.name}")
     for rel in (
         Path("builtin") / "std" / "lib.rg",
-        Path("builtin") / "TerraLite" / "helpers" / "lib.rg",
-        Path("builtin") / "TerraLite" / "ModAPI.rg",
         Path("native") / "runtime.c",
         Path("README.md"),
     ):
         if not (root / rel).is_file():
             die(f"extracted archive is missing {rel.as_posix()}")
+    for module_path in discovered_module_files(root / "builtin"):
+        if not module_path.is_file():
+            die(f"extracted archive is missing {module_path.relative_to(root).as_posix()}")
 
     version = run_checked([str(binary), "version"], cwd=root)
     if "version" not in version.stdout:

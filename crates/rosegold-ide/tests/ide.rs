@@ -564,6 +564,37 @@ fn labels_at(src: &str, path: &str) -> Vec<String> {
     labels
 }
 
+#[test]
+fn newly_added_builtin_modules_complete_without_a_code_change() {
+    let dir = project("discover-builtin");
+    fs::create_dir_all(dir.join("builtin/std/folder")).unwrap();
+    fs::write(dir.join("builtin/std/lib.rg"), "fn nil(): Int { return 0; }\n").unwrap();
+    fs::write(
+        dir.join("builtin/std/fresh.rg"),
+        "/// Fresh helper.\nfn answer(): Int { return 7; }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("builtin/std/folder/lib.rg"),
+        "/// Folder helper.\nfn ready(): Bool { return true; }\n",
+    )
+    .unwrap();
+    let path = dir.join("main.rg").display().to_string();
+    let kids = labels_at("import |\nfn main(): Int { return 0; }\n", &path);
+    assert!(has(&kids, "fresh"), "{kids:?}");
+    assert!(has(&kids, "folder"), "{kids:?}");
+    let fresh = labels_at(
+        "import fresh;\nfn main(): Int {\n    fresh.|\n    return 0;\n}\n",
+        &path,
+    );
+    assert!(has(&fresh, "answer"), "{fresh:?}");
+    let folder = labels_at(
+        "import folder;\nfn main(): Int {\n    folder.|\n    return 0;\n}\n",
+        &path,
+    );
+    assert!(has(&folder, "ready"), "{folder:?}");
+}
+
 fn has(labels: &[String], name: &str) -> bool {
     labels.iter().any(|l| l == name)
 }

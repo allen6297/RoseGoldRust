@@ -724,13 +724,17 @@ The examples project maps `import calc` through `project.json` (`"calc": "calc"`
 Lookup order:
 
 1. `godot` when the script asks for it (`builtin/godot`)
-2. `builtin/std` (a project-local `builtin/std` wins over the copy shipped with `rg`)
+2. Discovered builtin modules: `builtin/std`, then sibling library roots under `builtin/` other than `std` and `godot`. A project-local `builtin/std` wins over the copy shipped with `rg`
 3. A `modules` path from `project.json`
 4. `<name>/` or a sibling file that contains `mod name`, searched from the importing file and from the entry file
 
+A builtin module is any `name.rg` or `name/lib.rg` in those roots. Nested `mod` blocks inside a module file are imported as `name.nested`. Adding, renaming, or moving those files does not require a compiler change. The wasm runtime embeds every `.rg` file under `builtin/`.
+
+If a project module and a builtin module share a name, the builtin module wins. If two sibling library roots export the same name, the first root in sorted directory order wins. `godot` stays a request-only stub and is not imported as a sibling library.
+
 Dotted names map to directories. A module directory is every `.rg` file in it. Cycles are `cyclic import of module 'name'`.
 
-Child crates of `std` load by short name (`import math`) or dotted name (`import std.math`). `from std.math import clamp` binds the exported function directly. `parsing` is a single-file child crate (`builtin/std/parsing.rg`) whose nested modules are `json`, `csv`, `toml`, and `yaml`. TerraLite crates live under `builtin/TerraLite/` and import as `ConfigAPI`, `GUIAPI`, `SettingsAPI`, `ModAPI`, `helpers`, and the rest.
+Child crates of `std` load by short name (`import math`) or dotted name (`import std.math`). `from std.math import clamp` binds the exported function directly. Sibling-root crates keep the same spellings, including `import ConfigAPI` and `import std.helpers`.
 
 ```rg
 mod util {

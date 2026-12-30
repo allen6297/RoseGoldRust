@@ -5,42 +5,32 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
-const CHILDREN: &[&str] = &[
-    "math",
-    "str",
-    "collections",
-    "helpers",
-    "ModAPI",
-    "Blocks",
-    "Items",
-    "Entities",
-    "BlockEntities",
-    "io",
-    "vec",
-    "time",
-    "path",
-    "parsing",
-    "compress",
-    "regex",
-    "html",
-    "url",
-    "http",
-    "log",
-    "ui",
-    "audio",
-    "GUIAPI",
-    "SettingsAPI",
-    "ConfigAPI",
-];
-
 #[derive(Clone, Debug)]
 pub struct StdlibExport {
     pub crate_name: String,
     pub kind: String,
 }
 
+#[derive(Clone, Debug, Default)]
+struct Catalog {
+    std_root: PathBuf,
+    fingerprint: String,
+    /// Short names discovered under `builtin/std` and sibling library roots.
+    children: Vec<String>,
+    /// Short names discovered under `builtin/std` only.
+    std_children: Vec<String>,
+    /// `name` -> file (`name.rg`) or directory (`name/lib.rg`).
+    modules: HashMap<String, PathBuf>,
+}
+
+static CATALOG: Mutex<Option<Catalog>> = Mutex::new(None);
+
 pub fn is_stdlib_child(name: &str) -> bool {
-    CHILDREN.contains(&name)
+    catalog_for("").modules.contains_key(name)
+}
+
+pub fn is_stdlib_child_from(name: &str, from_file: &str) -> bool {
+    catalog_for(from_file).modules.contains_key(name)
 }
 
 fn stdlib_head(name: &str) -> &str {
@@ -49,17 +39,29 @@ fn stdlib_head(name: &str) -> &str {
 }
 
 pub fn is_crate_stdlib(name: &str) -> bool {
+    is_crate_stdlib_from(name, "")
+}
+
+pub fn is_crate_stdlib_from(name: &str, from_file: &str) -> bool {
     name == "std"
         || is_stdlib_child(name)
+        || is_stdlib_child_from(name, from_file)
         || (name.len() > 4 && name.starts_with("std."))
-        || is_stdlib_child(stdlib_head(name))
+        || is_stdlib_child_from(stdlib_head(name), from_file)
 }
 
 pub fn canonical_stdlib_name(name: &str) -> String {
+    canonical_stdlib_name_from(name, "")
+}
+
+pub fn canonical_stdlib_name_from(name: &str, from_file: &str) -> String {
     if name == "std" || name.starts_with("std.") {
         return name.to_string();
     }
-    if is_stdlib_child(name) || is_stdlib_child(stdlib_head(name)) {
+    if is_stdlib_child(name)
+        || is_stdlib_child_from(name, from_file)
+        || is_stdlib_child_from(stdlib_head(name), from_file)
+    {
         format!("std.{name}")
     } else {
         name.to_string()
@@ -266,7 +268,8 @@ pub fn crate_dir(name: &str, from_file: &str) -> Option<PathBuf> {
     }
     let child = if name.len() > 4 && name.starts_with("std.") {
         &name[4..]
-    } else if is_stdlib_child(name) || is_stdlib_child(stdlib_head(name)) {
+    } else if is_stdlib_child_from(name, from_file) || is_stdlib_child_from(stdlib_head(name), from_file)
+    {
         name.strip_prefix("std.").unwrap_or(name)
     } else {
         return None;
@@ -281,83 +284,151 @@ pub fn crate_dir(name: &str, from_file: &str) -> Option<PathBuf> {
     if head == "TerraLite" || child.starts_with("TerraLite.") {
         return None;
     }
-    if head == "helpers" {
-        if let Some(dir) = helpers_dir(&root) {
-            return Some(dir);
-        }
+    let cat = catalog_for(from_file);
+    if let Some(path) = cat.modules.get(head) {
+        return Some(path.clone());
     }
-    if let Some(file) = terralite_api_file(&root, head) {
-        return Some(file);
-    }
-    if let Some(file) = stdlib_file_crate(&root, head) {
-        return Some(file);
-    }
-    Some(stdlib_child_dir(&root, child))
-}
-
-/// Single-file std crates that live next to `builtin/std/lib.rg`.
-fn stdlib_file_crate(root: &Path, child: &str) -> Option<PathBuf> {
-    if !is_stdlib_child(child) {
-        return None;
-    }
-    let file = root.join(format!("{child}.rg"));
-    if crate::vfs::is_file(&file) {
-        Some(file)
-    } else {
-        None
-    }
+    None
 }
 
 pub fn is_stdlib_file_crate_path(path: &Path, std_root: &Path) -> bool {
     let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
         return false;
     };
-    if !is_stdlib_child(stem) {
+    if stem == "lib" {
         return false;
     }
     path.parent()
         .map(|parent| weakly_canonical(parent) == weakly_canonical(std_root))
         .unwrap_or(false)
         && crate::vfs::is_file(path)
+        && path.extension().and_then(|e| e.to_str()) == Some("rg")
 }
 
-/// TerraLite APIs and helpers live in `builtin/TerraLite/`, next to `builtin/std`.
-fn terralite_root(std_root: &Path) -> PathBuf {
-    std_root
-        .parent()
-        .map(|parent| parent.join("TerraLite"))
-        .unwrap_or_else(|| PathBuf::from("TerraLite"))
-}
-
-fn helpers_dir(std_root: &Path) -> Option<PathBuf> {
-    let relocated = terralite_root(std_root).join("helpers");
-    if crate::vfs::is_dir(&relocated) && crate::vfs::is_file(relocated.join("lib.rg")) {
-        return Some(relocated);
-    }
-    let legacy = std_root.join("helpers");
-    if crate::vfs::is_dir(&legacy) && crate::vfs::is_file(legacy.join("lib.rg")) {
-        return Some(legacy);
-    }
-    None
-}
-
-/// Single-file TerraLite APIs under `builtin/TerraLite/`.
-fn terralite_api_file(root: &Path, child: &str) -> Option<PathBuf> {
-    let name = match child {
-        "ModAPI" | "Blocks" | "Items" | "Entities" | "BlockEntities" | "GUIAPI" | "SettingsAPI"
-        | "ConfigAPI" => child,
-        _ => return None,
+fn catalog_for(from_file: &str) -> Catalog {
+    let Some(root) = find_stdlib_root(from_file) else {
+        return Catalog::default();
     };
-    let relocated = terralite_root(root).join(format!("{name}.rg"));
-    if crate::vfs::is_file(&relocated) {
-        return Some(relocated);
+    let fingerprint = catalog_fingerprint(&root);
+    let overlay = crate::overlay::is_active();
+    if !overlay {
+        let guard = CATALOG.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(cached) = guard.as_ref() {
+            if cached.fingerprint == fingerprint
+                && weakly_canonical(&cached.std_root) == weakly_canonical(&root)
+            {
+                return cached.clone();
+            }
+        }
     }
-    let legacy = root.join("TerraLite").join(format!("{name}.rg"));
-    if crate::vfs::is_file(&legacy) {
-        Some(legacy)
-    } else {
-        None
+    let catalog = discover_catalog(&root, fingerprint);
+    if !overlay {
+        *CATALOG.lock().unwrap_or_else(|e| e.into_inner()) = Some(catalog.clone());
     }
+    catalog
+}
+
+fn catalog_fingerprint(std_root: &Path) -> String {
+    let mut parts = Vec::new();
+    collect_module_fingerprint(std_root, &mut parts);
+    if let Some(builtin) = std_root.parent() {
+        for name in list_dir_names(builtin) {
+            if name == "std" || name == "godot" || name.starts_with('.') {
+                continue;
+            }
+            let root = builtin.join(&name);
+            if crate::vfs::is_dir(&root) {
+                collect_module_fingerprint(&root, &mut parts);
+            }
+        }
+        let legacy = std_root.join("TerraLite");
+        if crate::vfs::is_dir(&legacy) {
+            collect_module_fingerprint(&legacy, &mut parts);
+        }
+    }
+    parts.sort();
+    parts.join("|")
+}
+
+fn collect_module_fingerprint(root: &Path, out: &mut Vec<String>) {
+    for file in list_rg_files(root) {
+        out.push(generic(&file));
+    }
+    for kid in list_child_dirs(root) {
+        let lib = root.join(&kid).join("lib.rg");
+        if crate::vfs::is_file(&lib) {
+            out.push(generic(&lib));
+        }
+    }
+}
+
+fn discover_catalog(std_root: &Path, fingerprint: String) -> Catalog {
+    let mut modules = HashMap::new();
+    discover_modules_in(std_root, &mut modules);
+    let mut std_children: Vec<String> = modules.keys().cloned().collect();
+    std_children.sort();
+    if let Some(builtin) = std_root.parent() {
+        let mut roots = list_dir_names(builtin);
+        roots.sort();
+        for name in roots {
+            if name == "std" || name == "godot" || name.starts_with('.') {
+                continue;
+            }
+            let root = builtin.join(&name);
+            if crate::vfs::is_dir(&root) {
+                discover_modules_in(&root, &mut modules);
+            }
+        }
+    }
+    let legacy = std_root.join("TerraLite");
+    if crate::vfs::is_dir(&legacy) {
+        discover_modules_in(&legacy, &mut modules);
+    }
+    let mut children: Vec<String> = modules.keys().cloned().collect();
+    children.sort();
+    Catalog {
+        std_root: std_root.to_path_buf(),
+        fingerprint,
+        children,
+        std_children,
+        modules,
+    }
+}
+
+fn discover_modules_in(root: &Path, modules: &mut HashMap<String, PathBuf>) {
+    for file in list_rg_files(root) {
+        let Some(stem) = file.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if stem == "lib" || stem.starts_with('.') {
+            continue;
+        }
+        modules.entry(stem.to_string()).or_insert(file);
+    }
+    for kid in list_child_dirs(root) {
+        if kid.starts_with('.') || kid == "TerraLite" {
+            continue;
+        }
+        let dir = root.join(&kid);
+        if crate::vfs::is_file(dir.join("lib.rg")) {
+            modules.entry(kid).or_insert(dir);
+        }
+    }
+}
+
+fn list_dir_names(dir: &Path) -> Vec<String> {
+    if crate::vfs::is_active() {
+        return crate::vfs::list_dir(dir).unwrap_or_default();
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut names = Vec::new();
+    for entry in rd.flatten() {
+        names.push(entry.file_name().to_string_lossy().into_owned());
+    }
+    names.sort();
+    names
 }
 
 fn bundled_ui_dir() -> Option<PathBuf> {
@@ -523,7 +594,7 @@ pub fn export_index(from_file: &str) -> ExportIndex {
     let root = find_stdlib_root(from_file);
     let key = root
         .as_ref()
-        .map(|r| generic(&weakly_canonical(r)))
+        .map(|r| format!("{}:{}", generic(&weakly_canonical(r)), catalog_fingerprint(r)))
         .unwrap_or_default();
     let overlay = crate::overlay::is_active();
     let mut guard = INDEX.lock().unwrap_or_else(|e| e.into_inner());
@@ -537,32 +608,24 @@ pub fn export_index(from_file: &str) -> ExportIndex {
     let mut idx = ExportIndex::default();
     if let Some(root) = &root {
         index_dir(root, "std", &mut idx);
-        for child in CHILDREN {
-            if *child == "ui" {
+        let cat = catalog_for(from_file);
+        for child in &cat.children {
+            if child == "ui" {
                 if let Some(ui) = bundled_ui_dir() {
                     index_dir(&ui, "ui", &mut idx);
                     continue;
                 }
             }
-            if *child == "helpers" {
-                if let Some(dir) = helpers_dir(root) {
-                    index_dir(&dir, "helpers", &mut idx);
-                    continue;
-                }
-            }
-            if let Some(file) = terralite_api_file(root, child) {
-                if let Ok(src) = crate::overlay::read_to_string(&file) {
+            let Some(path) = cat.modules.get(child) else {
+                continue;
+            };
+            if crate::vfs::is_file(path) {
+                if let Ok(src) = crate::overlay::read_to_string(path) {
                     index_source(&src, child, &mut idx);
                 }
-                continue;
+            } else {
+                index_dir(path, child, &mut idx);
             }
-            if let Some(file) = stdlib_file_crate(root, child) {
-                if let Ok(src) = crate::overlay::read_to_string(&file) {
-                    index_source(&src, child, &mut idx);
-                }
-                continue;
-            }
-            index_dir(&root.join(child), child, &mut idx);
         }
     }
     if !overlay {
@@ -669,8 +732,16 @@ pub fn host(name: &str) -> bool {
     is_host_module(name)
 }
 
-pub fn stdlib_children() -> &'static [&'static str] {
-    CHILDREN
+pub fn stdlib_children() -> Vec<String> {
+    stdlib_children_from("")
+}
+
+pub fn stdlib_children_from(from_file: &str) -> Vec<String> {
+    catalog_for(from_file).children
+}
+
+pub fn std_root_children_from(from_file: &str) -> Vec<String> {
+    catalog_for(from_file).std_children
 }
 
 /// Absolute path with `.` and `..` folded, without resolving symlinks.
@@ -872,12 +943,26 @@ pub fn crate_name_of_file(path: &str) -> String {
     let file_s = lexical_abs_string(Path::new(path));
     let root_s = lexical_abs_string(&root);
     if let Some(rel) = relative_under(&file_s, &root_s) {
-        return crate_name_from_std_rel(&rel);
+        return crate_name_from_std_rel(&rel, path);
     }
     if let Some(parent) = root.parent() {
-        let tl_s = lexical_abs_string(&parent.join("TerraLite"));
+        for name in list_dir_names(parent) {
+            if name == "std" || name == "godot" || name.starts_with('.') {
+                continue;
+            }
+            let sibling = parent.join(&name);
+            if !crate::vfs::is_dir(&sibling) {
+                continue;
+            }
+            let sib_s = lexical_abs_string(&sibling);
+            if let Some(rel) = relative_under(&file_s, &sib_s) {
+                return crate_name_from_sibling_rel(&rel, path);
+            }
+        }
+        let legacy = root.join("TerraLite");
+        let tl_s = lexical_abs_string(&legacy);
         if let Some(rel) = relative_under(&file_s, &tl_s) {
-            return crate_name_from_terralite_rel(&rel);
+            return crate_name_from_sibling_rel(&rel, path);
         }
     }
     String::new()
@@ -900,7 +985,7 @@ fn relative_under(file_s: &str, root_s: &str) -> Option<String> {
     Some(rel.to_string())
 }
 
-fn crate_name_from_std_rel(rel: &str) -> String {
+fn crate_name_from_std_rel(rel: &str, path: &str) -> String {
     let parent = match Path::new(rel).parent() {
         Some(p) => generic(p),
         None => String::new(),
@@ -910,13 +995,13 @@ fn crate_name_from_std_rel(rel: &str) -> String {
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("");
-        if is_stdlib_child(stem) {
+        if is_stdlib_child_from(stem, path) {
             return format!("std.{stem}");
         }
         return "std".to_string();
     }
     if parent == "TerraLite" {
-        return crate_name_from_terralite_rel(rel);
+        return crate_name_from_terralite_rel(rel, path);
     }
     let mut crate_name = String::from("std");
     for part in parent.split('/') {
@@ -929,7 +1014,11 @@ fn crate_name_from_std_rel(rel: &str) -> String {
     crate_name
 }
 
-fn crate_name_from_terralite_rel(rel: &str) -> String {
+fn crate_name_from_sibling_rel(rel: &str, path: &str) -> String {
+    crate_name_from_terralite_rel(rel, path)
+}
+
+fn crate_name_from_terralite_rel(rel: &str, path: &str) -> String {
     let parent = match Path::new(rel).parent() {
         Some(p) => generic(p),
         None => String::new(),
@@ -939,13 +1028,14 @@ fn crate_name_from_terralite_rel(rel: &str) -> String {
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("");
-        if is_stdlib_child(stem) {
+        if is_stdlib_child_from(stem, path) {
             return format!("std.{stem}");
         }
         return String::new();
     }
-    if parent == "helpers" {
-        return "std.helpers".to_string();
+    let head = parent.split('/').next().unwrap_or("");
+    if is_stdlib_child_from(head, path) {
+        return format!("std.{head}");
     }
     String::new()
 }
@@ -984,7 +1074,7 @@ mod tests {
         assert!(root.join("math").join("lib.rg").is_file());
         assert!(root.join("str").join("lib.rg").is_file());
         assert!(root.join("collections").join("lib.rg").is_file());
-        let helpers = helpers_dir(&root).expect("helpers");
+        let helpers = crate_dir("helpers", "/__rg_no_stdlib__/mods/probe.rg").expect("helpers");
         let bundled_helpers =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../builtin/TerraLite/helpers");
         assert!(
@@ -1156,6 +1246,117 @@ fn main(): Int {
             .filter(|d| d.severity == "error")
             .map(|d| d.message.clone())
             .collect();
+        assert!(errors.is_empty(), "{}", errors.join("\n"));
+    }
+
+    #[test]
+    fn newly_added_file_and_folder_modules_are_discovered() {
+        let dir = std::env::temp_dir().join(format!(
+            "rg-discover-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("builtin/std/folder")).unwrap();
+        std::fs::create_dir_all(dir.join("builtin/Extra")).unwrap();
+        std::fs::write(
+            dir.join("builtin/std/lib.rg"),
+            "fn nil(): Int { return 0; }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("builtin/std/fresh.rg"),
+            "fn answer(): Int { return 7; }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("builtin/std/folder/lib.rg"),
+            "fn ready(): Bool { return true; }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("builtin/Extra/Widget.rg"),
+            "fn label(): String { return \"ok\"; }\n",
+        )
+        .unwrap();
+        let main = dir.join("main.rg");
+        std::fs::write(
+            &main,
+            "import fresh;\nimport folder;\nimport Widget;\nfn main(): Int {\n    checks.eq(fresh.answer(), 7);\n    checks.that(folder.ready());\n    checks.eq_string(Widget.label(), \"ok\");\n    return 0;\n}\n",
+        )
+        .unwrap();
+        let from = main.display().to_string();
+        assert!(crate_dir("fresh", &from).expect("fresh").ends_with("fresh.rg"));
+        assert!(crate_dir("folder", &from)
+            .expect("folder")
+            .ends_with("folder"));
+        assert!(crate_dir("Widget", &from)
+            .expect("Widget")
+            .ends_with("Widget.rg"));
+        let kids = stdlib_children_from(&from);
+        assert!(kids.iter().any(|n| n == "fresh"), "{kids:?}");
+        assert!(kids.iter().any(|n| n == "folder"), "{kids:?}");
+        assert!(kids.iter().any(|n| n == "Widget"), "{kids:?}");
+        let source = std::fs::read_to_string(&main).unwrap();
+        let diags = crate::check_source(&source, &from);
+        let errors: Vec<_> = diags
+            .iter()
+            .filter(|d| d.severity == "error")
+            .map(|d| d.message.clone())
+            .collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(errors.is_empty(), "{}", errors.join("\n"));
+    }
+
+    #[test]
+    fn std_module_wins_over_a_project_module_with_the_same_name() {
+        let dir = std::env::temp_dir().join(format!(
+            "rg-prec-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("builtin/std/math")).unwrap();
+        std::fs::create_dir_all(dir.join("math")).unwrap();
+        std::fs::write(dir.join("builtin/std/lib.rg"), "fn nil(): Int { return 0; }\n").unwrap();
+        std::fs::write(
+            dir.join("builtin/std/math/lib.rg"),
+            "fn abs(n: Int): Int { return 1; }\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("math/lib.rg"), "fn abs(n: Int): Int { return 2; }\n").unwrap();
+        std::fs::write(
+            dir.join("project.json"),
+            "{\n  \"name\": \"prec\",\n  \"entry\": \"main.rg\",\n  \"modules\": { \"math\": \"math\" }\n}\n",
+        )
+        .unwrap();
+        let main = dir.join("main.rg");
+        std::fs::write(
+            &main,
+            "import math;\nfn main(): Int {\n    checks.eq(math.abs(-3), 1);\n    return 0;\n}\n",
+        )
+        .unwrap();
+        let from = main.display().to_string();
+        let resolved = crate_dir("math", &from).expect("math");
+        assert!(
+            resolved.ends_with("builtin/std/math") || resolved.ends_with("builtin\\std\\math"),
+            "{}",
+            resolved.display()
+        );
+        let source = std::fs::read_to_string(&main).unwrap();
+        let diags = crate::check_source(&source, &from);
+        let errors: Vec<_> = diags
+            .iter()
+            .filter(|d| d.severity == "error")
+            .map(|d| d.message.clone())
+            .collect();
+        let _ = std::fs::remove_dir_all(&dir);
         assert!(errors.is_empty(), "{}", errors.join("\n"));
     }
 }

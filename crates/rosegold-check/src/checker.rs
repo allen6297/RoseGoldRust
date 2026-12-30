@@ -1980,7 +1980,9 @@ impl Checker {
                 }
             }
         }
-        if stdlib::is_crate_stdlib(&stem) {
+        if stdlib::is_crate_stdlib_from(&stem, from_file)
+            || stdlib::is_crate_stdlib_from(&stem, &self.file)
+        {
             let dir = stdlib::crate_dir(&stem, &self.file)
                 .or_else(|| stdlib::crate_dir(&stem, from_file));
             if let Some(dir) = dir {
@@ -2108,19 +2110,16 @@ impl Checker {
         }
         let mut kids = stdlib::list_child_dirs(&dir);
         if parent == "std" {
-            for child in stdlib::stdlib_children() {
-                if kids.iter().any(|kid| kid == child) {
-                    continue;
-                }
-                let file = dir.join(format!("{child}.rg"));
-                if crate::vfs::is_file(&file) {
-                    kids.push((*child).to_string());
+            for child in stdlib::std_root_children_from(&self.file) {
+                if !kids.iter().any(|kid| kid == &child) {
+                    kids.push(child);
                 }
             }
+            kids.retain(|kid| kid != "TerraLite" && kid != "godot");
             kids.sort();
         }
         for kid in kids {
-            if parent == "std" && kid == "TerraLite" {
+            if parent == "std" && (kid == "TerraLite" || kid == "godot") {
                 continue;
             }
             let full = format!("{parent}.{kid}");
@@ -2150,7 +2149,7 @@ impl Checker {
         publish_global: bool,
         attach_children: bool,
     ) {
-        let name = stdlib::canonical_stdlib_name(raw);
+        let name = stdlib::canonical_stdlib_name_from(raw, from_file);
         if self.loaded.borrow().contains_key(&name) || is_host_module(&name) {
             return;
         }
@@ -2372,7 +2371,7 @@ impl Checker {
                 return;
             }
             let module_path = im.from_module_path();
-            let key = stdlib::canonical_stdlib_name(&module_path);
+            let key = stdlib::canonical_stdlib_name_from(&module_path, from_file);
             self.load_module(
                 &key,
                 from_file,
@@ -2399,7 +2398,7 @@ impl Checker {
             full.push('.');
             full.push_str(seg);
         }
-        let key = stdlib::canonical_stdlib_name(&full);
+        let key = stdlib::canonical_stdlib_name_from(&full, from_file);
         self.load_module(
             &key,
             from_file,
