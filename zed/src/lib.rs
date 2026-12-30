@@ -103,13 +103,24 @@ fn join_root(root: &str, relative: &str) -> String {
 }
 
 fn is_rosegold(path: &str) -> bool {
+    // `--version` is harmless for ripgrep and does not search the worktree.
+    // RoseGold rejects `--version`, so a ripgrep banner is enough to refuse it.
+    if let Ok(output) = zed::process::Command::new(path).arg("--version").output() {
+        let mut probe = String::from_utf8_lossy(&output.stdout).into_owned();
+        probe.push_str(&String::from_utf8_lossy(&output.stderr));
+        if probe.to_ascii_lowercase().contains("ripgrep") {
+            return false;
+        }
+    } else {
+        return false;
+    }
+
     let Ok(output) = zed::process::Command::new(path).arg("version").output() else {
         return false;
     };
     let text = String::from_utf8_lossy(&output.stdout);
     let line = text.trim();
     // RoseGold prints one line, `version : <crate version>`.
-    // Ripgrep treats `version` as a search pattern, so its output is not that line.
     line.starts_with("version :") && !line.contains('\n')
 }
 

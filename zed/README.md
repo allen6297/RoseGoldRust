@@ -19,9 +19,9 @@ cargo build -p rosegold-cli
 - `lsp.rosegold-lsp.binary.path` in Zed settings
 - `ROSEGOLD_RG`
 - `target/debug/rg` or `target/release/rg` in the worktree (`rg.exe` on Windows)
-- `rg` on `PATH`, only when `rg version` prints RoseGold's `version :` line
+- `rg` on `PATH`, only after a harmless `--version` probe shows it is not ripgrep and `rg version` prints RoseGold's `version :` line
 
-A `PATH` `rg` is often ripgrep. The extension refuses to start a binary whose `version` output is not RoseGold.
+A `PATH` `rg` is often ripgrep. `rg version` would make ripgrep search the working tree, so the extension asks for `--version` first and refuses any binary whose banner contains `ripgrep`. `zed::process::Command` does not need a `capabilities` entry in `extension.toml`: Zed grants `process:exec` to extensions by default through `granted_extension_capabilities`. A user who has restricted that setting must allow the RoseGold compiler path.
 
 Example settings:
 
@@ -53,7 +53,9 @@ Zed clones that revision when it installs the extension. `extension.toml` pins `
 
 ## Run buttons
 
-Run tasks do not call bare `rg`. Each task uses `sh` and picks the compiler in this order: `ROSEGOLD_RG`, `$ZED_WORKTREE_ROOT/target/debug/rg`, `$ZED_WORKTREE_ROOT/target/release/rg`, then `rg` on `PATH`. The task exits if `rg version` does not print `version :`, so ripgrep is not launched. File paths are passed as separate arguments, and the task `cwd` is the file directory (`$ZED_DIRNAME`).
+Zed joins a task `command` and `args` with spaces and, on current Zed, passes that string to the shell without quoting each argument (`ShellBuilder::build_no_quote`). These tasks therefore put the whole script in `command`, leave `args` empty, and set `"shell": { "program": "sh" }` so the script is not interpreted by PowerShell or `cmd`. File paths are written as `"$ZED_FILE"` so a path with spaces stays one argument. The task `cwd` is the file directory (`$ZED_DIRNAME`).
+
+Each task picks the compiler in this order: `ROSEGOLD_RG`, `$ZED_WORKTREE_ROOT/target/debug/rg`, `$ZED_WORKTREE_ROOT/target/release/rg`, then `rg` on `PATH`. It runs `--version` first and exits if the banner contains `ripgrep`, then requires `rg version` to print `version :`.
 
 - `main` runs `rg run <file>`
 - A zero-argument function runs `rg run --fn name <file>`
@@ -61,4 +63,4 @@ Run tasks do not call bare `rg`. Each task uses `sh` and picks the compiler in t
 
 Tasks also include `rg check` and `rg fmt --write`.
 
-On Windows, these tasks need `sh` (for example Git Bash). If `sh` is unavailable, set `ROSEGOLD_RG` and override the task command in project tasks, or put the RoseGold compiler ahead of ripgrep on `PATH`.
+On Windows, Zed's default task shell is PowerShell or `cmd`. These tasks override that and run `sh`, which Git for Windows provides as `sh.exe`. If `sh` is not on `PATH`, install Git for Windows or override the task in project tasks.
