@@ -463,6 +463,85 @@ fn dap_windows_style_breakpoint_path() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn dap_conditional_breakpoint_and_evaluate() {
+    let dir = temp("rg-dap-eval");
+    let file = dir.join("main.rg");
+    fs::write(
+        &file,
+        "fn main(): Int {\n    var n = 1;\n    print(n);\n    n = 2;\n    print(n);\n    return 0;\n}\n",
+    )
+    .unwrap();
+    let mut dap = Dap::start(&dir);
+    dap.request("initialize", "{\"adapterID\":\"rosegold\"}");
+    let init = dap.wait_response("initialize");
+    assert!(
+        init.contains("\"supportsConditionalBreakpoints\":true"),
+        "{init}"
+    );
+    assert!(
+        init.contains("\"supportsEvaluateForHovers\":true"),
+        "{init}"
+    );
+    let _ = dap.wait_event("initialized");
+    dap.request("launch", &launch_args(&file, "\"stopOnEntry\":true"));
+    let _ = dap.wait_response("launch");
+    let src = json_escape_path(&file);
+    dap.request(
+        "setBreakpoints",
+        &format!(
+            "{{\"source\":{{\"path\":\"{src}\"}},\"breakpoints\":[{{\"line\":5,\"condition\":\"n == 2\"}}]}}"
+        ),
+    );
+    let _ = dap.wait_response("setBreakpoints");
+    dap.request("configurationDone", "");
+    let _ = dap.wait_response("configurationDone");
+    let entry = dap.wait_event("stopped");
+    assert!(entry.contains("\"reason\":\"entry\""), "{entry}");
+    dap.request("continue", "{\"threadId\":1}");
+    let _ = dap.wait_response("continue");
+    let stopped = dap.wait_event("stopped");
+    assert!(stopped.contains("\"reason\":\"breakpoint\""), "{stopped}");
+    dap.request("stackTrace", "{\"threadId\":1}");
+    let stack = dap.wait_response("stackTrace");
+    assert!(stack.contains("\"line\":5"), "{stack}");
+
+    dap.request(
+        "evaluate",
+        "{\"expression\":\"n + 1\",\"frameId\":0,\"context\":\"watch\"}",
+    );
+    let watch = dap.wait_response("evaluate");
+    assert!(watch.contains("\"result\":\"3\""), "{watch}");
+    dap.request(
+        "evaluate",
+        "{\"expression\":\"n\",\"frameId\":0,\"context\":\"hover\"}",
+    );
+    let hover = dap.wait_response("evaluate");
+    assert!(hover.contains("\"result\":\"2\""), "{hover}");
+    assert!(hover.contains("\"type\":\"Int\""), "{hover}");
+    dap.request(
+        "evaluate",
+        "{\"expression\":\"n\",\"frameId\":0,\"context\":\"repl\"}",
+    );
+    let repl = dap.wait_response("evaluate");
+    assert!(repl.contains("\"result\":\"2\""), "{repl}");
+
+    dap.request("scopes", "{\"frameId\":0}");
+    let scopes = dap.wait_response("scopes");
+    let locals_ref = extract_ref(&scopes, "Locals");
+    dap.request(
+        "variables",
+        &format!("{{\"variablesReference\":{locals_ref}}}"),
+    );
+    let vars = dap.wait_response("variables");
+    assert!(vars.contains("\"evaluateName\":\"n\""), "{vars}");
+
+    dap.request("continue", "{\"threadId\":1}");
+    let _ = dap.wait_response("continue");
+    let _ = dap.wait_event("terminated");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 fn extract_ref(scopes: &str, name: &str) -> i64 {
     let key = format!("\"name\":\"{name}\"");
     let at = scopes.find(&key).unwrap_or_else(|| panic!("{scopes}"));

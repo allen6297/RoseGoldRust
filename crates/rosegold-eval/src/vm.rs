@@ -310,6 +310,7 @@ fn step(
             if ip.debug_enabled() {
                 ip.debug_vm_locals(&func.locals, regs);
                 ip.debug_at(inst.line, inst.col)?;
+                ip.debug_vm_restore(&func.locals, regs);
             }
             Ok(Step::Next(next))
         }

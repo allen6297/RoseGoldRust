@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use rosegold_check::{check_owned, check_source};
 use rosegold_eval::{
     dump_ir, emit_llvm, godot_project_dir, install_godot_host, launch_godot_project, link_godot,
-    link_native, open_godot, run_file, run_file_fn, Outcome,
+    link_native, link_native_live, open_godot, run_file_fn_live, run_file_live, Outcome,
 };
 use rosegold_syntax::Diagnostic;
 
@@ -389,6 +389,8 @@ fn llvm_program(args: &[String], cwd: &Path) -> i32 {
     argv.extend(extra.iter().cloned());
     let result = if godot {
         link_godot(&checker, output.as_deref(), cwd)
+    } else if run && !test {
+        link_native_live(&checker, test, output.as_deref(), run, &argv, cwd, false)
     } else {
         link_native(&checker, test, output.as_deref(), run, &argv, cwd, false)
     };
@@ -456,7 +458,9 @@ fn llvm_program(args: &[String], cwd: &Path) -> i32 {
         print!("{}", result.stdout);
         return 0;
     }
-    print!("{}", result.stdout);
+    if !run || test {
+        print!("{}", result.stdout);
+    }
     if !result.ok
         && !result.message.is_empty()
         && (result.stdout.is_empty() || !result.stdout.contains(&result.message))
@@ -625,11 +629,11 @@ fn run_program(args: &[String], cwd: &Path) -> i32 {
         rest
     };
     let result = if fn_name.is_empty() {
-        run_file(&file, &argv)
+        run_file_live(&file, &argv)
     } else {
-        run_file_fn(&file, &argv, &fn_name)
+        run_file_fn_live(&file, &argv, &fn_name)
     };
-    print_run(&result);
+    print_run_live(&result);
     exit_of(&result)
 }
 
@@ -834,6 +838,17 @@ fn missing_entry(project: &Project) -> Diagnostic {
 
 fn is_project_name(name: &str) -> bool {
     Path::new(name).file_name().and_then(|n| n.to_str()) == Some(rosegold_check::PROJECT_FILE)
+}
+
+fn print_run_live(result: &Outcome) {
+    if result.message.is_empty() {
+        return;
+    }
+    if !result.ok {
+        eprintln!("{}", result.message);
+    } else if result.out.is_empty() {
+        eprintln!("{}", result.message);
+    }
 }
 
 fn print_run(result: &Outcome) {

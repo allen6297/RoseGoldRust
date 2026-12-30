@@ -65,6 +65,22 @@ pub struct VariableInfo {
     pub variables_reference: i64,
     pub named_children: i64,
     pub indexed_children: i64,
+    pub evaluate_name: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct EvaluateResult {
+    pub result: String,
+    pub type_name: String,
+    pub variables_reference: i64,
+    pub named_children: i64,
+    pub indexed_children: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct BreakpointSpec {
+    pub line: u32,
+    pub condition: Option<String>,
 }
 
 /// Inspectable stop state. Variable references stay valid until the next resume.
@@ -73,6 +89,12 @@ pub trait DebugView {
     fn scopes(&mut self, frame_id: i64) -> Vec<ScopeInfo>;
     fn variables(&mut self, reference: i64) -> Vec<VariableInfo>;
     fn exception_text(&self) -> Option<&str>;
+    fn evaluate(
+        &mut self,
+        expression: &str,
+        frame_id: i64,
+        context: &str,
+    ) -> Result<EvaluateResult, String>;
 }
 
 /// Host callbacks. `poll` runs at every statement so pause/terminate can land
@@ -83,7 +105,7 @@ pub trait DebugClient: Send {
     fn pause_requested(&mut self) -> bool;
     fn stopped(&mut self, reason: StopReason, view: &mut dyn DebugView) -> Resume;
     /// Full breakpoint set, replaced whenever the client changes it.
-    fn breakpoints(&mut self) -> Vec<(String, Vec<u32>)>;
+    fn breakpoints(&mut self) -> Vec<(String, Vec<BreakpointSpec>)>;
     /// Flush any live output before the debuggee blocks, including `io.read_line`.
     fn flush(&mut self) {}
     /// Debuggee stdin. `None` means use the process stdin (non-DAP hosts).
@@ -109,7 +131,7 @@ struct FrameLocals {
 }
 
 pub(crate) struct DebugSession {
-    breakpoints: HashMap<String, Vec<u32>>,
+    breakpoints: HashMap<String, Vec<BreakpointSpec>>,
     step: StepMode,
     stop_on_entry: bool,
     started: bool,
@@ -145,13 +167,46 @@ impl DebugSession {
         }
     }
 
-    pub(crate) fn replace_breakpoints(&mut self, items: Vec<(String, Vec<u32>)>) {
+    pub(crate) fn replace_breakpoints(&mut self, items: Vec<(String, Vec<BreakpointSpec>)>) {
         self.breakpoints.clear();
         for (path, lines) in items {
             if lines.is_empty() {
                 continue;
             }
             self.breakpoints.insert(path_key(&path), lines);
+        }
+    }
+
+    pub(crate) fn breakpoint_condition(&self, file: &str, line: u32) -> Option<String> {
+        for (path, lines) in &self.breakpoints {
+            if !paths_match(path, file) {
+                continue;
+            }
+            for bp in lines {
+                if bp.line == line {
+                    return bp.condition.clone();
+                }
+            }
+        }
+        None
+    }
+
+    pub(crate) fn frame_locals(&self, frame_id: i64) -> Vec<(String, Value)> {
+        let Some(index) = frame_index(self.frames.len(), frame_id) else {
+            return Vec::new();
+        };
+        self.frames
+            .get(index)
+            .map(|frame| frame.names.clone())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn set_frame_locals(&mut self, frame_id: i64, names: Vec<(String, Value)>) {
+        let Some(index) = frame_index(self.frames.len(), frame_id) else {
+            return;
+        };
+        if let Some(frame) = self.frames.get_mut(index) {
+            frame.names = names;
         }
     }
 
@@ -190,9 +245,9 @@ impl DebugSession {
         (self.current_line, self.current_col)
     }
 
-    fn hit_breakpoint(&self, file: &str, line: u32) -> bool {
+    pub(crate) fn hit_breakpoint(&self, file: &str, line: u32) -> bool {
         for (path, lines) in &self.breakpoints {
-            if lines.contains(&line) && paths_match(path, file) {
+            if paths_match(path, file) && lines.iter().any(|bp| bp.line == line) {
                 return true;
             }
         }
@@ -253,6 +308,7 @@ pub(crate) struct StopView<'a> {
     stack: Vec<StackFrame>,
     session: &'a mut DebugSession,
     globals: Vec<(String, Value)>,
+    interp: *mut crate::interp::Interp,
 }
 
 impl<'a> StopView<'a> {
@@ -260,6 +316,7 @@ impl<'a> StopView<'a> {
         stack: Vec<StackFrame>,
         session: &'a mut DebugSession,
         globals: Vec<(String, Value)>,
+        interp: *mut crate::interp::Interp,
     ) -> Self {
         session.heap.clear();
         session.next_ref = 1;
@@ -267,6 +324,7 @@ impl<'a> StopView<'a> {
             stack,
             session,
             globals,
+            interp,
         }
     }
 
@@ -282,6 +340,31 @@ impl<'a> StopView<'a> {
 }
 
 impl DebugView for StopView<'_> {
+    fn evaluate(
+        &mut self,
+        expression: &str,
+        frame_id: i64,
+        context: &str,
+    ) -> Result<EvaluateResult, String> {
+        if self.interp.is_null() {
+            return Err("evaluate needs a stopped interpreter".into());
+        }
+        let interp = unsafe { &mut *self.interp };
+        let value = interp.debug_evaluate(expression, frame_id, context, self.session)?;
+        let shown = value.to_print();
+        let type_name = display_type(&value);
+        let named = named_child_count(&value);
+        let indexed = indexed_child_count(&value);
+        let reference = self.alloc(value);
+        Ok(EvaluateResult {
+            result: shown,
+            type_name,
+            variables_reference: reference,
+            named_children: named,
+            indexed_children: indexed,
+        })
+    }
+
     fn stack(&self) -> Vec<StackFrame> {
         self.stack.clone()
     }
@@ -420,6 +503,7 @@ impl StopView<'_> {
             variables_reference: reference,
             named_children: named,
             indexed_children: indexed,
+            evaluate_name: name.to_string(),
         }
     }
 }
@@ -449,6 +533,7 @@ fn scalar(name: &str, value: &str, ty: &str) -> VariableInfo {
         variables_reference: 0,
         named_children: 0,
         indexed_children: 0,
+        evaluate_name: name.to_string(),
     }
 }
 
