@@ -63,6 +63,13 @@ pub fn execute(args: &[String], cwd: &Path, stdin: &str) -> i32 {
         rosegold_ide::serve_lsp(stdin.lock(), &mut stdout);
         return 0;
     }
+    if cmd == "dap" {
+        if !rest.is_empty() {
+            eprintln!("Usage: dap");
+            return 2;
+        }
+        return crate::dap::serve_stdio();
+    }
     if is_command(cmd, "ir") {
         return ir_program(rest, cwd);
     }
@@ -81,7 +88,7 @@ pub fn execute(args: &[String], cwd: &Path, stdin: &str) -> i32 {
     }
     eprintln!("Unknown command: {cmd}");
     eprintln!(
-        "Commands: check, run, repl, test, fmt, new, ide, lsp, ir, llvm, godot, web, version, help"
+        "Commands: check, run, repl, test, fmt, new, ide, lsp, dap, ir, llvm, godot, web, version, help"
     );
     2
 }
@@ -937,6 +944,8 @@ fn print_help() {
     println!("      ide    JSON language service on stdin (one request per line)");
     println!("  lsp");
     println!("      lsp    Language Server Protocol on stdin/stdout");
+    println!("  dap");
+    println!("      dap    Debug Adapter Protocol on stdin/stdout");
     print_aliases("ir");
     println!("      ir [file]");
     print_aliases("llvm");

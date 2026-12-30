@@ -36,13 +36,23 @@ pub fn exec(
             Ok(Step::Next(next)) => pc = next,
             Ok(Step::Done(value)) => return Ok(value),
             Err(err) => {
+                if matches!(&err, Halt::Runtime(msg) if msg == "debug terminated") {
+                    return Err(err);
+                }
                 let thrown = match &err {
                     Halt::Throw { value, .. } => value.clone(),
                     Halt::Runtime(msg) => Value::String(msg.clone()),
                 };
                 match unwind(func, pc, &mut regs, thrown) {
                     Some(next) => pc = next,
-                    None => return Err(err),
+                    None => {
+                        if ip.debug_enabled() {
+                            ip.debug_vm_locals(&func.locals, &regs);
+                            let message = ip.halt_message(&err);
+                            ip.debug_exception(&message)?;
+                        }
+                        return Err(err);
+                    }
                 }
             }
         }
@@ -296,7 +306,13 @@ fn step(
         }
         Op::Ret => Ok(Step::Done(regs[inst.a as usize].clone())),
         Op::RetVoid => Ok(Step::Done(Value::Void)),
-        Op::Debug => Ok(Step::Next(next)),
+        Op::Debug => {
+            if ip.debug_enabled() {
+                ip.debug_vm_locals(&func.locals, regs);
+                ip.debug_at(inst.line, inst.col)?;
+            }
+            Ok(Step::Next(next))
+        }
     }
 }
 
