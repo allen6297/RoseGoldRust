@@ -253,7 +253,7 @@ rg fmt --check godot/demo
 
 The VS Code / Cursor extension in [`vscode/`](vscode/) provides highlighting and snippets for `.rg` files. Diagnostics, completion, hover, go to definition, references, rename, signature help, format, and quick fixes talk to `rg ide`. Commands: **RoseGold: Run File**, **RoseGold: Run Function**, **RoseGold: Run Project**, **RoseGold: Test File**, **RoseGold: Check File**, **RoseGold: Web File**, **RoseGold: Restart Language Service**. Code lenses run `main` and zero-argument functions. Point **RoseGold: Rg** (`rosegold.rg`) at the `rg` executable. An empty setting uses `target/debug/rg` or `target/release/rg` in the workspace, then the same folders next to the extension, then `rg` on `PATH`. See [`vscode/README.md`](vscode/README.md).
 
-The Zed extension in [`zed/`](zed/) highlights `.rg` files with the tree-sitter grammar in [`tree-sitter-rosegold/`](tree-sitter-rosegold/) and talks to `rg lsp`. Install it with `zed: install dev extension` and select the `zed/` directory. See [`zed/README.md`](zed/README.md).
+The Zed extension in [`zed/`](zed/) highlights `.rg` files with the tree-sitter grammar in [`tree-sitter-rosegold/`](tree-sitter-rosegold/) and talks to `rg lsp`. Install it with `zed: install dev extension` and select the `zed/` directory. Set `lsp.rosegold-lsp.binary.path` or `ROSEGOLD_RG` to the RoseGold compiler; a `PATH` `rg` is often ripgrep. See [`zed/README.md`](zed/README.md).
 
 ## Workspace
 
