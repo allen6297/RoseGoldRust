@@ -53,14 +53,20 @@ Zed clones that revision when it installs the extension. `extension.toml` pins `
 
 ## Run buttons
 
-Zed joins a task `command` and `args` with spaces and, on current Zed, passes that string to the shell without quoting each argument (`ShellBuilder::build_no_quote`). These tasks therefore put the whole script in `command`, leave `args` empty, and set `"shell": { "program": "sh" }` so the script is not interpreted by PowerShell or `cmd`. File paths are written as `"$ZED_FILE"` so a path with spaces stays one argument. The task `cwd` is the file directory (`$ZED_DIRNAME`).
+Install the `rosegold` command once, then restart Zed so its shell can see it:
 
-Each task picks the compiler in this order: `ROSEGOLD_RG`, `$ZED_WORKTREE_ROOT/target/debug/rg`, `$ZED_WORKTREE_ROOT/target/release/rg`, then `rg` on `PATH`. It runs `--version` first and exits if the banner contains `ripgrep`, then requires `rg version` to print `version :`.
+```bash
+cargo install --path crates/rosegold-cli --bin rosegold
+```
 
-- `main` runs `rg run <file>`
-- A zero-argument function runs `rg run --fn name <file>`
-- An `@test` function runs `rg test <file>`
+Use `--bin rosegold` so the install does not put RoseGold's `rg` on `PATH` ahead of ripgrep. `cargo build -p rosegold-cli` writes `target/debug/rosegold` (`rosegold.exe` on Windows), but Zed run tasks look up `rosegold` on `PATH`.
 
-Tasks also include `rg check` and `rg fmt --write`.
+Zed substitutes task variables before the shell runs, and it expands `${NAME:-}` defaults itself. These tasks therefore call `rosegold` directly and quote the substituted path. They do not use `sh`, and they do not call `rg`, so a `PATH` ripgrep is never launched. The task `cwd` is the file directory (`$ZED_DIRNAME`).
 
-On Windows, Zed's default task shell is PowerShell or `cmd`. These tasks override that and run `sh`, which Git for Windows provides as `sh.exe`. If `sh` is not on `PATH`, install Git for Windows or override the task in project tasks.
+- `main` runs `rosegold run <file>`
+- A zero-argument function runs `rosegold run --fn name <file>`
+- An `@test` function runs `rosegold test <file>`
+
+Tasks also include `rosegold check` and `rosegold fmt --write`.
+
+On Windows, Zed runs tasks in PowerShell by default (`powershell -C ...`). The quoted `rosegold` command works there and in the usual Unix shells. Rebuild the dev extension after pulling this change.
