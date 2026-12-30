@@ -21,6 +21,18 @@
     "cwd": "$ZED_DIRNAME"
   },
   {
+    "label": "rosegold run project",
+    "command": "rosegold run",
+    "save": "all",
+    "cwd": "$ZED_DIRNAME"
+  },
+  {
+    "label": "rosegold web $ZED_FILENAME",
+    "command": "rosegold web \"$ZED_FILE\" -o \"$ZED_STEM.html\"",
+    "save": "current",
+    "cwd": "$ZED_DIRNAME"
+  },
+  {
     "label": "rosegold check $ZED_FILENAME",
     "command": "rosegold check \"$ZED_FILE\"",
     "save": "current",

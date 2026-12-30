@@ -5,6 +5,7 @@ schema_version = 1
 authors = ["RoseGold"]
 description = "RoseGold language support for .rg files."
 repository = "https://github.com/allen6297/RoseGoldRust"
+snippets = ["./snippets/rosegold.json"]
 
 [grammars.rosegold]
 repository = "https://github.com/allen6297/RoseGoldRust"
