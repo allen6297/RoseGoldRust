@@ -2,12 +2,15 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("{name}-{}-{n}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
@@ -18,6 +21,8 @@ struct Dap {
     stdin: ChildStdin,
     rx: Receiver<String>,
     pending: Vec<String>,
+    seen: Vec<String>,
+    stderr: Arc<Mutex<String>>,
     seq: i64,
 }
 
@@ -34,6 +39,17 @@ impl Dap {
             .expect("spawn dap");
         let stdout = child.stdout.take().unwrap();
         let stdin = child.stdin.take().unwrap();
+        let stderr_pipe = child.stderr.take().unwrap();
+        let stderr = Arc::new(Mutex::new(String::new()));
+        let stderr_clone = stderr.clone();
+        thread::spawn(move || {
+            let mut reader = BufReader::new(stderr_pipe);
+            let mut buf = String::new();
+            let _ = std::io::Read::read_to_string(&mut reader, &mut buf);
+            if let Ok(mut slot) = stderr_clone.lock() {
+                *slot = buf;
+            }
+        });
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let mut reader = BufReader::new(stdout);
@@ -53,6 +69,8 @@ impl Dap {
             stdin,
             rx,
             pending: Vec::new(),
+            seen: Vec::new(),
+            stderr,
             seq: 1,
         }
     }
@@ -74,11 +92,30 @@ impl Dap {
 
     fn recv(&mut self) -> String {
         if !self.pending.is_empty() {
-            return self.pending.remove(0);
+            let msg = self.pending.remove(0);
+            self.seen.push(msg.clone());
+            return msg;
         }
-        self.rx
-            .recv_timeout(Duration::from_secs(10))
-            .unwrap_or_else(|_| panic!("timed out waiting for DAP message"))
+        match self.rx.recv_timeout(Duration::from_secs(10)) {
+            Ok(msg) => {
+                self.seen.push(msg.clone());
+                msg
+            }
+            Err(err) => {
+                let _ = self.child.kill();
+                let status = self.child.wait().ok();
+                thread::sleep(Duration::from_millis(50));
+                let stderr = self.stderr.lock().map(|s| s.clone()).unwrap_or_default();
+                let kind = match err {
+                    RecvTimeoutError::Timeout => "timeout",
+                    RecvTimeoutError::Disconnected => "disconnected",
+                };
+                panic!(
+                    "DAP {kind}; status={status:?}; stderr={stderr}; last={}",
+                    self.seen.last().cloned().unwrap_or_default()
+                );
+            }
+        }
     }
 
     fn wait_response(&mut self, command: &str) -> String {

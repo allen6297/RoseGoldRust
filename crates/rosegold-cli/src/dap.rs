@@ -544,9 +544,6 @@ impl<W: Write + Send> DebugClient for DapClient<W> {
     }
 
     fn poll(&mut self) -> Option<Resume> {
-        if self.terminate.load(Ordering::SeqCst) {
-            return Some(Resume::Terminate);
-        }
         loop {
             match self.rx().try_recv() {
                 Ok(msg) => {
@@ -595,7 +592,12 @@ impl<W: Write + Send> DebugClient for DapClient<W> {
                         }
                     }
                 }
-                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Empty) => {
+                    if self.terminate.load(Ordering::SeqCst) {
+                        return Some(Resume::Terminate);
+                    }
+                    return None;
+                }
                 Err(TryRecvError::Disconnected) => return Some(Resume::Terminate),
             }
         }
@@ -619,9 +621,9 @@ impl<W: Write + Send> DebugClient for DapClient<W> {
         }
         write_event(&self.out, &self.seq, "stopped", jobj(body));
         loop {
-            if self.terminate.load(Ordering::SeqCst) {
-                return Resume::Terminate;
-            }
+            // Do not resume from the terminate flag alone. The reader sets that
+            // flag before the request is queued, and returning here would drop
+            // the terminate/disconnect response the client is waiting for.
             match self.rx().recv() {
                 Ok(msg) => {
                     if let Some(resume) = self.handle_stopped(&msg, view) {
@@ -979,9 +981,6 @@ fn read_loop<R: BufRead>(
         let command = msg.get("command").and_then(Json::as_str).unwrap_or("");
         if command == "pause" {
             pause.store(true, Ordering::SeqCst);
-        }
-        if command == "disconnect" || command == "terminate" {
-            terminate.store(true, Ordering::SeqCst);
         }
         if tx.send(msg).is_err() {
             break;
