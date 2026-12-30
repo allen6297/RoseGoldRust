@@ -14,3 +14,10 @@ rev = "de05c2fcedcd1a1b25894be2266a7989b041c30f"
 [language_servers.rosegold-lsp]
 name = "RoseGold"
 languages = ["RoseGold"]
+
+# The compiler path is discovered at runtime, including absolute worktree paths.
+# Zed 1.33 rejects process:exec unless the manifest lists a matching capability.
+[[capabilities]]
+kind = "process:exec"
+command = "*"
+args = ["**"]

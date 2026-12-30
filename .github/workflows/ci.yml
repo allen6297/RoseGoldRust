@@ -217,6 +217,9 @@ jobs:
             cd tree-sitter-rosegold
             tree-sitter test
             python3 scripts/parse_rg.py
+            for query in ../zed/languages/rosegold/*.scm; do
+              tree-sitter query "$query" ../examples/hello.rg >/dev/null
+            done
           )
           rustup target add wasm32-wasip2
           cargo build --manifest-path zed/Cargo.toml --target wasm32-wasip2 --release
