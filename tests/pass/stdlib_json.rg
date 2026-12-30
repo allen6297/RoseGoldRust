@@ -1,4 +1,4 @@
-import std.json;
+import std.parsing.json;
 
 fn main(): Int {
     var obj = try json.parse("{\"n\": 3, \"ok\": true, \"s\": \"hi\"}");

@@ -1,5 +1,5 @@
 # expect: json null
-import json;
+import parsing.json;
 
 fn main(): Int {
     try json.parse("null");

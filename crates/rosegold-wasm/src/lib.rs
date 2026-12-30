@@ -150,7 +150,7 @@ mod tests {
         assert!(STDLIB.iter().any(|(p, _)| *p == "/builtin/std/html/lib.rg"));
         assert!(STDLIB.iter().any(|(p, _)| *p == "/builtin/std/audio/lib.rg"));
         assert!(STDLIB.iter().any(|(p, _)| *p == "/builtin/std/math/lib.rg"));
-        assert!(STDLIB.iter().any(|(p, _)| *p == "/builtin/std/csv/lib.rg"));
+        assert!(STDLIB.iter().any(|(p, _)| *p == "/builtin/std/parsing.rg"));
         assert!(STDLIB.iter().any(|(p, _)| *p == "/builtin/std/url/lib.rg"));
         assert!(STDLIB.iter().any(|(p, _)| *p == "/builtin/std/http/lib.rg"));
         assert!(STDLIB.iter().any(|(p, _)| *p == "/builtin/std/log/lib.rg"));

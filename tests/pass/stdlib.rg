@@ -1,7 +1,7 @@
 import std;
 import math;
 import str;
-import json;
+import parsing.json;
 import regex;
 import collections;
 import helpers;

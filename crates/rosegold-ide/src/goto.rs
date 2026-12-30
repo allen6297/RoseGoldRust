@@ -134,6 +134,37 @@ fn crate_root(name: &str, from_file: &str) -> Option<Loc> {
     file_loc(&lib, name)
 }
 
+fn nested_mod_loc(
+    program: &Program,
+    crate_name: &str,
+    name: &str,
+    source: &str,
+    path: &str,
+) -> Option<Loc> {
+    let module = crate_name.rsplit('.').next().unwrap_or(crate_name);
+    if module == crate_name || module == "std" {
+        return None;
+    }
+    let found = find_mod(&program.mods, module)?;
+    if name == module {
+        return Some(loc(path, name, source, found.span.line));
+    }
+    let func = found.fns.iter().find(|f| f.name == name)?;
+    Some(loc(path, name, source, func.span.line))
+}
+
+fn find_mod<'a>(mods: &'a [ModDecl], name: &str) -> Option<&'a ModDecl> {
+    for m in mods {
+        if m.name == name {
+            return Some(m);
+        }
+        if let Some(found) = find_mod(&m.mods, name) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 fn name_in_crate(crate_name: &str, name: &str, from_file: &str) -> Option<Loc> {
     let ident = Ident {
         name: name.to_string(),
@@ -146,7 +177,11 @@ fn name_in_crate(crate_name: &str, name: &str, from_file: &str) -> Option<Loc> {
         let Some(src) = crate::buffers::read_text(&path) else {
             continue;
         };
-        if let Some(hit) = from_program(&parse_quiet(&src, &path), &ident, &src, &path, 0) {
+        let program = parse_quiet(&src, &path);
+        if let Some(hit) = nested_mod_loc(&program, crate_name, name, &src, &path) {
+            return Some(hit);
+        }
+        if let Some(hit) = from_program(&program, &ident, &src, &path, 0) {
             return Some(hit);
         }
     }

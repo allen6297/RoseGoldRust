@@ -357,6 +357,49 @@ fn crate_module_doc(name: &str, from_file: &str) -> Option<String> {
     }
 }
 
+fn nested_mod_member(program: &Program, crate_name: &str, name: &str, source: &str) -> Option<Info> {
+    let module = crate_name.rsplit('.').next().unwrap_or(crate_name);
+    if module == crate_name || module == "std" {
+        return None;
+    }
+    let found = find_mod(&program.mods, module)?;
+    if name == module {
+        return Some(info(
+            &Ident {
+                name: name.to_string(),
+                qualifier: String::new(),
+                start: 0,
+                end: 0,
+            },
+            "module",
+            &format!("mod {module}"),
+            &docs_above(source, found.span.line),
+            false,
+            crate_name,
+        ));
+    }
+    let func = found.fns.iter().find(|f| f.name == name)?;
+    let ident = Ident {
+        name: name.to_string(),
+        qualifier: String::new(),
+        start: 0,
+        end: 0,
+    };
+    Some(fn_info(&ident, func, source))
+}
+
+fn find_mod<'a>(mods: &'a [ModDecl], name: &str) -> Option<&'a ModDecl> {
+    for m in mods {
+        if m.name == name {
+            return Some(m);
+        }
+        if let Some(found) = find_mod(&m.mods, name) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 fn name_in_crate(crate_name: &str, name: &str, from_file: &str, at: &Ident) -> Option<Info> {
     let look = Ident {
         name: name.to_string(),
@@ -369,7 +412,20 @@ fn name_in_crate(crate_name: &str, name: &str, from_file: &str, at: &Ident) -> O
             continue;
         };
         let path = file.display().to_string();
-        if let Some(hit) = from_program(&parse_quiet(&src, &path), &look, &src, 0) {
+        let program = parse_quiet(&src, &path);
+        if let Some(hit) = nested_mod_member(&program, crate_name, name, &src) {
+            return Some(Info {
+                name: at.name.clone(),
+                kind: hit.kind,
+                signature: hit.signature,
+                doc: hit.doc,
+                deprecated: hit.deprecated,
+                crate_name: crate_name.to_string(),
+                start: at.start,
+                end: at.end,
+            });
+        }
+        if let Some(hit) = from_program(&program, &look, &src, 0) {
             return Some(Info {
                 name: at.name.clone(),
                 kind: hit.kind,

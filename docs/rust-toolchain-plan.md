@@ -110,7 +110,7 @@ Host calls go through the interpreter host modules `checks`, `process`, `__math`
 
 ## Standard library
 
-`builtin/std` is RoseGold source plus those host modules. Children include `math`, `str`, `io`, `vec`, `time`, `path`, `json`, `regex`, `html`, `csv`, `url`, `log`, `collections`, and `ui`. TerraLite crates (`ConfigAPI`, `GUIAPI`, `SettingsAPI`, `ModAPI`, `helpers`, and the rest) live under `builtin/TerraLite/`. The root crate `std` defines `UUID` (`nil`, `v4`, `valid`, `parse`) on top of `__uuid`. See [`stdlib.md`](stdlib.md).
+`builtin/std` is RoseGold source plus those host modules. Children include `math`, `str`, `io`, `vec`, `time`, `path`, `parsing`, `regex`, `html`, `url`, `log`, `collections`, and `ui`. `parsing` is `builtin/std/parsing.rg` and nests `json`, `csv`, `toml`, and `yaml`. TerraLite crates (`ConfigAPI`, `GUIAPI`, `SettingsAPI`, `ModAPI`, `helpers`, and the rest) live under `builtin/TerraLite/`. The root crate `std` defines `UUID` (`nil`, `v4`, `valid`, `parse`) on top of `__uuid`. See [`stdlib.md`](stdlib.md).
 
 | Crate | Role |
 | --- | --- |
@@ -120,7 +120,7 @@ Host calls go through the interpreter host modules `checks`, `process`, `__math`
 | `collections` | `contains`, `index_of`, `count`, `sum`, `min`, `max`, `join`, `reversed` |
 | `io` | sandboxed `exists`, `remove`, `read_text`, `read_lines`, `write_text`, `list_dir`, `mkdir`, `copy`, `rename`, `read_bytes`, `write_bytes` |
 | `path` | `join`, `parent`, `stem` |
-| `json` | `parse`, `stringify`, `valid` |
+| `parsing` | Nested `json`, `csv`, `toml`, and `yaml` parse/stringify modules |
 | `regex` | `valid`, `is_match`, `find`, `find_match`, `captures`, `findall`, `replace`, `split` |
 | `time` | `now`, `sleep`, `async delay` |
 | `vec` | `Vec2` and `Vec3` |

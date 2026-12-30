@@ -77,9 +77,9 @@ The browser has no process environment and no standard input. `process.env` retu
 
 The browser cannot start another program. `process.run` and `process.run_opts` throw `process.run is not available in the browser`.
 
-`str` encodings, `str.sha256`, `collections` set helpers, `math.seed`, `compress`, `toml`, and `yaml` are pure computation and run in the browser the same way as on the interpreter. After `math.seed(n)`, `math.random` and `math.rand_int` repeat the same sequence as the other backends.
+`str` encodings, `str.sha256`, `collections` set helpers, `math.seed`, `compress`, and `parsing` (`json`, `csv`, `toml`, `yaml`) are pure computation and run in the browser the same way as on the interpreter. After `math.seed(n)`, `math.random` and `math.rand_int` repeat the same sequence as the other backends.
 
-`time` date conversion, `csv`, and `url` are also pure computation on top of `time.now` and run in the browser. `log` writes to stderr on native hosts. The browser has no stderr, so log lines are appended to the page output with `print`.
+`time` date conversion and `url` are also pure computation on top of `time.now` and run in the browser. `log` writes to stderr on native hosts. The browser has no stderr, so log lines are appended to the page output with `print`.
 
 `http.get` and `http.request` run in the browser through synchronous `XMLHttpRequest`. The wasm runtime cannot await `fetch`, so the call blocks until the response arrives. CORS applies, and `file://` pages usually cannot make these requests. Serve the bundle with `rg web --serve`. HTTP calls leave the `io` sandbox.
 

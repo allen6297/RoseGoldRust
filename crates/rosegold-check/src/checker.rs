@@ -1921,6 +1921,7 @@ impl Checker {
             self.ingest_enums(Some(m), &p.enums, false, mod_name, at_file, publish_global);
             self.ingest_impls(&p.impls, at_file);
             self.ingest_consts(&p.consts, at_file);
+            self.ingest_nested_mods(m, &p.mods, mod_name, at_file);
             self.load_imports(&p.imports, at_file, Some(m));
         }
     }
@@ -1986,7 +1987,12 @@ impl Checker {
                 if crate::vfs::is_file(&dir) {
                     add(&dir, &mut out, &mut seen);
                 } else {
-                    add_dir(&dir, &mut out, &mut seen);
+                    for path in stdlib::list_rg_files(&dir) {
+                        if stem == "std" && stdlib::is_stdlib_file_crate_path(&path, &dir) {
+                            continue;
+                        }
+                        add(&path, &mut out, &mut seen);
+                    }
                 }
                 if !out.is_empty() {
                     return out;
@@ -2100,7 +2106,19 @@ impl Checker {
         if !crate::vfs::is_dir(&dir) {
             return;
         }
-        let kids = stdlib::list_child_dirs(&dir);
+        let mut kids = stdlib::list_child_dirs(&dir);
+        if parent == "std" {
+            for child in stdlib::stdlib_children() {
+                if kids.iter().any(|kid| kid == child) {
+                    continue;
+                }
+                let file = dir.join(format!("{child}.rg"));
+                if crate::vfs::is_file(&file) {
+                    kids.push((*child).to_string());
+                }
+            }
+            kids.sort();
+        }
         for kid in kids {
             if parent == "std" && kid == "TerraLite" {
                 continue;

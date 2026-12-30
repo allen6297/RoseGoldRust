@@ -1,5 +1,5 @@
 # expect: invalid JSON
-import json;
+import parsing.json;
 
 fn main(): Int {
     try json.parse("{");

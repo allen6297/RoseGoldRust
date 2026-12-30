@@ -89,6 +89,19 @@
     "body": "import ${1:ui};",
     "description": "import crate"
   },
+  "import parsing.json": {
+    "prefix": "json",
+    "body": [
+      "import parsing.json;",
+      "",
+      "fn main(): Int {",
+      "    var parsed = try json.parse(\"${1:{}}\");",
+      "    print(json.stringify(parsed));",
+      "    return 0;",
+      "}"
+    ],
+    "description": "parse and stringify JSON with std.parsing.json"
+  },
   "import html": {
     "prefix": "html",
     "body": [

@@ -730,7 +730,7 @@ Lookup order:
 
 Dotted names map to directories. A module directory is every `.rg` file in it. Cycles are `cyclic import of module 'name'`.
 
-Child crates of `std` load by short name (`import math`) or dotted name (`import std.math`). `from std.math import clamp` binds the exported function directly. TerraLite crates live under `builtin/TerraLite/` and import as `ConfigAPI`, `GUIAPI`, `SettingsAPI`, `ModAPI`, `helpers`, and the rest.
+Child crates of `std` load by short name (`import math`) or dotted name (`import std.math`). `from std.math import clamp` binds the exported function directly. `parsing` is a single-file child crate (`builtin/std/parsing.rg`) whose nested modules are `json`, `csv`, `toml`, and `yaml`. TerraLite crates live under `builtin/TerraLite/` and import as `ConfigAPI`, `GUIAPI`, `SettingsAPI`, `ModAPI`, `helpers`, and the rest.
 
 ```rg
 mod util {

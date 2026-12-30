@@ -1,4 +1,4 @@
-import toml;
+import parsing.toml;
 import str;
 
 fn main(): Int {

@@ -1,4 +1,4 @@
-import yaml;
+import parsing.yaml;
 
 fn main(): Int {
     var parsed = try yaml.parse("n: 3\nok: true\ns: hi\n");
