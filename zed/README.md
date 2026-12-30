@@ -21,7 +21,7 @@ cargo build -p rosegold-cli
 - `target/debug/rg` or `target/release/rg` in the worktree (`rg.exe` on Windows)
 - `rg` on `PATH`, only after a harmless `--version` probe shows it is not ripgrep and `rg version` prints RoseGold's `version :` line
 
-A `PATH` `rg` is often ripgrep. `rg version` would make ripgrep search the working tree, so the extension asks for `--version` first and refuses any binary whose banner contains `ripgrep`. `zed::process::Command` does not need a `capabilities` entry in `extension.toml`: Zed grants `process:exec` to extensions by default through `granted_extension_capabilities`. A user who has restricted that setting must allow the RoseGold compiler path.
+A `PATH` `rg` is often ripgrep. `rg version` would make ripgrep search the working tree, so the extension asks for `--version` first and refuses any binary whose banner contains `ripgrep`. Zed 1.33 refuses `zed::process::Command` unless `extension.toml` lists a matching `process:exec` capability. The manifest allows any compiler path and the `--version` / `version` probe arguments. A user who has restricted `granted_extension_capabilities` must still allow that process execution.
 
 Example settings:
 

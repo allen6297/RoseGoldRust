@@ -111,8 +111,9 @@
 (node_path) @string.special
 (unique_node) @string.special
 
-(self) @variable.special
-(super) @variable.special
+; `self` and `super` are anonymous tokens in the grammar, not named nodes.
+"self" @variable.special
+"super" @variable.special
 
 ; Operators and punctuation
 [
@@ -123,7 +124,6 @@
   "=" "+=" "-=" "*=" "/=" "%="
   "&=" "|=" "^=" "<<=" ">>="
   ".." "..="
-  "->"
 ] @operator
 
 [
