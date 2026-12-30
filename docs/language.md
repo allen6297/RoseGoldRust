@@ -728,7 +728,7 @@ Lookup order:
 3. A `modules` path from `project.json`
 4. `<name>/` or a sibling file that contains `mod name`, searched from the importing file and from the entry file
 
-A builtin module is any `name.rg` or `name/lib.rg` in those roots. Nested `mod` blocks inside a module file are imported as `name.nested`. Adding, renaming, or moving those files does not require a compiler change. The wasm runtime embeds every `.rg` file under `builtin/`.
+A builtin module is any `name.rg` or `name/lib.rg` in those roots. Nested `mod` blocks inside a module file are imported as `name.nested`. Adding, renaming, or moving those files does not require a compiler change. The compiler caches that catalog and rechecks the tree about every 250ms, so a newly added module shows up without restarting the language server. The wasm runtime embeds every `.rg` file under `builtin/`.
 
 If a project module and a builtin module share a name, the builtin module wins. If two sibling library roots export the same name, the first root in sorted directory order wins. `godot` stays a request-only stub and is not imported as a sibling library.
 
