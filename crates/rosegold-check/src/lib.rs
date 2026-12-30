@@ -18,12 +18,11 @@ pub use checker::{
 pub use json::{parse as parse_json, stringify as stringify_json, Value as JsonValue};
 pub use project::{Project, PROJECT_FILE};
 pub use stdlib::{
-    crate_dir, crate_from_imports, crate_name_of_file, crate_of, export_index, files_for_crate,
-    from_bind_crate, from_bind_exported, generic, godot_stub_dir, list_rg_files, lookup,
-    canonical_stdlib_name_from, is_crate_stdlib_from, is_stdlib_file_crate_path, normalize_abs,
+    canonical_stdlib_name_from, crate_dir, crate_from_imports, crate_name_of_file, crate_of,
+    export_index, files_for_crate, from_bind_crate, from_bind_exported, generic, godot_stub_dir,
+    is_crate_stdlib_from, is_stdlib_file_crate_path, list_rg_files, lookup, normalize_abs,
     same_rg_file, std_root_children_from, stdlib_children, stdlib_children_from, weakly_canonical,
-    ExportIndex,
-    StdlibExport,
+    ExportIndex, StdlibExport,
 };
 pub use types::{is_host_module, type_head};
 pub use vfs::{
@@ -275,6 +274,119 @@ mod tests {
             !diags.iter().any(|d| d.message.contains("duplicate export")),
             "{diags:?}"
         );
+    }
+
+    fn temp_project(label: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "rg-resolve-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn errors_of(path: &std::path::Path) -> Vec<String> {
+        let source = std::fs::read_to_string(path).unwrap();
+        check_source(&source, &path.to_string_lossy())
+            .into_iter()
+            .filter(|d| d.severity == "error")
+            .map(|d| d.message)
+            .collect()
+    }
+
+    #[test]
+    fn checking_a_submodule_finds_project_siblings() {
+        let dir = temp_project("project");
+        std::fs::create_dir_all(dir.join("app")).unwrap();
+        std::fs::create_dir_all(dir.join("buffer")).unwrap();
+        std::fs::write(
+            dir.join("project.json"),
+            "{\n  \"project\": { \"name\": \"sib\", \"entry\": \"main.rg\" }\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("main.rg"),
+            "import app;\nfn main(): Int {\n    return app.answer();\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("app").join("lib.rg"),
+            "import buffer;\nfn answer(): Int {\n    return buffer.value();\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("buffer").join("lib.rg"),
+            "fn value(): Int {\n    return 7;\n}\n",
+        )
+        .unwrap();
+        let main_errors = errors_of(&dir.join("main.rg"));
+        let app_errors = errors_of(&dir.join("app").join("lib.rg"));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(main_errors.is_empty(), "{main_errors:?}");
+        assert!(app_errors.is_empty(), "{app_errors:?}");
+    }
+
+    #[test]
+    fn folder_module_siblings_resolve_without_project_json() {
+        let dir = temp_project("folder");
+        std::fs::create_dir_all(dir.join("app")).unwrap();
+        std::fs::create_dir_all(dir.join("buffer")).unwrap();
+        std::fs::write(
+            dir.join("app").join("lib.rg"),
+            "import buffer;\nfn answer(): Int {\n    return buffer.value();\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("buffer").join("lib.rg"),
+            "fn value(): Int {\n    return 3;\n}\n",
+        )
+        .unwrap();
+        let errors = errors_of(&dir.join("app").join("lib.rg"));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn submodule_local_folder_wins_over_project_root() {
+        let dir = temp_project("local");
+        std::fs::create_dir_all(dir.join("app").join("buffer")).unwrap();
+        std::fs::create_dir_all(dir.join("buffer")).unwrap();
+        std::fs::write(
+            dir.join("project.json"),
+            "{\n  \"project\": { \"name\": \"local\", \"entry\": \"main.rg\" }\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("app").join("lib.rg"),
+            "import buffer;\nfn answer(): Int {\n    return buffer.local_value();\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("app").join("buffer").join("lib.rg"),
+            "fn local_value(): Int {\n    return 1;\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("buffer").join("lib.rg"),
+            "fn root_value(): Int {\n    return 2;\n}\n",
+        )
+        .unwrap();
+        let errors = errors_of(&dir.join("app").join("lib.rg"));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn editor_app_lib_checks_when_opened_directly() {
+        let path =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../editor/app/lib.rg");
+        let errors = errors_of(&path);
+        assert!(errors.is_empty(), "{errors:?}");
     }
 
     #[test]

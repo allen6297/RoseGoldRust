@@ -726,7 +726,7 @@ Lookup order:
 1. `godot` when the script asks for it (`builtin/godot`)
 2. Discovered builtin modules: `builtin/std`, then sibling library roots under `builtin/` other than `std` and `godot`. A project-local `builtin/std` wins over the copy shipped with `rg`
 3. A `modules` path from `project.json`
-4. `<name>/` or a sibling file that contains `mod name`, searched from the importing file and from the entry file
+4. `<name>/` or a sibling file that contains `mod name`, searched from the importing file, from the entry file, from the nearest `project.json` root, and from the parent of a folder module (`name/lib.rg`)
 
 A builtin module is any `name.rg` or `name/lib.rg` in those roots. Nested `mod` blocks inside a module file are imported as `name.nested`. Adding, renaming, or moving those files does not require a compiler change. The compiler caches that catalog and rechecks the tree about every 250ms, so a newly added module shows up without restarting the language server. The wasm runtime embeds every `.rg` file under `builtin/`.
 
