@@ -1,9 +1,11 @@
 use crate::project::Project;
 use crate::types::is_host_module;
 use rosegold_syntax::{tokenize, ImportDecl, Program, Tok};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug)]
 pub struct StdlibExport {
@@ -13,7 +15,6 @@ pub struct StdlibExport {
 
 #[derive(Clone, Debug, Default)]
 struct Catalog {
-    std_root: PathBuf,
     fingerprint: String,
     /// Short names discovered under `builtin/std` and sibling library roots.
     children: Vec<String>,
@@ -23,14 +24,32 @@ struct Catalog {
     modules: HashMap<String, PathBuf>,
 }
 
-static CATALOG: Mutex<Option<Catalog>> = Mutex::new(None);
+struct CachedCatalog {
+    checked_at: Instant,
+    catalog: Arc<Catalog>,
+}
+
+struct CachedRoot {
+    checked_at: Instant,
+    root: Option<PathBuf>,
+}
+
+/// Recheck the builtin tree at least this often so the IDE sees a newly added module.
+const CATALOG_TTL: Duration = Duration::from_millis(250);
+
+static CATALOG: Mutex<Option<HashMap<PathBuf, CachedCatalog>>> = Mutex::new(None);
+static ROOTS: Mutex<Option<HashMap<String, CachedRoot>>> = Mutex::new(None);
+
+thread_local! {
+    static LAST_CATALOG: RefCell<Option<(String, Instant, Arc<Catalog>)>> = const { RefCell::new(None) };
+}
 
 pub fn is_stdlib_child(name: &str) -> bool {
-    catalog_for("").modules.contains_key(name)
+    catalog_arc("").modules.contains_key(name)
 }
 
 pub fn is_stdlib_child_from(name: &str, from_file: &str) -> bool {
-    catalog_for(from_file).modules.contains_key(name)
+    catalog_arc(from_file).modules.contains_key(name)
 }
 
 fn stdlib_head(name: &str) -> &str {
@@ -152,6 +171,27 @@ pub fn same_rg_file(a: &str, b: &str) -> bool {
 }
 
 pub fn find_stdlib_root(from_file: &str) -> Option<PathBuf> {
+    {
+        let guard = ROOTS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(cached) = guard.as_ref().and_then(|map| map.get(from_file)) {
+            if cached.checked_at.elapsed() < CATALOG_TTL {
+                return cached.root.clone();
+            }
+        }
+    }
+    let root = find_stdlib_root_uncached(from_file);
+    let mut guard = ROOTS.lock().unwrap_or_else(|e| e.into_inner());
+    guard.get_or_insert_with(HashMap::new).insert(
+        from_file.to_string(),
+        CachedRoot {
+            checked_at: Instant::now(),
+            root: root.clone(),
+        },
+    );
+    root
+}
+
+fn find_stdlib_root_uncached(from_file: &str) -> Option<PathBuf> {
     let mut starts = Vec::new();
     if !from_file.is_empty() {
         let p = Path::new(from_file);
@@ -268,7 +308,8 @@ pub fn crate_dir(name: &str, from_file: &str) -> Option<PathBuf> {
     }
     let child = if name.len() > 4 && name.starts_with("std.") {
         &name[4..]
-    } else if is_stdlib_child_from(name, from_file) || is_stdlib_child_from(stdlib_head(name), from_file)
+    } else if is_stdlib_child_from(name, from_file)
+        || is_stdlib_child_from(stdlib_head(name), from_file)
     {
         name.strip_prefix("std.").unwrap_or(name)
     } else {
@@ -284,7 +325,7 @@ pub fn crate_dir(name: &str, from_file: &str) -> Option<PathBuf> {
     if head == "TerraLite" || child.starts_with("TerraLite.") {
         return None;
     }
-    let cat = catalog_for(from_file);
+    let cat = catalog_arc(from_file);
     if let Some(path) = cat.modules.get(head) {
         return Some(path.clone());
     }
@@ -305,26 +346,66 @@ pub fn is_stdlib_file_crate_path(path: &Path, std_root: &Path) -> bool {
         && path.extension().and_then(|e| e.to_str()) == Some("rg")
 }
 
-fn catalog_for(from_file: &str) -> Catalog {
+fn catalog_arc(from_file: &str) -> Arc<Catalog> {
+    let hit = LAST_CATALOG.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .and_then(|(cached_from, checked_at, catalog)| {
+                if cached_from == from_file && checked_at.elapsed() < CATALOG_TTL {
+                    Some(Arc::clone(catalog))
+                } else {
+                    None
+                }
+            })
+    });
+    if let Some(catalog) = hit {
+        return catalog;
+    }
     let Some(root) = find_stdlib_root(from_file) else {
-        return Catalog::default();
+        return Arc::new(Catalog::default());
     };
-    let fingerprint = catalog_fingerprint(&root);
-    let overlay = crate::overlay::is_active();
-    if !overlay {
+    let key = weakly_canonical(&root);
+    {
         let guard = CATALOG.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(cached) = guard.as_ref() {
-            if cached.fingerprint == fingerprint
-                && weakly_canonical(&cached.std_root) == weakly_canonical(&root)
-            {
-                return cached.clone();
+        if let Some(cached) = guard.as_ref().and_then(|map| map.get(&key)) {
+            if cached.checked_at.elapsed() < CATALOG_TTL {
+                let catalog = Arc::clone(&cached.catalog);
+                LAST_CATALOG.with(|slot| {
+                    *slot.borrow_mut() =
+                        Some((from_file.to_string(), Instant::now(), Arc::clone(&catalog)));
+                });
+                return catalog;
             }
         }
     }
-    let catalog = discover_catalog(&root, fingerprint);
-    if !overlay {
-        *CATALOG.lock().unwrap_or_else(|e| e.into_inner()) = Some(catalog.clone());
+    let fingerprint = catalog_fingerprint(&root);
+    {
+        let mut guard = CATALOG.lock().unwrap_or_else(|e| e.into_inner());
+        let map = guard.get_or_insert_with(HashMap::new);
+        if let Some(cached) = map.get_mut(&key) {
+            if cached.catalog.fingerprint == fingerprint {
+                cached.checked_at = Instant::now();
+                let catalog = Arc::clone(&cached.catalog);
+                LAST_CATALOG.with(|slot| {
+                    *slot.borrow_mut() =
+                        Some((from_file.to_string(), Instant::now(), Arc::clone(&catalog)));
+                });
+                return catalog;
+            }
+        }
     }
+    let catalog = Arc::new(discover_catalog(&root, fingerprint));
+    let mut guard = CATALOG.lock().unwrap_or_else(|e| e.into_inner());
+    guard.get_or_insert_with(HashMap::new).insert(
+        key,
+        CachedCatalog {
+            checked_at: Instant::now(),
+            catalog: Arc::clone(&catalog),
+        },
+    );
+    LAST_CATALOG.with(|slot| {
+        *slot.borrow_mut() = Some((from_file.to_string(), Instant::now(), Arc::clone(&catalog)));
+    });
     catalog
 }
 
@@ -387,7 +468,6 @@ fn discover_catalog(std_root: &Path, fingerprint: String) -> Catalog {
     let mut children: Vec<String> = modules.keys().cloned().collect();
     children.sort();
     Catalog {
-        std_root: std_root.to_path_buf(),
         fingerprint,
         children,
         std_children,
@@ -594,7 +674,13 @@ pub fn export_index(from_file: &str) -> ExportIndex {
     let root = find_stdlib_root(from_file);
     let key = root
         .as_ref()
-        .map(|r| format!("{}:{}", generic(&weakly_canonical(r)), catalog_fingerprint(r)))
+        .map(|r| {
+            format!(
+                "{}:{}",
+                generic(&weakly_canonical(r)),
+                catalog_arc(from_file).fingerprint
+            )
+        })
         .unwrap_or_default();
     let overlay = crate::overlay::is_active();
     let mut guard = INDEX.lock().unwrap_or_else(|e| e.into_inner());
@@ -608,7 +694,7 @@ pub fn export_index(from_file: &str) -> ExportIndex {
     let mut idx = ExportIndex::default();
     if let Some(root) = &root {
         index_dir(root, "std", &mut idx);
-        let cat = catalog_for(from_file);
+        let cat = catalog_arc(from_file);
         for child in &cat.children {
             if child == "ui" {
                 if let Some(ui) = bundled_ui_dir() {
@@ -737,11 +823,11 @@ pub fn stdlib_children() -> Vec<String> {
 }
 
 pub fn stdlib_children_from(from_file: &str) -> Vec<String> {
-    catalog_for(from_file).children
+    catalog_arc(from_file).children.clone()
 }
 
 pub fn std_root_children_from(from_file: &str) -> Vec<String> {
-    catalog_for(from_file).std_children
+    catalog_arc(from_file).std_children.clone()
 }
 
 /// Absolute path with `.` and `..` folded, without resolving symlinks.
@@ -780,8 +866,7 @@ pub fn files_for_crate(crate_name: &str, from_file: &str) -> Vec<PathBuf> {
         return files;
     }
     for file in list_rg_files(&dir) {
-        if (crate_name == "std" || crate_name.is_empty())
-            && is_stdlib_file_crate_path(&file, &dir)
+        if (crate_name == "std" || crate_name.is_empty()) && is_stdlib_file_crate_path(&file, &dir)
         {
             continue;
         }
@@ -1226,7 +1311,8 @@ fn main(): Int {
     fn parsing_loads_from_the_std_file_crate() {
         let from = "/missing/other-tree/tests/pass/stdlib_json.rg";
         let file = crate_dir("parsing", from).expect("parsing");
-        let bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../builtin/std/parsing.rg");
+        let bundled =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../builtin/std/parsing.rg");
         assert!(same_file(&file, &bundled), "{}", file.display());
         let nested = crate_dir("std.parsing.json", from).expect("std.parsing.json");
         assert!(same_file(&nested, &bundled), "{}", nested.display());
@@ -1289,7 +1375,9 @@ fn main(): Int {
         )
         .unwrap();
         let from = main.display().to_string();
-        assert!(crate_dir("fresh", &from).expect("fresh").ends_with("fresh.rg"));
+        assert!(crate_dir("fresh", &from)
+            .expect("fresh")
+            .ends_with("fresh.rg"));
         assert!(crate_dir("folder", &from)
             .expect("folder")
             .ends_with("folder"));
@@ -1300,6 +1388,17 @@ fn main(): Int {
         assert!(kids.iter().any(|n| n == "fresh"), "{kids:?}");
         assert!(kids.iter().any(|n| n == "folder"), "{kids:?}");
         assert!(kids.iter().any(|n| n == "Widget"), "{kids:?}");
+        std::fs::write(
+            dir.join("builtin/std/later.rg"),
+            "fn later(): Int { return 3; }\n",
+        )
+        .unwrap();
+        std::thread::sleep(CATALOG_TTL + Duration::from_millis(50));
+        let kids = stdlib_children_from(&from);
+        assert!(
+            kids.iter().any(|n| n == "later"),
+            "cache should pick up a module added after the first lookup: {kids:?}"
+        );
         let source = std::fs::read_to_string(&main).unwrap();
         let diags = crate::check_source(&source, &from);
         let errors: Vec<_> = diags
@@ -1324,13 +1423,21 @@ fn main(): Int {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("builtin/std/math")).unwrap();
         std::fs::create_dir_all(dir.join("math")).unwrap();
-        std::fs::write(dir.join("builtin/std/lib.rg"), "fn nil(): Int { return 0; }\n").unwrap();
+        std::fs::write(
+            dir.join("builtin/std/lib.rg"),
+            "fn nil(): Int { return 0; }\n",
+        )
+        .unwrap();
         std::fs::write(
             dir.join("builtin/std/math/lib.rg"),
             "fn abs(n: Int): Int { return 1; }\n",
         )
         .unwrap();
-        std::fs::write(dir.join("math/lib.rg"), "fn abs(n: Int): Int { return 2; }\n").unwrap();
+        std::fs::write(
+            dir.join("math/lib.rg"),
+            "fn abs(n: Int): Int { return 2; }\n",
+        )
+        .unwrap();
         std::fs::write(
             dir.join("project.json"),
             "{\n  \"name\": \"prec\",\n  \"entry\": \"main.rg\",\n  \"modules\": { \"math\": \"math\" }\n}\n",
