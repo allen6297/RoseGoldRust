@@ -5346,8 +5346,48 @@ impl Interp {
         }
     }
 
-    fn call_io(&self, name: &str, args: &[Value], line: u32, col: u32) -> Result<Value, Halt> {
+    fn call_io(&mut self, name: &str, args: &[Value], line: u32, col: u32) -> Result<Value, Halt> {
         match name {
+            "root" => {
+                if !args.is_empty() {
+                    return Err(self.runtime("io.root takes 0 arguments", line, col));
+                }
+                Ok(Value::String(generic_path(&normalize_abs(&self.sandbox_root))))
+            }
+            "set_root" => {
+                if args.len() != 1 {
+                    return Err(self.runtime("io.set_root takes 1 argument", line, col));
+                }
+                let raw = need_string(self, args, 0, "__io.set_root", line, col)?;
+                if raw.is_empty() {
+                    return Err(self.io_throw("io.set_root invalid path", line, col));
+                }
+                if rosegold_check::vfs_active() {
+                    return Err(self.io_throw(
+                        "io.set_root is not available in the browser",
+                        line,
+                        col,
+                    ));
+                }
+                let req = Path::new(&raw);
+                let joined = if req.is_absolute() {
+                    req.to_path_buf()
+                } else {
+                    self.sandbox_root.join(req)
+                };
+                let resolved = canonicalize_existing(&joined).ok_or_else(|| {
+                    self.io_throw(&format!("io.set_root cannot open '{raw}'"), line, col)
+                })?;
+                if !resolved.is_dir() {
+                    return Err(self.io_throw(
+                        &format!("io.set_root '{raw}' is not a directory"),
+                        line,
+                        col,
+                    ));
+                }
+                self.sandbox_root = resolved;
+                Ok(Value::Void)
+            }
             "exists" => {
                 if args.len() != 1 {
                     return Err(self.runtime("io.exists takes 1 argument", line, col));

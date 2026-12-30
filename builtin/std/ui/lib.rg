@@ -1899,6 +1899,10 @@ class Window {
     /// Throws: none
     /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
     var dirty: Bool = false;
+    /// When true, the first child fills the window with no padding.
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    var fill: Bool = false;
 
     /// Mark the window as having unsaved changes.
     /// Parameters:
@@ -2003,6 +2007,9 @@ class Window {
     /// Throws: none
     /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
     fn root_widget(self): Widget {
+        if (fill && len(children) > 0) {
+            return children[0];
+        }
         return VStack { spacing: 8, children: children }.padding(12);
     }
 
@@ -2538,10 +2545,13 @@ class Window {
                         dismiss_menus();
                     }
                 }
-            } elif (code == 9) {
-                focus_step(text == "shift");
             } else {
-                root.handle_key(code, text);
+                /// `Window` field `handled`.
+                /// Platform: same as this crate.
+                var handled = root.handle_key(code, text);
+                if (!handled && code == 9) {
+                    focus_step(text == "shift");
+                }
             }
         }
         if (__ui.take_scroll(id)) {

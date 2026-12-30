@@ -577,7 +577,14 @@ impl X11 {
             ));
         }
         if ctrl && ch.is_ascii_alphabetic() {
-            return Some((ch.to_ascii_uppercase() as i32, "ctrl".to_string()));
+            return Some((
+                ch.to_ascii_uppercase() as i32,
+                if shift {
+                    "ctrl+shift".to_string()
+                } else {
+                    "ctrl".to_string()
+                },
+            ));
         }
         if ch.is_control() {
             return None;
@@ -621,10 +628,38 @@ fn special_key(keysym: u64, shift: bool, ctrl: bool, mods: &str) -> Option<(i32,
         XK_NEXT => Some((34, mods.to_string())),
         XK_END => Some((35, mods.to_string())),
         XK_DELETE => Some((46, mods.to_string())),
-        0x061 | 0x041 if ctrl => Some((65, "ctrl".to_string())),
-        0x063 | 0x043 if ctrl => Some((67, "ctrl".to_string())),
-        0x078 | 0x058 if ctrl => Some((88, "ctrl".to_string())),
-        0x076 | 0x056 if ctrl => Some((86, "ctrl".to_string())),
+        0x061 | 0x041 if ctrl => Some((
+            65,
+            if shift {
+                "ctrl+shift".to_string()
+            } else {
+                "ctrl".to_string()
+            },
+        )),
+        0x063 | 0x043 if ctrl => Some((
+            67,
+            if shift {
+                "ctrl+shift".to_string()
+            } else {
+                "ctrl".to_string()
+            },
+        )),
+        0x078 | 0x058 if ctrl => Some((
+            88,
+            if shift {
+                "ctrl+shift".to_string()
+            } else {
+                "ctrl".to_string()
+            },
+        )),
+        0x076 | 0x056 if ctrl => Some((
+            86,
+            if shift {
+                "ctrl+shift".to_string()
+            } else {
+                "ctrl".to_string()
+            },
+        )),
         _ => None,
     }
 }

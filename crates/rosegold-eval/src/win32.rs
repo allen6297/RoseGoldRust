@@ -328,8 +328,15 @@ fn key_down(vk: i32) -> Option<(i32, String)> {
     ) {
         return Some((vk, mods.to_string()));
     }
-    if ctrl && matches!(vk, 0x41 | 0x43 | 0x58 | 0x56) {
-        return Some((vk, "ctrl".to_string()));
+    if ctrl && (0x41..=0x5A).contains(&vk) {
+        return Some((
+            vk,
+            if shift {
+                "ctrl+shift".to_string()
+            } else {
+                "ctrl".to_string()
+            },
+        ));
     }
     None
 }

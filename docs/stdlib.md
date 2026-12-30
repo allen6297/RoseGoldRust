@@ -205,7 +205,7 @@ fn main(): Int {
 
 ## `io`
 
-Paths are sandboxed to the process working directory. The sandbox canonicalizes an existing path, or the deepest existing ancestor of a new write target, and re-checks that the resolved path stays inside the canonical working directory. A path that escapes with `..`, a symlink, or another resolved prefix throws `path outside sandbox`.
+Paths are sandboxed to the process working directory by default. The sandbox canonicalizes an existing path, or the deepest existing ancestor of a new write target, and re-checks that the resolved path stays inside the canonical sandbox root. A path that escapes with `..`, a symlink, or another resolved prefix throws `path outside sandbox`. `io.set_root` moves that root to an existing directory the process can open, which is how a desktop tool such as the RoseGold editor can work on a folder the user chose.
 
 ```rg
 import io;
@@ -248,6 +248,8 @@ Binary data uses `Array[Int]`. Each element is one byte in `0 .. 255`. The langu
 | `write_bytes(path, bytes) throws` | Write `Array[Int]` bytes |
 | `read_line() throws` | Next stdin line without the terminator. `null` at end of input. An empty line is `""` |
 | `read_stdin() throws` | Rest of stdin as a string. Empty when stdin is already at end of input |
+| `root()` | Current sandbox root as an absolute path with `/` separators |
+| `set_root(path) throws` | Move the sandbox root to an existing directory. Relative paths resolve against the current root. Not available in the browser |
 
 `read_line` and `read_stdin` read the process standard input. They throw when stdin cannot be read as UTF-8 text. `rg web` has no browser stdin, so `read_line` returns `null` and `read_stdin` returns `""`.
 
@@ -686,12 +688,12 @@ fn main(): Int {
 | --- | --- |
 | `open` / `open_theme` | Visible window |
 | `open_hidden` / `open_hidden_theme` | Hidden window |
-| `Window` | `show`, `hide`, `close`, `poll`, `next_frame`, `alive`, `set_title`, `set_size`, `add`, `run`, `confirm`, `alert`, `menu`, `request_close`, plus test helpers `click_at`, `right_click_at`, `key_at`, `scroll_at`, `hover_at`, `drag_to`, `drag_end` |
+| `Window` | `show`, `hide`, `close`, `poll`, `next_frame`, `alive`, `set_title`, `set_size`, `add`, `run`, `confirm`, `alert`, `menu`, `request_close`, `fill`, plus test helpers `click_at`, `right_click_at`, `key_at`, `scroll_at`, `hover_at`, `drag_to`, `drag_end`. `fill` lets the first child occupy the whole window. Tab goes to the focused widget first and cycles focus only when that widget does not consume it |
 | `confirm` / `alert` / `menu` / `request_close` | UFCS wrappers on `Window` |
 | `run()` | Host event loop |
 | `count()` | Open window count |
 | `backend()` / `platform()` / `kind()` | Host names. `kind` is `desktop`, `mobile`, or `web` |
-| `clipboard_get` / `clipboard_set` | Clipboard |
+| `clipboard_get` / `clipboard_set` | Clipboard. Ctrl+letter keys are delivered as key codes `65`..`90` with text `ctrl` or `ctrl+shift` |
 | `font_height()` / `text_width(s)` | Text metrics |
 | `cursor_arrow` / `cursor_hand` / `cursor_ibeam` | Pointer shape |
 | `hit_test` / `pointer_over` | Hit testing with 2px slop |

@@ -164,6 +164,25 @@ fn read_line() throws {
     return try __io.read_line();
 }
 
+/// Current `io` sandbox root as an absolute path with `/` separators.
+/// Returns: String
+/// Throws: none
+/// Platform: native hosts. Paths stay inside this directory until `set_root` changes it
+fn root(): String {
+    return __io.root();
+}
+
+/// Move the `io` sandbox root to an existing directory.
+/// Parameters:
+/// - `path`: absolute path, or a path relative to the current sandbox root.
+/// Returns: nothing
+/// Throws: `io.set_root invalid path`, `io.set_root cannot open '...'`, `io.set_root '...' is not a directory`, or `io.set_root is not available in the browser`
+/// Platform: native hosts. After this call, `io` paths resolve against the new root. The default root is the process working directory
+/// Example: `try io.set_root("project");`
+fn set_root(path: String) throws {
+    try __io.set_root(path);
+}
+
 /// Rest of stdin as a string.
 /// Returns: remaining text, or `""` when stdin is already at end of input.
 /// Throws: when stdin cannot be read as UTF-8 text
