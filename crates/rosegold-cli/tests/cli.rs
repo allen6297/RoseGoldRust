@@ -412,6 +412,23 @@ fn ide_lists_runnables() {
 }
 
 #[test]
+fn run_fn_accepts_a_unique_nested_module_name() {
+    let dir = temp("rg-nested-fn");
+    fs::write(
+        dir.join("main.rg"),
+        "mod math {\n    pub fn ping(): Int {\n        print(7);\n        return 0;\n    }\n}\nfn main(): Int {\n    return 0;\n}\n",
+    )
+    .unwrap();
+    let (code, stdout, stderr) = rg(&dir, &["run", "--fn", "ping", "main.rg"]);
+    assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+    assert!(stdout.contains('7'), "{stdout}");
+    let (code, stdout, stderr) = rg(&dir, &["run", "--fn", "math.ping", "main.rg"]);
+    assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+    assert!(stdout.contains('7'), "{stdout}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn std_math_from_unrelated_cwd_via_exe_lookup() {
     let dir = temp("rg-exe-lookup");
     assert_std_math_from(&dir, &[("ROSEGOLD_HOME", None)]);

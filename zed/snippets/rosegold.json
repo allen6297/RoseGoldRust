@@ -1,0 +1,415 @@
+{
+  "extern": {
+    "prefix": "extern",
+    "body": "extern ${1|rust,c,cpp,lua|} \"${2:lib.dll}\" \"${3:symbol}\" fn ${4:name}(${5}): ${6:Int};",
+    "description": "extern function. Return Int, Float, String, or delete the return type for nothing."
+  },
+  "macro": {
+    "prefix": "macro",
+    "body": "macro ${1:name}(\\$${2:n}:expr) = \\$${2:n};",
+    "description": "macro. Pattern binders are $name:expr or $name:literal. The template pastes $name."
+  },
+  "function": {
+    "prefix": "fn",
+    "body": [
+      "fn ${1:name}(${2})${3:: Int} {",
+      "    $0",
+      "}"
+    ],
+    "description": "function"
+  },
+  "main": {
+    "prefix": "main",
+    "body": [
+      "fn main(): Int {",
+      "    $0",
+      "    return 0;",
+      "}"
+    ],
+    "description": "main function"
+  },
+  "test": {
+    "prefix": "test",
+    "body": [
+      "@test",
+      "fn ${1:name}() {",
+      "    $0",
+      "}"
+    ],
+    "description": "@test function"
+  },
+  "class": {
+    "prefix": "class",
+    "body": [
+      "class ${1:Name} {",
+      "    $0",
+      "}"
+    ],
+    "description": "class"
+  },
+  "class_name": {
+    "prefix": "class_name",
+    "body": "class_name ${1:Name};",
+    "description": "register this script's class name"
+  },
+  "class_name class": {
+    "prefix": "class_name class",
+    "body": [
+      "class_name ${1:Name} {",
+      "    $0",
+      "}"
+    ],
+    "description": "registered class declaration"
+  },
+  "singleton": {
+    "prefix": "singleton",
+    "body": "singleton ${1:Name};",
+    "description": "Godot singleton name"
+  },
+  "constexpr": {
+    "prefix": "constexpr",
+    "body": [
+      "@constexpr",
+      "fn ${1:name}(${2}): ${3:Int} {",
+      "    $0",
+      "}"
+    ],
+    "description": "@constexpr function"
+  },
+  "derive": {
+    "prefix": "derive",
+    "body": "@derive(${1|Debug,Clone,Eq|})",
+    "description": "@derive Debug, Clone, or Eq"
+  },
+  "onready": {
+    "prefix": "onready",
+    "body": "@onready var ${1:name}: ${2:Int} = ${3:0};",
+    "description": "@onready class field"
+  },
+  "struct": {
+    "prefix": "struct",
+    "body": [
+      "struct ${1:Name} {",
+      "    $0",
+      "}"
+    ],
+    "description": "struct"
+  },
+  "enum": {
+    "prefix": "enum",
+    "body": [
+      "enum ${1:Name} {",
+      "    $0",
+      "}"
+    ],
+    "description": "enum"
+  },
+  "trait": {
+    "prefix": "trait",
+    "body": [
+      "trait ${1:Name} {",
+      "    $0",
+      "}"
+    ],
+    "description": "trait"
+  },
+  "match": {
+    "prefix": "match",
+    "body": [
+      "match ${1:x} {",
+      "    $0",
+      "}"
+    ],
+    "description": "match"
+  },
+  "switch": {
+    "prefix": "switch",
+    "body": [
+      "switch ${1:x} {",
+      "    $0",
+      "}"
+    ],
+    "description": "switch"
+  },
+  "import": {
+    "prefix": "import",
+    "body": "import ${1:ui};",
+    "description": "import crate"
+  },
+  "import html": {
+    "prefix": "html",
+    "body": [
+      "import html;",
+      "",
+      "fn main(): Int {",
+      "    var css = html.rule(\"body\", \"${1:margin: 2rem;}\");",
+      "    var body = html.tag(\"h1\", {}, html.text(\"${2:Hello}\"));",
+      "    print(html.page(\"${3:Hello}\", css, body));",
+      "    return 0;",
+      "}"
+    ],
+    "description": "build an HTML page with std.html"
+  },
+  "import io": {
+    "prefix": "io",
+    "body": [
+      "import io;",
+      "",
+      "fn main(): Int {",
+      "    try io.mkdir(\"${1:notes}\");",
+      "    try io.write_text(\"${1:notes}/${2:note.txt}\", \"${3:hi}\");",
+      "    var names = try io.list_dir(\"${1:notes}\");",
+      "    print(names);",
+      "    return 0;",
+      "}"
+    ],
+    "description": "sandboxed filesystem IO"
+  },
+  "io.bytes": {
+    "prefix": "write_bytes",
+    "body": [
+      "try io.write_bytes(\"${1:blob.bin}\", [${2:104}, ${3:105}]);",
+      "var bytes = try io.read_bytes(\"${1:blob.bin}\");"
+    ],
+    "description": "read and write Array[Int] bytes"
+  },
+  "import helpers": {
+    "prefix": "helpers",
+    "body": "import helpers;",
+    "description": "import TerraLite helpers"
+  },
+  "hooks.before_break": {
+    "prefix": "before_break",
+    "body": [
+      "fn ${1:allow}(block: String): Bool {",
+      "    return ${2:true};",
+      "}",
+      "",
+      "fn main(): Int {",
+      "    hooks.before_break(\"${3:id}\", ${1:allow});",
+      "    return 0;",
+      "}"
+    ],
+    "description": "hooks.before_break"
+  },
+  "events.break_block": {
+    "prefix": "break_block",
+    "body": [
+      "fn ${1:allow}(block: String, x: Int, y: Int, z: Int): Bool {",
+      "    return ${2:true};",
+      "}",
+      "",
+      "fn main(): Int {",
+      "    events.break_block(\"${3:id}\", ${1:allow});",
+      "    return 0;",
+      "}"
+    ],
+    "description": "events.break_block"
+  },
+  "hooks.before_place": {
+    "prefix": "before_place",
+    "body": [
+      "fn ${1:allow}(item: String, x: Int, y: Int, z: Int): Bool {",
+      "    return world.block(x, y - 1, z) != \"${2:stone}\";",
+      "}",
+      "",
+      "fn main(): Int {",
+      "    hooks.before_place(\"${3:id}\", ${1:allow});",
+      "    return 0;",
+      "}"
+    ],
+    "description": "hooks.before_place"
+  },
+  "events.placed": {
+    "prefix": "placed",
+    "body": [
+      "fn ${1:on_place}(item: String, x: Int, y: Int, z: Int) {",
+      "    $0",
+      "}",
+      "",
+      "fn main(): Int {",
+      "    events.placed(\"${2:id}\", ${1:on_place});",
+      "    return 0;",
+      "}"
+    ],
+    "description": "events.placed"
+  },
+  "block.register": {
+    "prefix": "block.register",
+    "body": "block.register(\"${1:namespace}\", \"${2:path}\");",
+    "description": "block.register"
+  },
+  "item.register": {
+    "prefix": "item.register",
+    "body": "item.register(\"${1:namespace}\", \"${2:path}\");",
+    "description": "item.register"
+  },
+  "item.places": {
+    "prefix": "item.places",
+    "body": "item.places(\"${1:item}\", \"${2:block}\");",
+    "description": "item.places"
+  },
+  "recipe.register": {
+    "prefix": "recipe.register",
+    "body": "recipe.register(\"${1:result}\", \"${2:ingredient}\");",
+    "description": "recipe.register"
+  },
+  "recipe.shapeless": {
+    "prefix": "recipe.shapeless",
+    "body": "recipe.shapeless(\"${1:result}\", \"${2:a+b}\");",
+    "description": "recipe.shapeless"
+  },
+  "recipe.shaped": {
+    "prefix": "recipe.shaped",
+    "body": "recipe.shaped(\"${1:result}\", \"${2:a,b,c, , , , , , }\");",
+    "description": "recipe.shaped"
+  },
+  "entity.register": {
+    "prefix": "entity.register",
+    "body": "entity.register(\"${1:namespace}\", \"${2:path}\");",
+    "description": "entity.register"
+  },
+  "import GUIAPI": {
+    "prefix": "GUIAPI",
+    "body": [
+      "import GUIAPI;",
+      "",
+      "fn main() {",
+      "    var screen = GUIAPI.createScreen(\"${1:notes}\", GUIAPI.vec(220, 180), GUIAPI.vec(16, 24));",
+      "    var row = GUIAPI.text(\"${2:marker}\", \"${3:Marker}\");",
+      "    GUIAPI.addElement(screen, row);",
+      "    GUIAPI.on_press(screen, \"${4:n}\", fn(name) {",
+      "        GUIAPI.say(name);",
+      "    });",
+      "}"
+    ],
+    "description": "import GUIAPI"
+  },
+  "GUIAPI.say": {
+    "prefix": "GUIAPI.say",
+    "body": "GUIAPI.say(\"${1:line}\");",
+    "description": "GUIAPI.say"
+  },
+  "import SettingsAPI": {
+    "prefix": "SettingsAPI",
+    "body": [
+      "import SettingsAPI;",
+      "",
+      "fn main() {",
+      "    var ${1:game} = SettingsAPI.createCategory(\"${2:game}\", \"${3:how it feels}\");",
+      "    var ${4:glow} = SettingsAPI.createOption(${1:game}, \"${5:glow}\", \"${6:soft glow}\", \"${7:on}\");",
+      "    SettingsAPI.choices(${4:glow}, \"${8:on off}\");",
+      "    SettingsAPI.on_change(${4:glow}, fn(name) {",
+      "        GUIAPI.say(SettingsAPI.value(name));",
+      "    });",
+      "}"
+    ],
+    "description": "import SettingsAPI"
+  },
+  "SettingsAPI.createCategory": {
+    "prefix": "SettingsAPI.createCategory",
+    "body": "SettingsAPI.createCategory(\"${1:game}\", \"${2:how it feels}\")",
+    "description": "SettingsAPI.createCategory"
+  },
+  "SettingsAPI.createOption": {
+    "prefix": "SettingsAPI.createOption",
+    "body": "SettingsAPI.createOption(${1:category}, \"${2:glow}\", \"${3:soft glow}\", \"${4:on}\")",
+    "description": "SettingsAPI.createOption"
+  },
+  "SettingsAPI.choices": {
+    "prefix": "SettingsAPI.choices",
+    "body": "SettingsAPI.choices(${1:option}, \"${2:low mid high}\");",
+    "description": "SettingsAPI.choices"
+  },
+  "SettingsAPI.on_change": {
+    "prefix": "SettingsAPI.on_change",
+    "body": [
+      "SettingsAPI.on_change(${1:option}, fn(name) {",
+      "    GUIAPI.say(SettingsAPI.value(name));",
+      "});"
+    ],
+    "description": "SettingsAPI.on_change"
+  },
+  "SettingsAPI.value": {
+    "prefix": "SettingsAPI.value",
+    "body": "SettingsAPI.value(\"${1:name}\")",
+    "description": "SettingsAPI.value"
+  },
+  "import ModAPI": {
+    "prefix": "ModAPI",
+    "body": [
+      "import ModAPI;",
+      "",
+      "fn on_init() {",
+      "    var Mod: TLMod = ModAPI.createMod(\"${1:name}\", \"${2:1.0.0}\");",
+      "    var Register: TLRegister = ModAPI.createRegister(Mod);",
+      "    Mod.log(\"${3:loaded}\");",
+      "    Register.BLOCK.open();",
+      "    Register.BLOCK.register(\"${4:namespace}\", \"${5:path}\");",
+      "}"
+    ],
+    "description": "import ModAPI"
+  },
+  "import Blocks": {
+    "prefix": "Blocks",
+    "body": "Blocks.defineBlockItem(\"${1:namespace}\", \"${2:block}\", \"${3:item}\", \"${4:model}\", \"${5:texture}\", ${6:1.5}, ${7:0}, ${8:64})",
+    "description": "Blocks.defineBlockItem"
+  },
+  "import Items": {
+    "prefix": "Items",
+    "body": "Items.defineItem(\"${1:namespace}\", \"${2:path}\", \"${3:}\", ${4:64})",
+    "description": "Items.defineItem"
+  },
+  "import Entities": {
+    "prefix": "Entities",
+    "body": "Entities.defineEntity(\"${1:namespace}\", \"${2:path}\", \"${3:model}\", \"${4:egg}\", ${5:false})",
+    "description": "Entities.defineEntity"
+  },
+  "import BlockEntities": {
+    "prefix": "BlockEntities",
+    "body": [
+      "BlockEntities.bind(\"${1:namespace:block}\");",
+      "BlockEntities.setInt(${2:x}, ${3:y}, ${4:z}, \"${5:charge}\", ${6:0});"
+    ],
+    "description": "import BlockEntities"
+  },
+  "events.entity_death": {
+    "prefix": "entity_death",
+    "body": [
+      "fn ${1:on_death}(kind: String, x: Int, y: Int, z: Int): Bool {",
+      "    return ${2:true};",
+      "}",
+      "",
+      "fn main(): Int {",
+      "    events.entity_death(\"${3:id}\", ${1:on_death});",
+      "    return 0;",
+      "}"
+    ],
+    "description": "events.entity_death"
+  },
+  "events.structure_discovered": {
+    "prefix": "structure_discovered",
+    "body": [
+      "fn ${1:on_found}(structure: String): Bool {",
+      "    chat.say(\"discovered \" + structure);",
+      "    return ${2:true};",
+      "}",
+      "",
+      "fn main(): Int {",
+      "    events.structure_discovered(\"${3:id}\", ${1:on_found});",
+      "    return 0;",
+      "}"
+    ],
+    "description": "events.structure_discovered"
+  },
+  "GUIAPI.openNamed": {
+    "prefix": "GUIAPI.openNamed",
+    "body": "GUIAPI.openNamed(\"${1:name}\");",
+    "description": "GUIAPI.openNamed"
+  },
+  "chat.say": {
+    "prefix": "chat.say",
+    "body": "chat.say(\"${1:line}\");",
+    "description": "chat.say"
+  }
+}

@@ -77,8 +77,12 @@ class ArchiveLayoutTests(unittest.TestCase):
             dummy.write_bytes(b"#!/bin/sh\n")
             dummy.chmod(dummy.stat().st_mode | stat.S_IXUSR)
             stage = Path(tmp) / "rosegold-rg-0.1.0-aarch64-apple-darwin"
-            pkg.stage_layout(stage, dummy, pkg.MACOS_ARM_TARGET)
+            alias = Path(tmp) / "rosegold-dummy"
+            alias.write_bytes(b"#!/bin/sh\n")
+            alias.chmod(alias.stat().st_mode | stat.S_IXUSR)
+            pkg.stage_layout(stage, dummy, pkg.MACOS_ARM_TARGET, alias)
             self.assertTrue((stage / "rg").is_file())
+            self.assertTrue((stage / "rosegold").is_file())
             self.assertFalse((stage / "rg.exe").exists())
             self.assertTrue((stage / "builtin" / "std" / "lib.rg").is_file())
             self.assertTrue((stage / "builtin" / "TerraLite" / "helpers" / "lib.rg").is_file())
@@ -98,6 +102,7 @@ class ArchiveLayoutTests(unittest.TestCase):
                 names = set(tar.getnames())
             prefix = stage.name
             self.assertIn(f"{prefix}/rg", names)
+            self.assertIn(f"{prefix}/rosegold", names)
             self.assertIn(f"{prefix}/builtin/std/lib.rg", names)
             self.assertIn(f"{prefix}/builtin/TerraLite/helpers/lib.rg", names)
             self.assertIn(f"{prefix}/builtin/TerraLite/ModAPI.rg", names)

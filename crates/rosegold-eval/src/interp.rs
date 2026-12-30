@@ -667,8 +667,9 @@ fn run_source_fn_mode(source: &str, path: &str, argv: &[String], name: &str) -> 
         return fail(&located(kind, file, d.line, d.col, &d.message));
     }
     let mut interp = Interp::new(checker, argv);
-    let Some(func) = resolve_run_fn(&interp, name) else {
-        return fail(&format!("unknown function '{name}'"));
+    let func = match resolve_run_fn(&interp, name) {
+        Ok(func) => func,
+        Err(message) => return fail(&message),
     };
     if func.is_extern() {
         return fail(&format!("cannot run extern function '{name}'"));
@@ -730,20 +731,55 @@ fn required_args(func: &rosegold_syntax::FnDecl) -> usize {
     n
 }
 
-fn resolve_run_fn(interp: &Interp, name: &str) -> Option<rosegold_check::FnRc> {
+fn resolve_run_fn(interp: &Interp, name: &str) -> Result<rosegold_check::FnRc, String> {
     if let Some(func) = interp.fns.get(name).cloned() {
-        return Some(func);
+        return Ok(func);
     }
-    let (module, fname) = name.rsplit_once('.')?;
+    if let Some((module, fname)) = name.rsplit_once('.') {
+        let loaded = interp.checker.loaded.borrow();
+        let Some(found) = loaded.get(module) else {
+            return Err(format!("unknown function '{name}'"));
+        };
+        let found = found.borrow();
+        return found
+            .fns
+            .get(fname)
+            .cloned()
+            .or_else(|| found.exports.get(fname).cloned())
+            .or_else(|| found.from_fns.get(fname).cloned())
+            .ok_or_else(|| format!("unknown function '{name}'"));
+    }
+
+    // Zed run buttons pass the bare function name. A nested `mod` function is
+    // stored as `module.fn`, so accept the bare name when it is unique.
     let loaded = interp.checker.loaded.borrow();
-    let found = loaded.get(module)?;
-    let found = found.borrow();
-    found
-        .fns
-        .get(fname)
-        .cloned()
-        .or_else(|| found.exports.get(fname).cloned())
-        .or_else(|| found.from_fns.get(fname).cloned())
+    let mut matches = Vec::new();
+    for (module, found) in loaded.iter() {
+        let found = found.borrow();
+        if let Some(func) = found
+            .fns
+            .get(name)
+            .cloned()
+            .or_else(|| found.exports.get(name).cloned())
+        {
+            matches.push((module.clone(), func));
+        }
+    }
+    match matches.len() {
+        1 => Ok(matches.remove(0).1),
+        0 => Err(format!("unknown function '{name}'")),
+        _ => {
+            let mut names: Vec<String> = matches
+                .into_iter()
+                .map(|(module, _)| format!("{module}.{name}"))
+                .collect();
+            names.sort();
+            Err(format!(
+                "function '{name}' is ambiguous; use one of {}",
+                names.join(", ")
+            ))
+        }
+    }
 }
 
 #[cfg(test)]

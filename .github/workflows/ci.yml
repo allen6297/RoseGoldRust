@@ -231,6 +231,13 @@ jobs:
               tree-sitter query "$query" ../examples/hello.rg >/dev/null
             done
           )
+          rev=$(python3 -c 'import pathlib,re; text=pathlib.Path("zed/extension.toml").read_text(); print(re.search(r"rev = \"([0-9a-f]+)\"", text).group(1))')
+          git fetch --no-tags --depth=1 origin "$rev"
+          if ! git diff --quiet "$rev" -- tree-sitter-rosegold; then
+            echo "zed/extension.toml rev $rev is stale relative to tree-sitter-rosegold" >&2
+            echo "Update rev to a commit that contains the current grammar." >&2
+            exit 1
+          fi
           rustup target add wasm32-wasip2
           cargo build --manifest-path zed/Cargo.toml --target wasm32-wasip2 --release
 

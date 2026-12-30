@@ -5,6 +5,7 @@ The archive layout is:
 
     rosegold-rg-<version>-<target>/
         rg or rg.exe
+        rosegold or rosegold.exe
         builtin/
         native/
         README.md
@@ -85,6 +86,10 @@ def binary_name(target: str) -> str:
     return "rg.exe" if "windows" in target else "rg"
 
 
+def alias_name(target: str) -> str:
+    return "rosegold.exe" if "windows" in target else "rosegold"
+
+
 def archive_suffix(target: str) -> str:
     return ".zip" if "windows" in target else ".tar.gz"
 
@@ -108,21 +113,21 @@ def cargo_version() -> str:
     return ""
 
 
-def find_built_binary(target: str, explicit: Path | None) -> Path:
+def find_built_binary(target: str, explicit: Path | None, name: str | None = None) -> Path:
     if explicit is not None:
         if not explicit.is_file():
             die(f"binary not found: {explicit}")
         return explicit
-    name = binary_name(target)
+    filename = name or binary_name(target)
     candidates = [
-        REPO_ROOT / "target" / "release" / name,
-        REPO_ROOT / "target" / target / "release" / name,
+        REPO_ROOT / "target" / "release" / filename,
+        REPO_ROOT / "target" / target / "release" / filename,
     ]
     for candidate in candidates:
         if candidate.is_file():
             return candidate
     die(
-        "release binary not found; run "
+        f"release binary {filename} not found; run "
         "`cargo build --release -p rosegold-cli` or pass --binary"
     )
     return Path()
@@ -134,12 +139,18 @@ def copy_tree(src: Path, dst: Path) -> None:
     shutil.copytree(src, dst)
 
 
-def stage_layout(stage_root: Path, binary: Path, target: str) -> None:
+def stage_layout(stage_root: Path, binary: Path, target: str, alias: Path | None = None) -> None:
     stage_root.mkdir(parents=True, exist_ok=True)
     dest_bin = stage_root / binary_name(target)
     shutil.copy2(binary, dest_bin)
+    alias_src = alias if alias is not None else binary.with_name(alias_name(target))
+    if not alias_src.is_file():
+        die(f"release binary not found: {alias_src}")
+    dest_alias = stage_root / alias_name(target)
+    shutil.copy2(alias_src, dest_alias)
     if os.name != "nt":
         dest_bin.chmod(dest_bin.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        dest_alias.chmod(dest_alias.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     copy_tree(REPO_ROOT / "builtin", stage_root / "builtin")
     copy_tree(REPO_ROOT / "native", stage_root / "native")
     readme = REPO_ROOT / "README.md"
@@ -227,10 +238,15 @@ def run_checked(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
 
 def smoke_extracted(root: Path, target: str) -> None:
     binary = root / binary_name(target)
+    alias = root / alias_name(target)
     if not binary.is_file():
         die(f"extracted archive is missing {binary.name}")
+    if not alias.is_file():
+        die(f"extracted archive is missing {alias.name}")
     if os.name != "nt" and not os.access(binary, os.X_OK):
         die(f"extracted archive binary is not executable: {binary.name}")
+    if os.name != "nt" and not os.access(alias, os.X_OK):
+        die(f"extracted archive binary is not executable: {alias.name}")
     for rel in (
         Path("builtin") / "std" / "lib.rg",
         Path("builtin") / "TerraLite" / "helpers" / "lib.rg",
@@ -252,6 +268,15 @@ def smoke_extracted(root: Path, target: str) -> None:
         die(
             "packaged rg run produced unexpected output:\n"
             f"{ran.stdout!r}\nexpected:\n{SMOKE_EXPECT!r}"
+        )
+    alias_version = run_checked([str(alias), "version"], cwd=root)
+    if "version" not in alias_version.stdout:
+        die(f"rosegold version did not print a version string:\n{alias_version.stdout}")
+    alias_ran = run_checked([str(alias), "run", str(smoke.name)], cwd=root)
+    if alias_ran.stdout.replace("\r\n", "\n") != SMOKE_EXPECT:
+        die(
+            "packaged rosegold run produced unexpected output:\n"
+            f"{alias_ran.stdout!r}\nexpected:\n{SMOKE_EXPECT!r}"
         )
 
     with tempfile.TemporaryDirectory(prefix="rg-release-cwd-") as outside:
@@ -293,7 +318,12 @@ def package(args: argparse.Namespace) -> Path:
 
     with tempfile.TemporaryDirectory(prefix="rg-release-stage-") as tmp:
         stage_root = Path(tmp) / folder
-        stage_layout(stage_root, binary, target)
+        alias = None
+        if args.binary:
+            alias = Path(args.binary).resolve().with_name(alias_name(target))
+            if not alias.is_file():
+                alias = find_built_binary(target, None, alias_name(target))
+        stage_layout(stage_root, binary, target, alias)
         if archive.exists():
             archive.unlink()
         if archive.suffix == ".zip":

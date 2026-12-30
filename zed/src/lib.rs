@@ -36,8 +36,8 @@ impl zed::Extension for RoseGoldExtension {
         {
             path
         } else {
-            find_rg(worktree).ok_or_else(|| {
-                "RoseGold `rg` was not found. Set `lsp.rosegold-lsp.binary.path` to the compiler, set ROSEGOLD_RG, or build `target/debug/rg`. A `PATH` `rg` is often ripgrep and is used only when `rg version` prints RoseGold's `version :` line."
+            find_compiler(worktree).ok_or_else(|| {
+                "RoseGold was not found. Set `lsp.rosegold-lsp.binary.path` to the compiler, set ROSEGOLD_RG, build `target/debug/rosegold`, or install `rosegold` on PATH. A `PATH` `rg` is often ripgrep and is used only when `rg version` prints RoseGold's `version :` line."
                     .to_string()
             })?
         };
@@ -61,7 +61,7 @@ impl zed::Extension for RoseGoldExtension {
     }
 }
 
-fn find_rg(worktree: &zed::Worktree) -> Option<String> {
+fn find_compiler(worktree: &zed::Worktree) -> Option<String> {
     let env = worktree.shell_env();
     if let Some((_, value)) = env.iter().find(|(key, _)| key == "ROSEGOLD_RG") {
         if !value.is_empty() && is_rosegold(value) {
@@ -70,9 +70,10 @@ fn find_rg(worktree: &zed::Worktree) -> Option<String> {
     }
 
     let root = worktree.root_path();
+    // Prefer the worktree build over anything installed on PATH.
     let names: &[&str] = match zed::current_platform().0 {
-        Os::Windows => &["rg.exe", "rg"],
-        Os::Mac | Os::Linux => &["rg"],
+        Os::Windows => &["rosegold.exe", "rosegold", "rg.exe", "rg"],
+        Os::Mac | Os::Linux => &["rosegold", "rg"],
     };
     for rel in ["target/debug", "target/release"] {
         for name in names {
@@ -86,6 +87,10 @@ fn find_rg(worktree: &zed::Worktree) -> Option<String> {
         }
     }
 
+    // `rosegold` is unambiguous. `rg` on PATH is often ripgrep.
+    if let Some(path) = worktree.which("rosegold").filter(|path| is_rosegold(path)) {
+        return Some(path);
+    }
     worktree.which("rg").filter(|path| is_rosegold(path))
 }
 
