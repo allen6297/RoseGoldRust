@@ -200,7 +200,9 @@ fn collect_one(
 fn is_stdlib_import(name: &str) -> bool {
     name == "std"
         || name.starts_with("std.")
-        || rosegold_check::stdlib_children().iter().any(|child| *child == name)
+        || rosegold_check::stdlib_children()
+            .iter()
+            .any(|child| child == name)
 }
 
 fn virt_path(path: &Path, root: &Path) -> String {

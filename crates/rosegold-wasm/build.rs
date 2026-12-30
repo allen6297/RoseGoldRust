@@ -6,8 +6,7 @@ fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let builtin = manifest.join("../../builtin");
     let mut files = Vec::new();
-    collect_tree(&builtin.join("std"), "/builtin/std", &mut files);
-    collect_tree(&builtin.join("TerraLite"), "/builtin/TerraLite", &mut files);
+    collect_builtin_roots(&builtin, &mut files);
     files.sort_by(|a, b| a.0.cmp(&b.0));
     let mut out = String::from("pub static STDLIB: &[(&str, &str)] = &[\n");
     for (virt, abs) in &files {
@@ -21,6 +20,24 @@ fn main() {
     out.push_str("];\n");
     let dest = PathBuf::from(env::var("OUT_DIR").unwrap()).join("stdlib_embed.rs");
     fs::write(dest, out).expect("write stdlib_embed.rs");
+}
+
+fn collect_builtin_roots(builtin: &Path, out: &mut Vec<(String, PathBuf)>) {
+    println!("cargo:rerun-if-changed={}", builtin.display());
+    let Ok(rd) = fs::read_dir(builtin) else {
+        return;
+    };
+    for entry in rd.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || name == "godot" {
+            continue;
+        }
+        collect_tree(&path, &format!("/builtin/{name}"), out);
+    }
 }
 
 fn collect_tree(root: &Path, virt_prefix: &str, out: &mut Vec<(String, PathBuf)>) {

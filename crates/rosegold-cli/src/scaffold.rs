@@ -255,11 +255,7 @@ fn is_valid_name(name: &str) -> bool {
 }
 
 fn is_crate_stdlib(name: &str) -> bool {
-    matches!(
-        name,
-        "std" | "math" | "str" | "io" | "vec" | "time" | "path" | "parsing" | "regex"
-            | "url" | "http" | "log" | "html" | "collections" | "ui" | "audio"
-    ) || (name.len() > 4 && name.starts_with("std."))
+    rosegold_check::is_crate_stdlib_from(name, "")
 }
 
 fn bad(code: i32, message: impl Into<String>) -> ScaffoldResult {

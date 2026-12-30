@@ -145,6 +145,25 @@ def package(out_dir: Path, build: bool) -> Path:
     return zip_path
 
 
+def discovered_module_files(builtin: Path) -> list[Path]:
+    found: list[Path] = []
+    if not builtin.is_dir():
+        return found
+    roots = [builtin / "std"]
+    for child in sorted(builtin.iterdir()):
+        if child.is_dir() and child.name not in {"std", "godot"} and not child.name.startswith("."):
+            roots.append(child)
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for entry in sorted(root.iterdir()):
+            if entry.is_file() and entry.suffix == ".rg" and entry.stem != "lib":
+                found.append(entry)
+            elif entry.is_dir() and (entry / "lib.rg").is_file():
+                found.append(entry / "lib.rg")
+    return found
+
+
 def smoke(zip_path: Path) -> None:
     with zipfile.ZipFile(zip_path) as zf:
         names = set(zf.namelist())
@@ -154,6 +173,9 @@ def smoke(zip_path: Path) -> None:
             die(f"zip is missing {member}")
     if "addons/rosegold/plugin.cfg" not in names:
         die("Asset Library zip must contain addons/rosegold/plugin.cfg")
+    builtin = REPO_ROOT / "builtin"
+    if builtin.is_dir() and not discovered_module_files(builtin):
+        die("builtin tree has no discoverable modules")
     print(f"smoke ok {zip_path}")
 
 
