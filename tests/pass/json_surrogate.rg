@@ -1,4 +1,4 @@
-import json;
+import parsing.json;
 
 fn main(): Int {
     var face = try json.parse("\"\\uD83D\\uDE00\"");

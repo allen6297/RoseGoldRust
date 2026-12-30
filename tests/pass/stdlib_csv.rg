@@ -1,4 +1,4 @@
-import csv;
+import parsing.csv;
 
 fn main(): Int {
     var rows = try csv.parse("a,b\r\nc,d\r\n");

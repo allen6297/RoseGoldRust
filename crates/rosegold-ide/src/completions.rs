@@ -376,6 +376,16 @@ fn add_member(
                 ("write", "html.write(path, html) throws"),
             ],
         ),
+        "parsing" => add_rows(
+            out,
+            "module",
+            &[
+                ("json", "mod json"),
+                ("csv", "mod csv"),
+                ("toml", "mod toml"),
+                ("yaml", "mod yaml"),
+            ],
+        ),
         "json" => add_rows(
             out,
             "method",

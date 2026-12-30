@@ -19,13 +19,10 @@ const CHILDREN: &[&str] = &[
     "vec",
     "time",
     "path",
-    "json",
+    "parsing",
     "compress",
-    "toml",
-    "yaml",
     "regex",
     "html",
-    "csv",
     "url",
     "http",
     "log",
@@ -46,12 +43,23 @@ pub fn is_stdlib_child(name: &str) -> bool {
     CHILDREN.contains(&name)
 }
 
+fn stdlib_head(name: &str) -> &str {
+    let rest = name.strip_prefix("std.").unwrap_or(name);
+    rest.split('.').next().unwrap_or(rest)
+}
+
 pub fn is_crate_stdlib(name: &str) -> bool {
-    name == "std" || is_stdlib_child(name) || (name.len() > 4 && name.starts_with("std."))
+    name == "std"
+        || is_stdlib_child(name)
+        || (name.len() > 4 && name.starts_with("std."))
+        || is_stdlib_child(stdlib_head(name))
 }
 
 pub fn canonical_stdlib_name(name: &str) -> String {
-    if is_stdlib_child(name) {
+    if name == "std" || name.starts_with("std.") {
+        return name.to_string();
+    }
+    if is_stdlib_child(name) || is_stdlib_child(stdlib_head(name)) {
         format!("std.{name}")
     } else {
         name.to_string()
@@ -258,29 +266,59 @@ pub fn crate_dir(name: &str, from_file: &str) -> Option<PathBuf> {
     }
     let child = if name.len() > 4 && name.starts_with("std.") {
         &name[4..]
-    } else if is_stdlib_child(name) {
-        name
+    } else if is_stdlib_child(name) || is_stdlib_child(stdlib_head(name)) {
+        name.strip_prefix("std.").unwrap_or(name)
     } else {
         return None;
     };
+    let head = stdlib_head(child);
     // `ui` ships with this compiler. Prefer the bundled copy over a sibling tree.
-    if child == "ui" {
+    if head == "ui" {
         if let Some(dir) = bundled_ui_dir() {
             return Some(dir);
         }
     }
-    if child == "TerraLite" || child.starts_with("TerraLite.") {
+    if head == "TerraLite" || child.starts_with("TerraLite.") {
         return None;
     }
-    if child == "helpers" {
+    if head == "helpers" {
         if let Some(dir) = helpers_dir(&root) {
             return Some(dir);
         }
     }
-    if let Some(file) = terralite_api_file(&root, child) {
+    if let Some(file) = terralite_api_file(&root, head) {
+        return Some(file);
+    }
+    if let Some(file) = stdlib_file_crate(&root, head) {
         return Some(file);
     }
     Some(stdlib_child_dir(&root, child))
+}
+
+/// Single-file std crates that live next to `builtin/std/lib.rg`.
+fn stdlib_file_crate(root: &Path, child: &str) -> Option<PathBuf> {
+    if !is_stdlib_child(child) {
+        return None;
+    }
+    let file = root.join(format!("{child}.rg"));
+    if crate::vfs::is_file(&file) {
+        Some(file)
+    } else {
+        None
+    }
+}
+
+pub fn is_stdlib_file_crate_path(path: &Path, std_root: &Path) -> bool {
+    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    if !is_stdlib_child(stem) {
+        return false;
+    }
+    path.parent()
+        .map(|parent| weakly_canonical(parent) == weakly_canonical(std_root))
+        .unwrap_or(false)
+        && crate::vfs::is_file(path)
 }
 
 /// TerraLite APIs and helpers live in `builtin/TerraLite/`, next to `builtin/std`.
@@ -518,6 +556,12 @@ pub fn export_index(from_file: &str) -> ExportIndex {
                 }
                 continue;
             }
+            if let Some(file) = stdlib_file_crate(root, child) {
+                if let Ok(src) = crate::overlay::read_to_string(&file) {
+                    index_source(&src, child, &mut idx);
+                }
+                continue;
+            }
             index_dir(&root.join(child), child, &mut idx);
         }
     }
@@ -567,6 +611,9 @@ static PROJECT_INDEX: Mutex<Option<(String, ExportIndex)>> = Mutex::new(None);
 
 fn index_dir(dir: &Path, crate_name: &str, out: &mut ExportIndex) {
     for path in list_rg_files(dir) {
+        if crate_name == "std" && is_stdlib_file_crate_path(&path, dir) {
+            continue;
+        }
         if let Ok(src) = crate::overlay::read_to_string(&path) {
             index_source(&src, crate_name, out);
         }
@@ -662,6 +709,11 @@ pub fn files_for_crate(crate_name: &str, from_file: &str) -> Vec<PathBuf> {
         return files;
     }
     for file in list_rg_files(&dir) {
+        if (crate_name == "std" || crate_name.is_empty())
+            && is_stdlib_file_crate_path(&file, &dir)
+        {
+            continue;
+        }
         files.push(normalize_abs(&file));
     }
     files
@@ -769,6 +821,16 @@ pub fn crate_of(local: &str, program: &Program, from_file: &str) -> String {
     if !aliased.is_empty() && !files_for_crate(&aliased, from_file).is_empty() {
         return aliased;
     }
+    let from_crate = from_bind_crate(program, local);
+    let exported = from_bind_exported(program, local);
+    if !from_crate.is_empty() && !exported.is_empty() {
+        let nested = format!("{from_crate}.{exported}");
+        if !files_for_crate(&nested, from_file).is_empty()
+            || !files_for_crate(&from_crate, from_file).is_empty()
+        {
+            return nested;
+        }
+    }
     String::new()
 }
 
@@ -844,6 +906,13 @@ fn crate_name_from_std_rel(rel: &str) -> String {
         None => String::new(),
     };
     if parent.is_empty() || parent == "." {
+        let stem = Path::new(rel)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        if is_stdlib_child(stem) {
+            return format!("std.{stem}");
+        }
         return "std".to_string();
     }
     if parent == "TerraLite" {
@@ -1061,5 +1130,32 @@ fn main(): Int {
             .expect("std")
             .join("lib.rg")
             .is_file());
+    }
+
+    #[test]
+    fn parsing_loads_from_the_std_file_crate() {
+        let from = "/missing/other-tree/tests/pass/stdlib_json.rg";
+        let file = crate_dir("parsing", from).expect("parsing");
+        let bundled = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../builtin/std/parsing.rg");
+        assert!(same_file(&file, &bundled), "{}", file.display());
+        let nested = crate_dir("std.parsing.json", from).expect("std.parsing.json");
+        assert!(same_file(&nested, &bundled), "{}", nested.display());
+        assert_eq!(
+            crate_name_of_file(&bundled.display().to_string()),
+            "std.parsing"
+        );
+        let files = files_for_crate("std", from);
+        assert!(files.iter().any(|p| p.ends_with("lib.rg")));
+        assert!(!files.iter().any(|p| p.ends_with("parsing.rg")));
+        let diags = crate::check_source(
+            "import parsing;\nfn main(): Int {\n    var parsed = try parsing.json.parse(\"{\\\"n\\\":1}\");\n    checks.eq(parsed[\"n\"], 1);\n    return 0;\n}\n",
+            "parsing_json.rg",
+        );
+        let errors: Vec<_> = diags
+            .iter()
+            .filter(|d| d.severity == "error")
+            .map(|d| d.message.clone())
+            .collect();
+        assert!(errors.is_empty(), "{}", errors.join("\n"));
     }
 }

@@ -146,7 +146,7 @@ TerraLite does not ship its own std. `Session::load` uses the Rust tree.
 
 Language hosts: `checks` (`eq`, `neq`, `eq_string`, `that`, `truthy`), `process` (`argv`, `argc`, `env`, `has_env`), `__math`, `__str`, `__io`, `__uuid`, `__time`, `__path`, `__json`, `__regex`, `__ui`, `__audio`. Top-level `print`, `len`, `assert`, `argv`, and `argv_len` are the interpreter, not TerraLite.
 
-Std children: `std.math`, `std.str`, `std.io`, `std.vec`, `std.time`, `std.path`, `std.json`, `std.regex`, `std.ui`, `std.audio`, `std.collections`, `std.helpers`, `std.ModAPI`, `std.Blocks`, `std.Items`, `std.Entities`, `std.BlockEntities`, `std.GUIAPI`, `std.SettingsAPI`.
+Std children: `std.math`, `std.str`, `std.io`, `std.vec`, `std.time`, `std.path`, `std.parsing`, `std.regex`, `std.ui`, `std.audio`, `std.collections`, `std.helpers`, `std.ModAPI`, `std.Blocks`, `std.Items`, `std.Entities`, `std.BlockEntities`, `std.GUIAPI`, `std.SettingsAPI`.
 
 `std.helpers` is the small mod helper (`id`, `same_id`, `holding`, `block_at`, `air`, `replace_block`, `stack_at_least`). It calls `player.held`, `world.get_block`, `world.is_air`, `world.set_block`, and `player.count`, so it only works inside a hook. `rose-kit.rg` imports it.
 
@@ -169,7 +169,7 @@ Hook-probe scripts (keep-stone, log-*, red-wool, use-wand, etc.) live under Terr
 
 ## Language hosts and game modules
 
-The interpreter host modules are `checks`, `process`, `__math`, `__str`, `__io`, `__uuid`, `__time`, `__path`, `__json`, `__regex`, and `__ui`. Std children include `math`, `str`, `io`, `vec`, `time`, `path`, `json`, `regex`, `ui`, `collections`, and `helpers`.
+The interpreter host modules are `checks`, `process`, `__math`, `__str`, `__io`, `__uuid`, `__time`, `__path`, `__json`, `__regex`, and `__ui`. Std children include `math`, `str`, `io`, `vec`, `time`, `path`, `parsing`, `regex`, `ui`, `collections`, and `helpers`.
 
 The interpreter itself has no `hooks`, `events`, `world`, `player`, `item`, `block`, `recipe`, or `modapi` until TerraLite loads a mod. `import ModAPI` and `import helpers` resolve from this repository's `builtin/TerraLite`.
 

@@ -1,5 +1,5 @@
 # expect: invalid YAML
-import yaml;
+import parsing.yaml;
 
 fn main(): Int {
     try yaml.parse("a: [1, 2");

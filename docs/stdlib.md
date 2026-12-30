@@ -1,6 +1,6 @@
 # RoseGold standard library
 
-`builtin/std` is RoseGold source plus host modules. `import std` loads the root crate (`UUID`). Child crates load by short name (`import math`) or dotted name (`import std.math`). TerraLite APIs live under `builtin/TerraLite/` and import as `ConfigAPI`, `GUIAPI`, `helpers`, and the rest. New crates in this batch are `compress`, `toml`, and `yaml`.
+`builtin/std` is RoseGold source plus host modules. `import std` loads the root crate (`UUID`). Child crates load by short name (`import math`) or dotted name (`import std.math`). TerraLite APIs live under `builtin/TerraLite/` and import as `ConfigAPI`, `GUIAPI`, `helpers`, and the rest. `compress` is a child crate. JSON, CSV, TOML, and YAML live in `builtin/std/parsing.rg` as nested modules of `parsing`.
 
 RoseGold has no `Option` or `Result` types. Missing values use `null` or a caller-supplied fallback. `null` has type `Void`. Failures use `throws` / `try` / `do` / `catch`. Thrown values are strings.
 
@@ -308,12 +308,26 @@ fn main(): Int {
 | `filename(p)` | Last path component (`/` or `\`) |
 | `extension(p)` | Text after the last `.` in the filename. Leading-dot names have no extension |
 
+## `parsing`
+
+`import parsing` loads `builtin/std/parsing.rg`. Nested modules are `parsing.json`, `parsing.csv`, `parsing.toml`, and `parsing.yaml`. `import parsing.json` binds `json`. `import std` exposes the same modules as `std.parsing.json` and the rest.
+
+```rg
+import parsing;
+
+fn main(): Int {
+    var parsed = try parsing.json.parse("{\"n\":1}");
+    checks.eq(parsed["n"], 1);
+    return 0;
+}
+```
+
 ## `json`
 
 JSON `null` is not supported. `valid("null")` is false. `parse` throws `invalid JSON` or `json null is not supported`. `\u` escapes combine UTF-16 surrogate pairs, so `"\uD83D\uDE00"` parses as `😀`.
 
 ```rg
-import json;
+import parsing.json;
 
 fn main(): Int {
     var parsed = try json.parse("{\"n\":1}");
@@ -359,7 +373,7 @@ fn main(): Int {
 TOML 1.0 parse and stringify. The root value is a map, matching JSON objects. Datetimes become strings. `parse` throws `invalid TOML` on bad input. `stringify` expects a map and throws when a value cannot be written as TOML. Keys that are not bare (`A-Za-z0-9_-`) are quoted.
 
 ```rg
-import toml;
+import parsing.toml;
 
 fn main(): Int {
     var parsed = try toml.parse("n = 1\n");
@@ -379,7 +393,7 @@ fn main(): Int {
 A practical YAML subset: block and flow mappings and sequences, plain and quoted scalars, comments, and `|` / `>` multi-line strings. `null` / `~` parse as `null`. Anchors, aliases, tags, tabs used as indentation, and multiple documents are rejected. `parse` throws `invalid YAML` or a more specific unsupported-feature message.
 
 ```rg
-import yaml;
+import parsing.yaml;
 
 fn main(): Int {
     var parsed = try yaml.parse("n: 1\n");
@@ -399,7 +413,7 @@ fn main(): Int {
 CSV follows RFC 4180: comma-separated fields, optional quoting, doubled quotes, embedded commas and newlines, and CRLF records. The parser also accepts LF. The default delimiter is `,`. A custom delimiter must be one character and cannot be `"`, CR, or LF. `parse_maps` treats the first row as headers and returns one `Map` per later row. Missing fields become `""`. Duplicate headers throw. Writer output uses CRLF and quotes a field when it contains the delimiter, a quote, CR, or LF.
 
 ```rg
-import csv;
+import parsing.csv;
 
 fn main(): Int {
     var rows = try csv.parse("a,b\r\nc,d\r\n");

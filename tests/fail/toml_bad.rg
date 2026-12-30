@@ -1,5 +1,5 @@
 # expect: invalid TOML
-import toml;
+import parsing.toml;
 
 fn main(): Int {
     try toml.parse("a = ");

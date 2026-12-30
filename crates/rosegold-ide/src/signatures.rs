@@ -271,12 +271,37 @@ fn from_import(program: &Program, name: &str, path: &str) -> Option<Sig> {
     None
 }
 
+fn nested_mod_fn(program: &Program, crate_name: &str, name: &str) -> Option<Sig> {
+    let module = crate_name.rsplit('.').next().unwrap_or(crate_name);
+    if module == crate_name || module == "std" {
+        return None;
+    }
+    let found = find_mod(&program.mods, module)?;
+    let func = found.fns.iter().find(|f| f.name == name)?;
+    Some(from_fn(func, false))
+}
+
+fn find_mod<'a>(mods: &'a [ModDecl], name: &str) -> Option<&'a ModDecl> {
+    for m in mods {
+        if m.name == name {
+            return Some(m);
+        }
+        if let Some(found) = find_mod(&m.mods, name) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 fn from_crate(crate_name: &str, name: &str, path: &str) -> Option<Sig> {
     for file in files_for_crate(crate_name, path) {
         let Some(text) = crate::buffers::read_text(&file.display().to_string()) else {
             continue;
         };
         let program = parse_quiet(&text, &file.display().to_string());
+        if let Some(hit) = nested_mod_fn(&program, crate_name, name) {
+            return Some(hit);
+        }
         if let Some(hit) = find_fn(&program, name, false) {
             return Some(hit);
         }

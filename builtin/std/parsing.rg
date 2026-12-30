@@ -4,14 +4,13 @@
 /// Platform: native hosts and the browser
 /// Example: `try yaml.parse("n: 1\n")`
 mod yaml {
-
     /// Parse the YAML subset into maps, arrays, strings, numbers, bools, and null.
     /// Parameters:
     /// - `s`: YAML text.
     /// Returns: parsed value.
     /// Throws: `invalid YAML` or a more specific unsupported-feature message
     /// Platform: native hosts and the browser
-    fn parse(s: String) throws {
+    pub fn parse(s: String) throws {
         return try __yaml.parse(s);
     }
 
@@ -21,7 +20,7 @@ mod yaml {
     /// Returns: YAML text. Strings that would parse as another type, or that start with `!`, `&`, or `*`, are quoted.
     /// Throws: when a value cannot be written as YAML
     /// Platform: native hosts and the browser
-    fn stringify(v) throws: String {
+    pub fn stringify(v) throws: String {
         return try __yaml.stringify(v);
     }
 
@@ -31,10 +30,9 @@ mod yaml {
     /// Returns: Bool
     /// Throws: none
     /// Platform: native hosts and the browser
-    fn valid(s: String): Bool {
+    pub fn valid(s: String): Bool {
         return __yaml.valid(s);
     }
-
 }
 
 /// TOML 1.0 parse and stringify. The root value is a map. Datetimes become strings.
@@ -43,14 +41,13 @@ mod yaml {
 /// Platform: native hosts and the browser
 /// Example: `try toml.parse("n = 1\n")`
 mod toml {
-
     /// Parse TOML into maps, arrays, strings, numbers, and bools.
     /// Parameters:
     /// - `s`: TOML text.
     /// Returns: parsed map.
     /// Throws: `invalid TOML`
     /// Platform: native hosts and the browser
-    fn parse(s: String) throws {
+    pub fn parse(s: String) throws {
         return try __toml.parse(s);
     }
 
@@ -60,7 +57,7 @@ mod toml {
     /// Returns: TOML text.
     /// Throws: when a value cannot be written as TOML
     /// Platform: native hosts and the browser
-    fn stringify(v) throws: String {
+    pub fn stringify(v) throws: String {
         return try __toml.stringify(v);
     }
 
@@ -70,10 +67,9 @@ mod toml {
     /// Returns: Bool
     /// Throws: none
     /// Platform: native hosts and the browser
-    fn valid(s: String): Bool {
+    pub fn valid(s: String): Bool {
         return __toml.valid(s);
     }
-
 }
 
 /// JSON parse, stringify, and validation.
@@ -82,14 +78,13 @@ mod toml {
 /// Platform: native hosts and the browser
 /// Example: `try json.parse("{\"n\":1}")`
 mod json {
-
     /// Parse JSON into maps, arrays, strings, numbers, and bools.
     /// Parameters:
     /// - `s`: JSON text.
     /// Returns: parsed value.
     /// Throws: `invalid JSON` or `json null is not supported`
     /// Platform: native hosts and the browser
-    fn parse(s: String) throws {
+    pub fn parse(s: String) throws {
         return try __json.parse(s);
     }
 
@@ -99,7 +94,7 @@ mod json {
     /// Returns: String
     /// Throws: none
     /// Platform: native hosts and the browser
-    fn stringify(v): String {
+    pub fn stringify(v): String {
         return __json.stringify(v);
     }
 
@@ -109,7 +104,7 @@ mod json {
     /// Returns: Bool
     /// Throws: none
     /// Platform: native hosts and the browser
-    fn valid(s: String): Bool {
+    pub fn valid(s: String): Bool {
         return __json.valid(s);
     }
 }
@@ -120,7 +115,6 @@ mod json {
 /// Platform: native hosts and the browser
 /// Example: `try csv.parse("a,b\r\nc,d\r\n")`
 mod csv {
-
     import str;
 
     /// Internal helper: reject a delimiter that is not one allowed character.
@@ -129,7 +123,7 @@ mod csv {
     /// Returns: nothing
     /// Throws: `csv delimiter must be one character`
     /// Platform: native hosts and the browser
-    fn require_delim(delim: String) throws {
+    private fn require_delim(delim: String) throws {
         if (str.length(delim) != 1) {
             throw "csv delimiter must be one character";
         }
@@ -145,7 +139,7 @@ mod csv {
     /// Returns: Bool
     /// Throws: none
     /// Platform: native hosts and the browser
-    fn needs_quote(field: String, delim: String): Bool {
+    private fn needs_quote(field: String, delim: String): Bool {
         var i = 0;
         var n = str.length(field);
         while (i < n) {
@@ -164,7 +158,7 @@ mod csv {
     /// Returns: quoted field.
     /// Throws: none
     /// Platform: native hosts and the browser
-    fn quote_field(field: String): String {
+    private fn quote_field(field: String): String {
         return "\"" + str.replace(field, "\"", "\"\"") + "\"";
     }
 
@@ -175,7 +169,7 @@ mod csv {
     /// Returns: `Array[Array[String]]`. Empty input is `[]`.
     /// Throws: invalid quoting, unterminated quote, or a bad delimiter
     /// Platform: native hosts and the browser
-    fn parse(s: String, delim: String = ",") throws: Array[Array[String]] {
+    pub fn parse(s: String, delim: String = ",") throws: Array[Array[String]] {
         try require_delim(delim);
         var rows: Array[Array[String]] = [];
         var row: Array[String] = [];
@@ -246,7 +240,7 @@ mod csv {
     /// Returns: `Array[Map]` of string values. Missing fields become `""`.
     /// Throws: duplicate header, extra field, or parse errors
     /// Platform: native hosts and the browser
-    fn parse_maps(s: String, delim: String = ",") throws: Array[Map] {
+    pub fn parse_maps(s: String, delim: String = ",") throws: Array[Map] {
         var rows = try parse(s, delim);
         var out: Array[Map] = [];
         if (len(rows) == 0) {
@@ -292,7 +286,7 @@ mod csv {
     /// Returns: CSV text.
     /// Throws: bad delimiter
     /// Platform: native hosts and the browser
-    fn stringify(rows: Array[Array[String]], delim: String = ",") throws: String {
+    pub fn stringify(rows: Array[Array[String]], delim: String = ",") throws: String {
         try require_delim(delim);
         var out = "";
         var r = 0;
@@ -325,7 +319,7 @@ mod csv {
     /// Returns: CSV text.
     /// Throws: bad delimiter
     /// Platform: native hosts and the browser
-    fn stringify_maps(rows: Array[Map], headers: Array[String], delim: String = ",") throws: String {
+    pub fn stringify_maps(rows: Array[Map], headers: Array[String], delim: String = ",") throws: String {
         try require_delim(delim);
         var table: Array[Array[String]] = [];
         table.push(headers);
@@ -348,5 +342,4 @@ mod csv {
         }
         return try stringify(table, delim);
     }
-
 }
