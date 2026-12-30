@@ -25,7 +25,7 @@ path = "tree-sitter-rosegold"
 rev = "HEAD"
 ```
 
-Zed clones that revision when it installs the extension. After the grammar lands on `master`, pin `rev` to that commit.
+Zed clones that revision when it installs the extension. `extension.toml` pins `rev` to the commit that contains the grammar. After a later grammar change lands on `master`, update `rev` to that commit.
 
 ## Run buttons
 
