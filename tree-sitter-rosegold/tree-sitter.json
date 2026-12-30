@@ -1,0 +1,29 @@
+{
+  "grammars": [
+    {
+      "name": "rosegold",
+      "camelcase": "Rosegold",
+      "scope": "source.rosegold",
+      "path": ".",
+      "file-types": [
+        "rg"
+      ]
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "MIT",
+    "description": "Tree-sitter grammar for the RoseGold language",
+    "links": {
+      "repository": "https://github.com/allen6297/RoseGoldRust"
+    }
+  },
+  "bindings": {
+    "c": true,
+    "go": true,
+    "node": true,
+    "python": true,
+    "rust": true,
+    "swift": true
+  }
+}

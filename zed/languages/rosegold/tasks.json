@@ -1,0 +1,40 @@
+[
+  {
+    "label": "rg run $ZED_FILENAME",
+    "command": "rg",
+    "args": ["run", "$ZED_FILE"],
+    "tags": ["rg-main"],
+    "save": "current",
+    "cwd": "$ZED_DIRNAME"
+  },
+  {
+    "label": "rg run --fn $ZED_CUSTOM_rg_fn",
+    "command": "rg",
+    "args": ["run", "--fn", "$ZED_CUSTOM_rg_fn", "$ZED_FILE"],
+    "tags": ["rg-fn"],
+    "save": "current",
+    "cwd": "$ZED_DIRNAME"
+  },
+  {
+    "label": "rg test $ZED_FILENAME",
+    "command": "rg",
+    "args": ["test", "$ZED_FILE"],
+    "tags": ["rg-test"],
+    "save": "current",
+    "cwd": "$ZED_DIRNAME"
+  },
+  {
+    "label": "rg check $ZED_FILENAME",
+    "command": "rg",
+    "args": ["check", "$ZED_FILE"],
+    "save": "current",
+    "cwd": "$ZED_DIRNAME"
+  },
+  {
+    "label": "rg fmt $ZED_FILENAME",
+    "command": "rg",
+    "args": ["fmt", "--write", "$ZED_FILE"],
+    "save": "current",
+    "cwd": "$ZED_DIRNAME"
+  }
+]

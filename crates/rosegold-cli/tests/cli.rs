@@ -105,7 +105,8 @@ fn new_check_run_test_fmt() {
     let (code, stdout, stderr) = rg(&dir, &["help"]);
     assert_eq!(code, 0, "{stderr}");
     for word in [
-        "check", "run", "repl", "test", "fmt", "new", "ide", "web", "--native", "--stdin", "--fn",
+        "check", "run", "repl", "test", "fmt", "new", "ide", "lsp", "web", "--native", "--stdin",
+        "--fn",
     ] {
         assert!(stdout.contains(word), "{stdout}");
     }
@@ -173,6 +174,35 @@ fn project_test_profile_entry() {
     assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
     assert!(stdout.contains("ok profile_case"), "{stdout}");
     assert!(stdout.contains("tests passed"), "{stdout}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn lsp_initialize_round_trip() {
+    let dir = temp("rg-lsp");
+    let exe = env!("CARGO_BIN_EXE_rg");
+    let mut child = Command::new(exe)
+        .arg("lsp")
+        .current_dir(&dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn rg lsp");
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}"#;
+        write!(stdin, "Content-Length: {}\r\n\r\n{}", body.len(), body).unwrap();
+        let exit = r#"{"jsonrpc":"2.0","method":"exit"}"#;
+        write!(stdin, "Content-Length: {}\r\n\r\n{}", exit.len(), exit).unwrap();
+    }
+    let out = child.wait_with_output().expect("wait rg lsp");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("hoverProvider"),
+        "stdout={stdout} stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 
