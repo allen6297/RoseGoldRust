@@ -50,6 +50,10 @@
         "title": "RoseGold: Run File"
       },
       {
+        "command": "rosegold.runFunction",
+        "title": "RoseGold: Run Function"
+      },
+      {
         "command": "rosegold.runProject",
         "title": "RoseGold: Run Project"
       },

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use rosegold_check::{check_owned, check_source};
 use rosegold_eval::{
     dump_ir, emit_llvm, godot_project_dir, install_godot_host, launch_godot_project, link_godot,
-    link_native, open_godot, run_file, Outcome,
+    link_native, open_godot, run_file, run_file_fn, Outcome,
 };
 use rosegold_syntax::Diagnostic;
 
@@ -74,7 +74,9 @@ pub fn execute(args: &[String], cwd: &Path, stdin: &str) -> i32 {
         return 0;
     }
     eprintln!("Unknown command: {cmd}");
-    eprintln!("Commands: check, run, repl, test, fmt, new, ide, ir, llvm, godot, web, version, help");
+    eprintln!(
+        "Commands: check, run, repl, test, fmt, new, ide, ir, llvm, godot, web, version, help"
+    );
     2
 }
 
@@ -554,10 +556,40 @@ fn fmt_file(file: &Path, opts: &Options, write: bool, check_only: bool) -> i32 {
 }
 
 fn run_program(args: &[String], cwd: &Path) -> i32 {
-    let path = if args.is_empty() {
+    let mut fn_name = String::new();
+    let mut rest = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--fn" {
+            if i + 1 >= args.len() || args[i + 1].starts_with('-') {
+                eprintln!("Usage: run [--fn name] [file] [args...]");
+                return 2;
+            }
+            if !fn_name.is_empty() {
+                eprintln!("Usage: run [--fn name] [file] [args...]");
+                return 2;
+            }
+            fn_name = args[i + 1].clone();
+            i += 2;
+            continue;
+        }
+        if let Some(name) = arg.strip_prefix("--fn=") {
+            if name.is_empty() || !fn_name.is_empty() {
+                eprintln!("Usage: run [--fn name] [file] [args...]");
+                return 2;
+            }
+            fn_name = name.to_string();
+            i += 1;
+            continue;
+        }
+        rest.push(args[i].clone());
+        i += 1;
+    }
+    let path = if rest.is_empty() {
         ""
     } else {
-        args[0].as_str()
+        rest[0].as_str()
     };
     let file = match resolve_entry(path, cwd) {
         Err(err) => {
@@ -566,20 +598,24 @@ fn run_program(args: &[String], cwd: &Path) -> i32 {
         }
         Ok(Some(file)) => file,
         Ok(None) => {
-            eprintln!("Usage: run [file] [args...]");
+            eprintln!("Usage: run [--fn name] [file] [args...]");
             return 2;
         }
     };
-    let argv = if !args.is_empty() && is_project_name(&args[0]) {
+    let argv = if !rest.is_empty() && is_project_name(&rest[0]) {
         let mut argv = vec![file.display().to_string()];
-        argv.extend(args.iter().skip(1).cloned());
+        argv.extend(rest.iter().skip(1).cloned());
         argv
-    } else if args.is_empty() {
+    } else if rest.is_empty() {
         vec![file.display().to_string()]
     } else {
-        args.to_vec()
+        rest
     };
-    let result = run_file(&file, &argv);
+    let result = if fn_name.is_empty() {
+        run_file(&file, &argv)
+    } else {
+        run_file_fn(&file, &argv, &fn_name)
+    };
     print_run(&result);
     exit_of(&result)
 }
@@ -877,7 +913,8 @@ fn print_help() {
     println!("Commands:");
     print_aliases("help");
     print_aliases("run");
-    println!("      run [file] [args...]");
+    println!("      run [--fn name] [file] [args...]");
+    println!("      run --fn name   call one zero-argument function instead of main");
     println!("  repl");
     println!("      repl    interactive session; :help lists meta-commands");
     print_aliases("check");

@@ -12,6 +12,7 @@ use crate::hover;
 use crate::inlays::{self, Kind as InlayKind};
 use crate::pos;
 use crate::rename;
+use crate::runnables;
 use crate::signatures;
 use crate::tests;
 use crate::usages;
@@ -72,6 +73,7 @@ pub fn handle(line: &str) -> String {
         "format" => format_req(id, &req),
         "inlays" => inlays_req(id, &req),
         "tests" => tests_req(id, &req),
+        "runnables" => runnables_req(id, &req),
         "code_actions" => code_actions_req(id, &req),
         _ => fail(id, "unknown method"),
     };
@@ -257,6 +259,36 @@ fn tests_req(id: i64, req: &HashMap<String, Val>) -> String {
         sb.push_str(&func.line.to_string());
         sb.push_str(",\"col\":");
         sb.push_str(&pos::utf16_col(&source, func.line, func.col).to_string());
+        sb.push('}');
+    }
+    sb.push(']');
+    ok(id, &sb)
+}
+
+fn runnables_req(id: i64, req: &HashMap<String, Val>) -> String {
+    let source = str_field(req, "source");
+    let found = runnables::in_file(&source, &str_field(req, "path"));
+    let mut sb = String::new();
+    sb.push_str("\"runnables\":[");
+    for (i, func) in found.iter().enumerate() {
+        if i > 0 {
+            sb.push(',');
+        }
+        sb.push_str("{\"name\":\"");
+        sb.push_str(&esc(&func.name));
+        sb.push_str("\",\"kind\":\"");
+        sb.push_str(&esc(&func.kind));
+        sb.push_str("\",\"line\":");
+        sb.push_str(&func.line.to_string());
+        sb.push_str(",\"col\":");
+        sb.push_str(&pos::utf16_col(&source, func.line, func.col).to_string());
+        sb.push_str(",\"runnable\":");
+        sb.push_str(if func.runnable { "true" } else { "false" });
+        if !func.reason.is_empty() {
+            sb.push_str(",\"reason\":\"");
+            sb.push_str(&esc(&func.reason));
+            sb.push('"');
+        }
         sb.push('}');
     }
     sb.push(']');

@@ -63,10 +63,11 @@ function activate(ctx) {
     vscode.languages.registerCodeLensProvider(selector, { provideCodeLenses }),
     vscode.languages.registerInlayHintsProvider(selector, { provideInlayHints }),
     vscode.commands.registerCommand("rosegold.restart", restart),
-    vscode.commands.registerCommand("rosegold.runFile", () => runCli("run")),
+    vscode.commands.registerCommand("rosegold.runFile", (file) => runCli("run", file)),
+    vscode.commands.registerCommand("rosegold.runFunction", runFunction),
     vscode.commands.registerCommand("rosegold.runProject", runProject),
     vscode.commands.registerCommand("rosegold.testFile", runTest),
-    vscode.commands.registerCommand("rosegold.checkFile", () => runCli("check")),
+    vscode.commands.registerCommand("rosegold.checkFile", (file) => runCli("check", file)),
     vscode.commands.registerCommand("rosegold.webFile", runWeb)
   );
 
@@ -779,32 +780,67 @@ async function provideCodeLenses(doc) {
   }
   const lenses = [];
   const project = projectFor(doc.uri.fsPath);
-  if (project && pathEquals(doc.uri.fsPath, project.entryPath)) {
+  let runnables = [];
+  try {
+    const msg = await request({
+      method: "runnables",
+      path: filePath(doc),
+      source: doc.getText(),
+      files: openSources(),
+    });
+    runnables = msg.runnables || [];
+  } catch (err) {
+    log(String(err.message || err));
     const at = findMain(doc.getText());
     if (at) {
       lenses.push(
         new vscode.CodeLens(at.range, {
           title: "$(play) Run",
-          command: "rosegold.runProject",
-          arguments: [project.file],
-          tooltip: "Run the project entry",
+          command: project && pathEquals(doc.uri.fsPath, project.entryPath) ? "rosegold.runProject" : "rosegold.runFile",
+          arguments: project && pathEquals(doc.uri.fsPath, project.entryPath) ? [project.file] : [doc.uri.fsPath],
+          tooltip: "Run main",
         })
       );
     }
   }
-  let msg;
+  for (const func of runnables) {
+    if (!func.runnable) {
+      continue;
+    }
+    if (func.kind === "main") {
+      const useProject = project && pathEquals(doc.uri.fsPath, project.entryPath);
+      lenses.push(
+        new vscode.CodeLens(testRange(doc, func), {
+          title: "$(play) Run",
+          command: useProject ? "rosegold.runProject" : "rosegold.runFile",
+          arguments: useProject ? [project.file] : [doc.uri.fsPath],
+          tooltip: useProject ? "Run the project entry" : "Run main",
+        })
+      );
+      continue;
+    }
+    lenses.push(
+      new vscode.CodeLens(testRange(doc, func), {
+        title: "$(play) Run",
+        command: "rosegold.runFunction",
+        arguments: [doc.uri.fsPath, func.name],
+        tooltip: "Run " + func.name,
+      })
+    );
+  }
+  let tests = [];
   try {
-    msg = await request({
+    const msg = await request({
       method: "tests",
       path: filePath(doc),
       source: doc.getText(),
       files: openSources(),
     });
+    tests = msg.tests || [];
   } catch (err) {
     log(String(err.message || err));
-    return lenses;
   }
-  for (const func of msg.tests || []) {
+  for (const func of tests) {
     lenses.push(
       new vscode.CodeLens(testRange(doc, func), {
         title: "$(play) Test",
@@ -823,7 +859,8 @@ function testRange(doc, func) {
     return new vscode.Range(0, 0, 0, 0);
   }
   const text = doc.lineAt(line).text;
-  const name = String(func.name || "");
+  const raw = String(func.name || "");
+  const name = raw.includes(".") ? raw.slice(raw.lastIndexOf(".") + 1) : raw;
   let col = name ? text.indexOf(name) : -1;
   if (col < 0) {
     col = Math.max(0, (func.col || 1) - 1);
@@ -935,6 +972,28 @@ function positionAt(text, index) {
   return new vscode.Position(line, col);
 }
 
+async function saveRoseDocs() {
+  for (const doc of vscode.workspace.textDocuments) {
+    if (!isRose(doc) || !doc.isDirty) {
+      continue;
+    }
+    const saved = await doc.save();
+    if (!saved) {
+      vscode.window.showErrorMessage("Save the RoseGold file before running it");
+      return false;
+    }
+  }
+  return true;
+}
+
+function runCwd(file) {
+  const found = projectFor(file);
+  if (found) {
+    return path.dirname(found.file);
+  }
+  return path.dirname(file);
+}
+
 async function runProject(projectFile) {
   if (typeof projectFile !== "string" || !projectFile) {
     const doc = activeRose();
@@ -948,25 +1007,115 @@ async function runProject(projectFile) {
     }
     projectFile = found.file;
   }
+  if (!(await saveRoseDocs())) {
+    return;
+  }
   await spawnRg(["run", projectFile], path.dirname(projectFile));
 }
 
 async function runTest(file) {
+  if (!(await saveRoseDocs())) {
+    return;
+  }
   if (typeof file === "string" && file) {
-    await spawnRg(["test", file], path.dirname(file));
+    await spawnRg(["test", file], runCwd(file));
     return;
   }
   await runCli("test");
 }
 
-async function runCli(command) {
-  const doc = activeRose();
-  if (!doc) {
+async function runCli(command, file) {
+  let target = typeof file === "string" && file ? file : "";
+  let doc = vscode.window.activeTextEditor && vscode.window.activeTextEditor.document;
+  if (!target) {
+    doc = activeRose();
+    if (!doc) {
+      return;
+    }
+    target = doc.uri.fsPath;
+  }
+  if (!(await saveRoseDocs())) {
     return;
   }
-  const folder = vscode.workspace.getWorkspaceFolder(doc.uri);
-  const cwd = folder ? folder.uri.fsPath : path.dirname(doc.uri.fsPath);
-  await spawnRg([command, doc.uri.fsPath], cwd);
+  if (command === "run") {
+    try {
+      const source =
+        doc && isRose(doc) && doc.uri.scheme === "file" && doc.uri.fsPath === target
+          ? doc.getText()
+          : fs.readFileSync(target, "utf8");
+      const msg = await request({
+        method: "runnables",
+        path: target,
+        source,
+        files: openSources(),
+      });
+      const items = msg.runnables || [];
+      const hasMain = items.some((item) => item.kind === "main");
+      if (!hasMain) {
+        const runnable = items.filter((item) => item.runnable);
+        if (runnable.length) {
+          vscode.window.showInformationMessage("This file has no main. Use Run on a function, or RoseGold: Run Function.");
+        } else {
+          vscode.window.showInformationMessage("This file has no main function to run");
+        }
+        return;
+      }
+    } catch (err) {
+      log(String(err.message || err));
+    }
+  }
+  await spawnRg([command, target], runCwd(target));
+}
+
+async function runFunction(file, name) {
+  const doc = typeof file === "string" && file ? null : activeRose();
+  const target = typeof file === "string" && file ? file : doc && doc.uri.fsPath;
+  if (!target) {
+    return;
+  }
+  if (!(await saveRoseDocs())) {
+    return;
+  }
+  let chosen = typeof name === "string" ? name : "";
+  if (!chosen) {
+    const editor = vscode.window.activeTextEditor;
+    const current = editor && editor.document.uri.fsPath === target ? editor.document : null;
+    let runnables = [];
+    try {
+      const msg = await request({
+        method: "runnables",
+        path: target,
+        source: current ? current.getText() : fs.readFileSync(target, "utf8"),
+        files: openSources(),
+      });
+      runnables = (msg.runnables || []).filter((item) => item.runnable && item.kind !== "main");
+    } catch (err) {
+      vscode.window.showErrorMessage(String(err.message || err));
+      return;
+    }
+    if (!runnables.length) {
+      vscode.window.showInformationMessage("No zero-argument functions to run in this file");
+      return;
+    }
+    if (current) {
+      const line = current.lineAt(editor.selection.active.line).lineNumber + 1;
+      const at = runnables.find((item) => item.line === line);
+      if (at) {
+        chosen = at.name;
+      }
+    }
+    if (!chosen) {
+      const pick = await vscode.window.showQuickPick(
+        runnables.map((item) => ({ label: item.name, description: item.kind })),
+        { placeHolder: "Run a RoseGold function" }
+      );
+      if (!pick) {
+        return;
+      }
+      chosen = pick.label;
+    }
+  }
+  await spawnRg(["run", "--fn", chosen, target], runCwd(target));
 }
 
 async function runWeb() {
@@ -974,10 +1123,11 @@ async function runWeb() {
   if (!doc) {
     return;
   }
-  const folder = vscode.workspace.getWorkspaceFolder(doc.uri);
-  const cwd = folder ? folder.uri.fsPath : path.dirname(doc.uri.fsPath);
+  if (!(await saveRoseDocs())) {
+    return;
+  }
   const out = doc.uri.fsPath.replace(/\.rg$/i, ".html");
-  await spawnRg(["web", doc.uri.fsPath, "-o", out], cwd);
+  await spawnRg(["web", doc.uri.fsPath, "-o", out], runCwd(doc.uri.fsPath));
 }
 
 async function spawnRg(args, cwd) {

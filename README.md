@@ -211,7 +211,7 @@ Scaffold a project with `rg new mygame` (`project.json`, `main.rg`, `tests.rg`).
 ## CLI
 
 ```text
-rg run [file] [args...]
+rg run [--fn name] [file] [args...]
 rg repl
 rg check [--json] [--stdin] [file|dir]
 rg test [--native] [file|dir]
@@ -228,7 +228,7 @@ rg version
 
 Most commands accept a one-letter alias (`r`, `-r`, `--r` for `run`). `rg llvm` also accepts `--link`, `--test`, and `--godot`. `rg godot --run` starts Godot after the build.
 
-`rg run` typechecks and executes a file, or the `project.json` entry when the file is omitted. Extra arguments are available through `argv` / `argv_len`. `rg test --native` runs through LLVM when the file lowers fully, and falls back to the interpreter otherwise. `rg fmt` prints formatted source. `--write` updates a file or every `.rg` file in a directory.
+`rg run` typechecks and executes a file, or the `project.json` entry when the file is omitted. Extra arguments are available through `argv` / `argv_len`. `--fn name` calls one zero-argument function instead of `main`. `rg test --native` runs through LLVM when the file lowers fully, and falls back to the interpreter otherwise. `rg fmt` prints formatted source. `--write` updates a file or every `.rg` file in a directory.
 
 `rg repl` starts an interactive session. Bindings, functions, types, and imports persist across entries. Bare expressions print their value. Unclosed `()`, `[]`, or `{}` continues onto the next line. Meta-commands are `:help`, `:reset`, `:type <expr>`, `:quit`, and `:exit`.
 
@@ -250,7 +250,7 @@ rg fmt --check godot/demo
 
 ## Editor
 
-The VS Code / Cursor extension in [`vscode/`](vscode/) provides highlighting and snippets for `.rg` files. Diagnostics, completion, hover, go to definition, references, rename, signature help, format, and quick fixes talk to `rg ide`. Commands: **RoseGold: Run File**, **RoseGold: Run Project**, **RoseGold: Test File**, **RoseGold: Check File**, **RoseGold: Web File**, **RoseGold: Restart Language Service**. Point **RoseGold: Rg** (`rosegold.rg`) at the `rg` executable. An empty setting uses `target/debug/rg` or `target/release/rg` in the workspace, then the same folders next to the extension, then `rg` on `PATH`. See [`vscode/README.md`](vscode/README.md).
+The VS Code / Cursor extension in [`vscode/`](vscode/) provides highlighting and snippets for `.rg` files. Diagnostics, completion, hover, go to definition, references, rename, signature help, format, and quick fixes talk to `rg ide`. Commands: **RoseGold: Run File**, **RoseGold: Run Function**, **RoseGold: Run Project**, **RoseGold: Test File**, **RoseGold: Check File**, **RoseGold: Web File**, **RoseGold: Restart Language Service**. Code lenses run `main` and zero-argument functions. Point **RoseGold: Rg** (`rosegold.rg`) at the `rg` executable. An empty setting uses `target/debug/rg` or `target/release/rg` in the workspace, then the same folders next to the extension, then `rg` on `PATH`. See [`vscode/README.md`](vscode/README.md).
 
 ## Workspace
 

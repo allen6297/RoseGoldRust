@@ -93,10 +93,7 @@ fn new_check_run_test_fmt() {
     let (code, stdout, stderr) = rg(&dir, &["version"]);
     assert_eq!(code, 0, "{stderr}");
     assert!(stdout.contains("version"), "{stdout}");
-    assert!(
-        stdout.contains(env!("CARGO_PKG_VERSION")),
-        "{stdout}"
-    );
+    assert!(stdout.contains(env!("CARGO_PKG_VERSION")), "{stdout}");
 
     let (code, stdout, stderr) = rg(&dir, &["new", "module", "greet"]);
     assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
@@ -107,7 +104,9 @@ fn new_check_run_test_fmt() {
 
     let (code, stdout, stderr) = rg(&dir, &["help"]);
     assert_eq!(code, 0, "{stderr}");
-    for word in ["check", "run", "repl", "test", "fmt", "new", "ide", "web", "--native", "--stdin"] {
+    for word in [
+        "check", "run", "repl", "test", "fmt", "new", "ide", "web", "--native", "--stdin", "--fn",
+    ] {
         assert!(stdout.contains(word), "{stdout}");
     }
 
@@ -246,12 +245,7 @@ fn web_bundle_writes_html() {
     let out = dir.join("hello.html");
     let (code, stdout, stderr) = rg(
         &root,
-        &[
-            "web",
-            "examples/web/hello.rg",
-            "-o",
-            out.to_str().unwrap(),
-        ],
+        &["web", "examples/web/hello.rg", "-o", out.to_str().unwrap()],
     );
     assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
     let html = fs::read_to_string(&out).unwrap();
@@ -283,12 +277,7 @@ fn web_bundle_escapes_script_breakout() {
     let out = dir.join("breakout.html");
     let (code, stdout, stderr) = rg(
         &root,
-        &[
-            "web",
-            source.to_str().unwrap(),
-            "-o",
-            out.to_str().unwrap(),
-        ],
+        &["web", source.to_str().unwrap(), "-o", out.to_str().unwrap()],
     );
     assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
     let html = fs::read_to_string(&out).unwrap();
@@ -300,6 +289,95 @@ fn web_bundle_escapes_script_breakout() {
         html.contains("\\u003c/script\\u003e"),
         "bundle did not escape '<' in program source"
     );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn run_fn_calls_zero_arg_function() {
+    let dir = temp("rg-run-fn");
+    fs::write(
+        dir.join("funcs.rg"),
+        "fn greet(): Int {\n    print(\"hi\");\n    return 4;\n}\nfn add(a: Int, b: Int): Int {\n    return a + b;\n}\nfn main(): Int {\n    print(\"main\");\n    return 0;\n}\n",
+    )
+    .unwrap();
+    let (code, stdout, stderr) = rg(&dir, &["run", "--fn", "greet", "funcs.rg"]);
+    assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+    assert_eq!(stdout.replace("\r\n", "\n"), "hi\n4\n");
+
+    let (code, stdout, stderr) = rg(&dir, &["run", "funcs.rg", "--fn", "greet"]);
+    assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+    assert_eq!(stdout.replace("\r\n", "\n"), "hi\n4\n");
+
+    let (code, stdout, stderr) = rg(&dir, &["run", "--fn", "add", "funcs.rg"]);
+    assert_ne!(code, 0, "stdout={stdout} stderr={stderr}");
+    assert!(
+        stderr.contains("takes 2 argument(s)"),
+        "stdout={stdout} stderr={stderr}"
+    );
+
+    let (code, stdout, stderr) = rg(&dir, &["run", "funcs.rg"]);
+    assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+    assert_eq!(stdout.replace("\r\n", "\n"), "main\n");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn run_fn_works_with_project_entry_and_imports() {
+    let dir = temp("rg-run-fn-project");
+    fs::write(
+        dir.join("project.json"),
+        "{\n  \"project\": {\n    \"name\": \"fn\",\n    \"entry\": \"main.rg\"\n  },\n  \"modules\": {\n    \"util\": \"util\"\n  }\n}\n",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.join("util")).unwrap();
+    fs::write(
+        dir.join("util").join("lib.rg"),
+        "fn ping(): Int {\n    print(\"pong\");\n    return 0;\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.rg"),
+        "import util;\nfn shout(): Int {\n    print(util.ping());\n    return 0;\n}\nfn main(): Int {\n    return shout();\n}\n",
+    )
+    .unwrap();
+    let (code, stdout, stderr) = rg(&dir, &["run", "--fn", "shout"]);
+    assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+    assert!(stdout.replace("\r\n", "\n").contains("pong"), "{stdout}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ide_lists_runnables() {
+    let dir = temp("rg-ide-runnables");
+    let exe = env!("CARGO_BIN_EXE_rg");
+    let mut child = Command::new(exe)
+        .arg("ide")
+        .current_dir(&dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn rg ide");
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        write!(
+            stdin,
+            "{{\"id\":1,\"method\":\"runnables\",\"path\":\"t.rg\",\"source\":\"fn greet(): Int {{\\n    return 1;\\n}}\\nfn add(a: Int): Int {{\\n    return a;\\n}}\\nfn main(): Int {{\\n    return 0;\\n}}\\n\"}}\n"
+        )
+        .unwrap();
+    }
+    let out = child.wait_with_output().expect("wait rg ide");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout={stdout} stderr={stderr}"
+    );
+    assert!(stdout.contains("\"name\":\"greet\""), "{stdout}");
+    assert!(stdout.contains("\"kind\":\"main\""), "{stdout}");
+    assert!(stdout.contains("\"runnable\":false"), "{stdout}");
+    assert!(stdout.contains("takes 1 argument(s)"), "{stdout}");
     let _ = fs::remove_dir_all(&dir);
 }
 
