@@ -135,6 +135,8 @@ The checker knows `Int`, `Float`, `String`, `Bool`, `Void`, `Ptr`, `Array[T]`, `
 
 `std.ui` opens a Win32 window on Windows, an X11 window on Linux when `DISPLAY` is set (including XWayland), and an AppKit window on macOS. Hidden windows work on those hosts. A visible `ui.open` throws `cannot create window` when no desktop is available, or when `RG_UI_HEADLESS=1`.
 
+The desktop editor in [`editor/`](editor/) is a RoseGold program on `std.ui`. Run `rg run editor/main.rg` or see [`editor/README.md`](editor/README.md).
+
 `std.audio` plays WAV files and generated tones. Linux loads ALSA with `dlopen`, Windows uses WASAPI, macOS uses Core Audio, and `rg web` uses the Web Audio API. `audio.backend()` reports `alsa`, `wasapi`, `coreaudio`, `webaudio`, or `none`. When no device is available, or `RG_AUDIO_HEADLESS=1`, calls stay silent and do not crash.
 
 ## HTML, CSS, and the web
@@ -247,6 +249,8 @@ rg fmt --check builtin
 rg fmt --check tests/pass
 rg fmt --check examples
 rg fmt --check godot/demo
+rg fmt --check editor
+rg test editor
 ```
 
 ## Editor
@@ -271,6 +275,7 @@ The Zed extension in [`zed/`](zed/) highlights `.rg` files with the tree-sitter 
 | `native/` | C runtime and vendored Lua 5.4.7 linked by `rg llvm --link` / `--run` |
 | `godot/` | Godot 4 GDExtension host, `godot/addons/rosegold` editor addon, and `godot/demo` project |
 | `examples/` | In-repo samples (`project.json`, `hello.rg`, `examples/ffi`) |
+| `editor/` | Desktop editor written in RoseGold on `std.ui` |
 | `tests/pass`, `tests/fail` | In-repo conformance suite (`cargo test --workspace`, `rg test tests`) |
 | `vscode/` | VS Code / Cursor extension |
 | `zed/` | Zed extension |

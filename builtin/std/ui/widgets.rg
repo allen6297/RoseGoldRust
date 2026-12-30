@@ -2748,6 +2748,9 @@ class TextField impl Widget {
             changed.emit();
             return true;
         }
+        if (code == 9) {
+            return false;
+        }
         return true;
     }
 

@@ -1731,6 +1731,8 @@ fn is_host_call(module: &str, name: &str) -> bool {
                 | "write_bytes"
                 | "read_line"
                 | "read_stdin"
+                | "root"
+                | "set_root"
         ),
         "__json" => matches!(name, "parse" | "valid" | "stringify"),
         "__audio" => matches!(

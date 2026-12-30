@@ -2218,8 +2218,14 @@ impl<'a> TypeChecker<'a> {
                     self.check_arity(&label, 1, n, line, col);
                     self.require_try(true, name, line, col);
                 }
-                "read_line" | "read_stdin" => {
+                "read_line" | "read_stdin" | "root" => {
                     self.check_arity(&label, 0, n, line, col);
+                    if name != "root" {
+                        self.require_try(true, name, line, col);
+                    }
+                }
+                "set_root" => {
+                    self.check_arity(&label, 1, n, line, col);
                     self.require_try(true, name, line, col);
                 }
                 "exists" | "remove" => self.check_arity(&label, 1, n, line, col),
@@ -5036,7 +5042,7 @@ fn host_return(module: &str, name: &str) -> String {
         },
         "__io" => match name {
             "exists" | "remove" => "Bool".into(),
-            "read_text" | "read_stdin" => "String".into(),
+            "read_text" | "read_stdin" | "root" => "String".into(),
             "read_line" => String::new(),
             "read_lines" | "list_dir" => "Array[String]".into(),
             "read_bytes" => "Array[Int]".into(),

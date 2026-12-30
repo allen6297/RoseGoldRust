@@ -86,6 +86,7 @@ static void rg_throw_str(const char *msg) {
 
 static int rg_canonicalize_path(const char *in, char *out, size_t n);
 static char *rg_norm_abs(const char *in);
+static int rg_path_is_abs_raw(const char *s);
 
 static void rg_strip_win_prefix(char *path) {
     if (path == NULL) {
@@ -156,30 +157,92 @@ static int rg_path_exists_or_link(const char *path) {
 #endif
 }
 
+static char g_sandbox_root[RG_PATH_MAX];
+static int g_sandbox_ready;
+
 static char *rg_sandbox_root(void) {
-    static char root[RG_PATH_MAX];
-    static int ready;
+    char *root = g_sandbox_root;
+    int ready = g_sandbox_ready;
     if (!ready) {
         char cwd[RG_PATH_MAX];
         if (rg_cwd(cwd, (int) sizeof(cwd)) == NULL) {
             rg_die("cannot read working directory");
         }
         rg_slash(cwd);
-        if (!rg_canonicalize_path(cwd, root, sizeof(root))) {
+        if (!rg_canonicalize_path(cwd, root, RG_PATH_MAX)) {
             memcpy(root, cwd, strlen(cwd) + 1);
         }
         rg_slash(root);
         {
             char *normed = rg_norm_abs(root);
-            if (strlen(normed) >= sizeof(root)) {
+            if (strlen(normed) >= RG_PATH_MAX) {
                 rg_die("path too long");
             }
             memcpy(root, normed, strlen(normed) + 1);
             free(normed);
         }
-        ready = 1;
+        g_sandbox_ready = 1;
     }
-    return root;
+    return g_sandbox_root;
+}
+
+static int rg_io_set_root(const char *raw) {
+    char joined[RG_PATH_MAX];
+    char resolved[RG_PATH_MAX];
+    const char *base;
+    if (raw == NULL || raw[0] == '\0') {
+        rg_throw_str("io.set_root invalid path");
+        return 0;
+    }
+    if (rg_path_is_abs_raw(raw)) {
+        if (strlen(raw) >= sizeof(joined)) {
+            rg_throw_str("io.set_root invalid path");
+            return 0;
+        }
+        memcpy(joined, raw, strlen(raw) + 1);
+        rg_slash(joined);
+    } else {
+        base = rg_sandbox_root();
+        if (strlen(base) + 1 + strlen(raw) >= sizeof(joined)) {
+            rg_throw_str("io.set_root invalid path");
+            return 0;
+        }
+        memcpy(joined, base, strlen(base));
+        joined[strlen(base)] = '/';
+        memcpy(joined + strlen(base) + 1, raw, strlen(raw) + 1);
+        rg_slash(joined);
+    }
+    if (!rg_canonicalize_path(joined, resolved, sizeof(resolved))) {
+        char msg[RG_PATH_MAX + 40];
+        snprintf(msg, sizeof(msg), "io.set_root cannot open '%s'", raw);
+        rg_throw_str(msg);
+        return 0;
+    }
+    rg_slash(resolved);
+#if defined(_WIN32)
+    {
+        DWORD attr = GetFileAttributesA(resolved);
+        if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+            char msg[RG_PATH_MAX + 48];
+            snprintf(msg, sizeof(msg), "io.set_root '%s' is not a directory", raw);
+            rg_throw_str(msg);
+            return 0;
+        }
+    }
+#else
+    {
+        struct stat st;
+        if (stat(resolved, &st) != 0 || !S_ISDIR(st.st_mode)) {
+            char msg[RG_PATH_MAX + 48];
+            snprintf(msg, sizeof(msg), "io.set_root '%s' is not a directory", raw);
+            rg_throw_str(msg);
+            return 0;
+        }
+    }
+#endif
+    memcpy(g_sandbox_root, resolved, strlen(resolved) + 1);
+    g_sandbox_ready = 1;
+    return 1;
 }
 
 static int rg_path_is_abs_raw(const char *s) {
@@ -1122,6 +1185,26 @@ static void rg_io_call(RGValue *dest, const char *name, RGValue *args, int32_t a
         }
         rg_set_string(dest, rg_buf_take(&buf));
         free(buf.s);
+        return;
+    }
+    if (strcmp(name, "root") == 0) {
+        if (argc != 0) {
+            rg_fail("io.root takes 0 arguments");
+            return;
+        }
+        rg_set_string(dest, rg_sandbox_root());
+        return;
+    }
+    if (strcmp(name, "set_root") == 0) {
+        if (argc != 1) {
+            rg_fail("io.set_root takes 1 argument");
+            return;
+        }
+        if (!rg_io_set_root(rg_arg_str(args, 0, argc, "__io.set_root"))) {
+            rg_set_void(dest);
+            return;
+        }
+        rg_set_void(dest);
         return;
     }
     if (strcmp(name, "read_stdin") == 0) {

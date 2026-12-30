@@ -204,9 +204,9 @@ static int32_t rg_cocoa_special(unsigned short key, NSEvent *event, int32_t *cod
         if (ch >= 'a' && ch <= 'z') {
             ch = (unichar)(ch - 'a' + 'A');
         }
-        if (ch == 'A' || ch == 'C' || ch == 'X' || ch == 'V') {
+        if (ch >= 'A' && ch <= 'Z') {
             *code = (int32_t)ch;
-            *text = "ctrl";
+            *text = shift ? "ctrl+shift" : "ctrl";
             return 1;
         }
     }

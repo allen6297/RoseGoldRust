@@ -753,8 +753,8 @@ static LRESULT CALLBACK rg_ui_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM
                     rg_ui_feed_key(win, vk, mod);
                     return 0;
                 }
-                if (ctrl && (vk == 'A' || vk == 'C' || vk == 'X' || vk == 'V')) {
-                    rg_ui_feed_key(win, vk, "ctrl");
+                if (ctrl && vk >= 'A' && vk <= 'Z') {
+                    rg_ui_feed_key(win, vk, shift ? "ctrl+shift" : "ctrl");
                     return 0;
                 }
             }
@@ -1758,14 +1758,12 @@ static void rg_ui_pump(void) {
                 rg_ui_feed_key(win, 35, mod);
             } else if (keysym == 0xffff) {
                 rg_ui_feed_key(win, 46, mod);
-            } else if (ctrl && (keysym == 'a' || keysym == 'A')) {
-                rg_ui_feed_key(win, 65, "ctrl");
-            } else if (ctrl && (keysym == 'c' || keysym == 'C')) {
-                rg_ui_feed_key(win, 67, "ctrl");
-            } else if (ctrl && (keysym == 'x' || keysym == 'X')) {
-                rg_ui_feed_key(win, 88, "ctrl");
-            } else if (ctrl && (keysym == 'v' || keysym == 'V')) {
-                rg_ui_feed_key(win, 86, "ctrl");
+            } else if (ctrl && ((keysym >= 'a' && keysym <= 'z') || (keysym >= 'A' && keysym <= 'Z'))) {
+                int32_t letter = (int32_t) keysym;
+                if (letter >= 'a' && letter <= 'z') {
+                    letter = letter - 'a' + 'A';
+                }
+                rg_ui_feed_key(win, letter, shift ? "ctrl+shift" : "ctrl");
             } else if (n > 0) {
                 buf[n] = 0;
                 rg_ui_feed_key(win, (unsigned char) buf[0], buf);
