@@ -634,7 +634,7 @@ fn main(): Int {
 
 WAV support is PCM format 1, 8-bit unsigned or 16-bit signed, mono or stereo. Other formats throw `invalid WAV`. Paths that leave the working directory throw `path outside sandbox`.
 
-When no audio device is available, or `RG_AUDIO_HEADLESS=1`, `backend()` is `none`. Load, tone, play, stop, volume, and wait still succeed. Playback is silent and voices finish on the same clock, so CI and headless runs do not need sound hardware.
+When no audio device is available, or `RG_AUDIO_HEADLESS=1`, `backend()` is `none`. Load, tone, play, stop, volume, and wait still succeed. Playback is silent and voices finish on the same clock, so CI and headless runs do not need sound hardware. If a device opens and then stops consuming audio, voices still finish on that clock and `wait` returns.
 
 ## `ui`
 
