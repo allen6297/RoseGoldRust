@@ -2883,14 +2883,16 @@ impl Parser {
             alias: String::new(),
             is_from: false,
             span: token.span,
+            colon: false,
+            more: Vec::new(),
         };
         if self.match_tok(Tok::From) {
             decl.is_from = true;
             decl.path
                 .push(self.expect(Tok::Identifier, "expected module name")?.text);
-            while self.match_tok(Tok::Dot) {
+            while self.match_path_sep(&mut decl.colon) {
                 decl.path.push(
-                    self.expect(Tok::Identifier, "expected module name after '.'")?
+                    self.expect(Tok::Identifier, "expected module name after path separator")?
                         .text,
                 );
             }
@@ -2906,17 +2908,50 @@ impl Parser {
         self.expect(Tok::Import, "expected 'import'")?;
         decl.path
             .push(self.expect(Tok::Identifier, "expected module name")?.text);
-        while self.match_tok(Tok::Dot) {
+        while self.match_path_sep(&mut decl.colon) {
             decl.path.push(
-                self.expect(Tok::Identifier, "expected module name after '.'")?
+                self.expect(Tok::Identifier, "expected module name after path separator")?
                     .text,
             );
         }
         if self.match_tok(Tok::As) {
             decl.alias = self.expect(Tok::Identifier, "expected alias")?.text;
         }
+        while self.match_tok(Tok::Comma) {
+            let mut path = vec![self.expect(Tok::Identifier, "expected module name")?.text];
+            while self.match_path_sep(&mut decl.colon) {
+                path.push(
+                    self.expect(Tok::Identifier, "expected module name after path separator")?
+                        .text,
+                );
+            }
+            let mut alias = String::new();
+            if self.match_tok(Tok::As) {
+                alias = self.expect(Tok::Identifier, "expected alias")?.text;
+            }
+            decl.more.push(crate::ast::ImportItem { path, alias });
+        }
         self.expect_repl_semi("expected ';' after import")?;
         Ok(decl)
+    }
+
+    fn match_path_sep(&mut self, colon: &mut bool) -> bool {
+        if self.match_tok(Tok::Dot) {
+            return true;
+        }
+        if self.check(Tok::Colon) && self.check_ahead_second(Tok::Colon) {
+            self.advance();
+            self.advance();
+            *colon = true;
+            return true;
+        }
+        false
+    }
+
+    fn check_ahead_second(&self, kind: Tok) -> bool {
+        let first = self.next_significant(self.i);
+        let second = self.next_significant(first + 1);
+        second < self.tokens.len() && self.tokens[second].kind == kind
     }
 
     fn parse_decl(&mut self, in_mod: bool) -> Result<(Decl, Vec<String>), ParseError> {
@@ -3009,6 +3044,9 @@ impl Parser {
             }
             self.reject_class_mods(is_abstract, is_final, "mod");
             self.reject_protected(is_protected, "mod");
+            if !in_mod && self.file_mod_ahead() {
+                return Ok((Decl::FileMod(self.parse_file_mod()?), Vec::new()));
+            }
             let mut nested = self.parse_mod()?;
             nested.is_pub = is_pub;
             return Ok((Decl::Mod(nested), Vec::new()));
@@ -3157,6 +3195,43 @@ impl Parser {
         if attrs.is_onready {
             self.error_note("@onready applies to a class var");
         }
+    }
+
+    fn file_mod_ahead(&self) -> bool {
+        let mut j = self.next_significant(self.i);
+        if j >= self.tokens.len() || self.tokens[j].kind != Tok::Module {
+            return false;
+        }
+        j = self.next_significant(j + 1);
+        if j >= self.tokens.len() || self.tokens[j].kind != Tok::Identifier {
+            return false;
+        }
+        j = self.next_significant(j + 1);
+        if j >= self.tokens.len() {
+            return false;
+        }
+        if self.tokens[j].kind == Tok::Semi {
+            return true;
+        }
+        self.tokens[j].kind == Tok::Colon
+    }
+
+    fn parse_file_mod(&mut self) -> Result<crate::ast::FileModDecl, ParseError> {
+        let mod_tok = self.expect(Tok::Module, "expected 'mod'")?;
+        let mut path = vec![self.expect(Tok::Identifier, "expected module name")?.text];
+        let mut colon = false;
+        while self.match_path_sep(&mut colon) {
+            path.push(
+                self.expect(Tok::Identifier, "expected module name after path separator")?
+                    .text,
+            );
+        }
+        self.expect_repl_semi("expected ';' after module declaration")?;
+        Ok(crate::ast::FileModDecl {
+            path,
+            colon,
+            span: mod_tok.span,
+        })
     }
 
     fn parse_mod(&mut self) -> Result<ModDecl, ParseError> {

@@ -1040,6 +1040,7 @@ impl Checker {
             self.register_type_signals(&st.name, &st.signals, &self.file.clone());
         }
         let file = self.file.clone();
+        self.check_file_mod(&file);
         self.ingest_classes(None, &self.program.classes.clone(), false, "", &file);
         self.ingest_traits(&self.program.traits.clone(), &file);
         self.ingest_enums(None, &self.program.enums.clone(), false, "", &file, true);
@@ -1811,7 +1812,9 @@ impl Checker {
 
     fn load_imports(&self, imports: &[ImportDecl], from_file: &str, owner: Option<&ModRc>) {
         for im in imports {
-            self.eval_import(im, from_file, owner);
+            for item in im.items() {
+                self.eval_import(&item, from_file, owner);
+            }
         }
     }
 
@@ -1923,6 +1926,47 @@ impl Checker {
             self.ingest_consts(&p.consts, at_file);
             self.ingest_nested_mods(m, &p.mods, mod_name, at_file);
             self.load_imports(&p.imports, at_file, Some(m));
+        }
+    }
+
+    fn check_loaded_file_mod(&self, program: &rosegold_syntax::Program, file: &str) {
+        let Some(decl) = &program.file_mod else {
+            return;
+        };
+        self.check_file_mod_decl(decl, file);
+    }
+
+    fn check_file_mod(&self, file: &str) {
+        let Some(decl) = self.program.file_mod.clone() else {
+            return;
+        };
+        self.check_file_mod_decl(&decl, file);
+    }
+
+    fn check_file_mod_decl(&self, decl: &rosegold_syntax::FileModDecl, file: &str) {
+        let Some(declared) = decl.path.last() else {
+            return;
+        };
+        let path = Path::new(file);
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        let expected = if stem == "lib" {
+            path.parent()
+                .and_then(|p| p.file_name())
+                .and_then(|s| s.to_str())
+                .unwrap_or(stem)
+        } else {
+            stem
+        };
+        if !expected.is_empty() && declared != expected {
+            self.load_fail(
+                file,
+                &format!("module declaration '{declared}' does not match file module '{expected}'"),
+                decl.span.line,
+                decl.span.col,
+            );
         }
     }
 
@@ -2056,7 +2100,21 @@ impl Checker {
         }
         for base in &bases {
             let before = out.len();
-            add_dir(&base.join(&stem), &mut out, &mut seen);
+            let file_mod = base.join(format!("{stem}.rg"));
+            let dir_mod = base.join(&stem);
+            if crate::vfs::is_file(&file_mod) && crate::vfs::is_dir(&dir_mod) {
+                self.load_fail(
+                    from_file,
+                    &format!("module '{stem}' is both a file and a folder"),
+                    1,
+                    1,
+                );
+            }
+            if crate::vfs::is_file(&file_mod) {
+                add(&file_mod, &mut out, &mut seen);
+            } else {
+                add_dir(&dir_mod, &mut out, &mut seen);
+            }
             if dotted != stem {
                 add_dir(&base.join(&dotted), &mut out, &mut seen);
             }
@@ -2192,7 +2250,7 @@ impl Checker {
         if files.is_empty() {
             self.load_fail(
                 from_file,
-                &format!("module '{name}' not found (tried {name}/ or mod {name})"),
+                &format!("module '{name}' not found (tried {name}.rg, {name}/, or mod {name})"),
                 line,
                 col,
             );
@@ -2213,6 +2271,7 @@ impl Checker {
             for d in crate::expand::expand(&mut kept, path) {
                 self.record_diag(&d.kind, &d.file, d.line, d.col, &d.message);
             }
+            self.check_loaded_file_mod(&kept, path);
             self.ingest_module(&kept, &name, &m, path, publish_global);
         }
         self.loading.borrow_mut().pop();

@@ -141,6 +141,7 @@ impl Printer {
         self.emit_items(
             &p.items,
             &p.imports,
+            p.file_mod.as_ref(),
             &p.fns,
             &p.structs,
             &p.classes,
@@ -162,6 +163,7 @@ impl Printer {
         &mut self,
         order: &[OrderedItem],
         imports: &[ImportDecl],
+        file_mod: Option<&crate::ast::FileModDecl>,
         fns: &[FnDecl],
         structs: &[StructDecl],
         classes: &[ClassDecl],
@@ -193,6 +195,11 @@ impl Printer {
                 ItemKind::Import => {
                     if let Some(im) = imports.get(it.index) {
                         self.import_decl(im);
+                    }
+                }
+                ItemKind::FileMod => {
+                    if let Some(decl) = file_mod {
+                        self.file_mod_decl(decl);
                     }
                 }
                 ItemKind::Fn => {
@@ -314,6 +321,7 @@ impl Printer {
         self.emit_items(
             &m.items,
             &m.imports,
+            None,
             &m.fns,
             &m.structs,
             &m.classes,
@@ -333,6 +341,30 @@ impl Printer {
         self.writeln("}");
     }
 
+    fn path_sep(colon: bool) -> &'static str {
+        if colon {
+            "::"
+        } else {
+            "."
+        }
+    }
+
+    fn write_path(&mut self, path: &[String], colon: bool) {
+        for (i, part) in path.iter().enumerate() {
+            if i > 0 {
+                self.write(Self::path_sep(colon));
+            }
+            self.write(part);
+        }
+    }
+
+    fn file_mod_decl(&mut self, decl: &crate::ast::FileModDecl) {
+        self.pad();
+        self.write("mod ");
+        self.write_path(&decl.path, decl.colon);
+        self.write(";\n");
+    }
+
     fn import_decl(&mut self, im: &ImportDecl) {
         self.pad();
         if im.is_from {
@@ -343,12 +375,7 @@ impl Printer {
                     self.write(head);
                 }
             } else {
-                for (i, part) in module.iter().enumerate() {
-                    if i > 0 {
-                        self.write(".");
-                    }
-                    self.write(part);
-                }
+                self.write_path(module, im.colon);
             }
             self.write(" import ");
             let item = im.imported_name();
@@ -361,16 +388,19 @@ impl Printer {
             }
         } else {
             self.write("import ");
-            for (i, part) in im.path.iter().enumerate() {
-                if i > 0 {
-                    self.write(".");
-                }
-                self.write(part);
-            }
+            self.write_path(&im.path, im.colon);
         }
         if !im.alias.is_empty() {
             self.write(" as ");
             self.write(&im.alias);
+        }
+        for extra in &im.more {
+            self.write(", ");
+            self.write_path(&extra.path, im.colon);
+            if !extra.alias.is_empty() {
+                self.write(" as ");
+                self.write(&extra.alias);
+            }
         }
         self.write(";\n");
     }

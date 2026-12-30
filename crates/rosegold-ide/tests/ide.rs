@@ -1008,6 +1008,21 @@ fn main(): Int {
 }
 
 #[test]
+fn std_children_after_import_std_colon() {
+    let labels = labels(
+        "\
+import std::|
+fn main(): Int {
+    return 0;
+}
+",
+    );
+    assert!(has(&labels, "ui"), "{labels:?}");
+    assert!(has(&labels, "math"), "{labels:?}");
+    assert!(!has(&labels, "fn"));
+}
+
+#[test]
 fn names_after_from_import() {
     let labels = labels_at(
         "\

@@ -20,6 +20,7 @@ impl Vis {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ItemKind {
     Import,
+    FileMod,
     Fn,
     Struct,
     Class,
@@ -464,10 +465,27 @@ pub struct MacroDecl {
 }
 
 #[derive(Clone, Debug)]
+pub struct ImportItem {
+    pub path: Vec<String>,
+    pub alias: String,
+}
+
+#[derive(Clone, Debug)]
 pub struct ImportDecl {
     pub path: Vec<String>,
     pub alias: String,
     pub is_from: bool,
+    pub span: Span,
+    /// True when this statement used `::` rather than `.` between path segments.
+    pub colon: bool,
+    /// Additional modules from the same `import a, b` statement.
+    pub more: Vec<ImportItem>,
+}
+
+#[derive(Clone, Debug)]
+pub struct FileModDecl {
+    pub path: Vec<String>,
+    pub colon: bool,
     pub span: Span,
 }
 
@@ -503,6 +521,29 @@ impl ImportDecl {
             return self.imported_name().to_string();
         }
         self.path.last().cloned().unwrap_or_default()
+    }
+
+    /// This import plus any comma-separated modules from the same statement.
+    pub fn items(&self) -> Vec<ImportDecl> {
+        let mut out = vec![ImportDecl {
+            path: self.path.clone(),
+            alias: self.alias.clone(),
+            is_from: self.is_from,
+            span: self.span,
+            colon: self.colon,
+            more: Vec::new(),
+        }];
+        for extra in &self.more {
+            out.push(ImportDecl {
+                path: extra.path.clone(),
+                alias: extra.alias.clone(),
+                is_from: false,
+                span: self.span,
+                colon: self.colon,
+                more: Vec::new(),
+            });
+        }
+        out
     }
 }
 
@@ -548,6 +589,7 @@ impl Default for Span {
 #[derive(Clone, Debug)]
 pub enum Decl {
     Import(ImportDecl),
+    FileMod(FileModDecl),
     Fn(FnDecl),
     Struct(StructDecl),
     Class(ClassDecl),
@@ -565,6 +607,7 @@ pub enum Decl {
 #[derive(Clone, Debug, Default)]
 pub struct Program {
     pub singletons: Vec<String>,
+    pub file_mod: Option<FileModDecl>,
     pub imports: Vec<ImportDecl>,
     pub fns: Vec<FnDecl>,
     pub structs: Vec<StructDecl>,
@@ -600,6 +643,10 @@ impl Program {
                     self.imports.len() - 1,
                     leading,
                 );
+            }
+            Decl::FileMod(d) => {
+                self.file_mod = Some(d);
+                note(&mut self.items, ItemKind::FileMod, 0, leading);
             }
             Decl::Fn(d) => {
                 self.fns.push(d);
@@ -715,6 +762,7 @@ impl ModDecl {
                     leading,
                 );
             }
+            Decl::FileMod(_) => {}
             Decl::Fn(d) => {
                 self.fns.push(d);
                 note(&mut self.items, ItemKind::Fn, self.fns.len() - 1, leading);

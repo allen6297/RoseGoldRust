@@ -958,15 +958,22 @@ fn after_colon_type(prefix: &str) -> bool {
 fn member_recv(prefix: &str) -> String {
     let chars: Vec<char> = prefix.chars().collect();
     let i = skip_ident(&chars);
-    if i == 0 || chars[i - 1] != '.' {
+    if i == 0 || !path_sep_before(&chars, i) {
         return String::new();
     }
-    let end = i - 1;
+    let end = if chars[i - 1] == ':' { i - 2 } else { i - 1 };
     let mut start = end;
     while start > 0 && idents::ident_char(chars[start - 1]) {
         start -= 1;
     }
     chars[start..end].iter().collect()
+}
+
+fn path_sep_before(chars: &[char], i: usize) -> bool {
+    if i >= 1 && chars[i - 1] == '.' {
+        return true;
+    }
+    i >= 2 && chars[i - 1] == ':' && chars[i - 2] == ':'
 }
 
 fn skip_ident(chars: &[char]) -> usize {

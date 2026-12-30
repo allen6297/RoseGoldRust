@@ -64,6 +64,7 @@ module.exports = grammar({
         $.enum_declaration,
         $.impl_declaration,
         $.mod_declaration,
+        $.file_mod_declaration,
         $.const_declaration,
         $.signal_declaration,
         $.macro_declaration,
@@ -167,6 +168,7 @@ module.exports = grammar({
         "import",
         $.module_path,
         optional(seq("as", $.identifier)),
+        repeat(seq(",", $.module_path, optional(seq("as", $.identifier)))),
         ";",
       ),
 
@@ -180,7 +182,8 @@ module.exports = grammar({
         ";",
       ),
 
-    module_path: ($) => seq($.identifier, repeat(seq(".", $.identifier))),
+    module_path: ($) =>
+      seq($.identifier, repeat(seq(choice(".", "::"), $.identifier))),
 
     function_declaration: ($) =>
       seq(
@@ -396,6 +399,8 @@ module.exports = grammar({
         repeat($._item),
         "}",
       ),
+
+    file_mod_declaration: ($) => seq("mod", $.module_path, ";"),
 
     const_declaration: ($) =>
       seq(
