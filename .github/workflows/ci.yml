@@ -207,6 +207,20 @@ jobs:
           has_entry "$HOST"
           has_entry "$HOST.check"
 
+      - name: tree-sitter and Zed extension
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install -g tree-sitter-cli@0.24.7
+          (
+            cd tree-sitter-rosegold
+            tree-sitter test
+            python3 scripts/parse_rg.py
+          )
+          rustup target add wasm32-wasip2
+          cargo build --manifest-path zed/Cargo.toml --target wasm32-wasip2 --release
+
       - name: web bundle
         shell: bash
         run: |

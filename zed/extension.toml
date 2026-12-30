@@ -1,0 +1,16 @@
+id = "rosegold"
+name = "RoseGold"
+version = "0.1.0"
+schema_version = 1
+authors = ["RoseGold"]
+description = "RoseGold language support for .rg files."
+repository = "https://github.com/allen6297/RoseGoldRust"
+
+[grammars.rosegold]
+repository = "https://github.com/allen6297/RoseGoldRust"
+path = "tree-sitter-rosegold"
+rev = "de05c2fcedcd1a1b25894be2266a7989b041c30f"
+
+[language_servers.rosegold-lsp]
+name = "RoseGold"
+languages = ["RoseGold"]

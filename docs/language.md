@@ -920,6 +920,7 @@ rg fmt [--write|-w] [--check] [--compact] [--no-comments] [file|dir]
 rg new [dir]
 rg new module <name>
 rg ide
+rg lsp
 rg ir [file]
 rg llvm --run [file] [args...]
 rg godot [file] [-o out]
@@ -968,6 +969,10 @@ Builds the Godot 4 GDExtension host (`godot/src/rosegold_language.c`) and lowers
 ### `rg ide`
 
 Line-delimited JSON language service on stdin. Methods: `ping`, `check`, `hover`, `complete`, `goto`, `signature`, `usages`, `rename`, `format`, `inlays`, `tests`, `runnables`, `code_actions`. Editor offsets, columns, and ranges are UTF-16 code units. Requests may include unsaved open buffers; check, hover, usages, rename, and from-import completion read those buffers. Completions include the current `builtin/std` crates (`html`, `io` filesystem and byte APIs, and the rest) and TerraLite crates from `builtin/TerraLite`. Format uses the same `rosegold-syntax` formatter as `rg fmt`. `runnables` lists `main` and the other functions in the file, including nested `mod` functions, and marks which ones can run with no required arguments. The VS Code / Cursor extension in `vscode/` talks to `rg ide` and starts `rg run` or `rg run --fn`.
+
+### `rg lsp`
+
+Language Server Protocol on stdin/stdout. This is a thin adapter over the same services as `rg ide`: diagnostics, hover with `///` docs, go to definition, completion, document symbols, formatting, signature help, references, rename, code actions, and inlay hints. The Zed extension in `zed/` starts `rg lsp`.
 
 ### `rg ir`
 

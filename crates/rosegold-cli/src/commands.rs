@@ -57,6 +57,12 @@ pub fn execute(args: &[String], cwd: &Path, stdin: &str) -> i32 {
         rosegold_ide::serve(&mut input, &mut output);
         return 0;
     }
+    if cmd == "lsp" {
+        let stdin = std::io::stdin();
+        let mut stdout = std::io::stdout();
+        rosegold_ide::serve_lsp(stdin.lock(), &mut stdout);
+        return 0;
+    }
     if is_command(cmd, "ir") {
         return ir_program(rest, cwd);
     }
@@ -75,7 +81,7 @@ pub fn execute(args: &[String], cwd: &Path, stdin: &str) -> i32 {
     }
     eprintln!("Unknown command: {cmd}");
     eprintln!(
-        "Commands: check, run, repl, test, fmt, new, ide, ir, llvm, godot, web, version, help"
+        "Commands: check, run, repl, test, fmt, new, ide, lsp, ir, llvm, godot, web, version, help"
     );
     2
 }
@@ -929,6 +935,8 @@ fn print_help() {
     println!("      new module <name>");
     println!("  ide");
     println!("      ide    JSON language service on stdin (one request per line)");
+    println!("  lsp");
+    println!("      lsp    Language Server Protocol on stdin/stdout");
     print_aliases("ir");
     println!("      ir [file]");
     print_aliases("llvm");

@@ -1,0 +1,16 @@
+{
+  "name": "tree-sitter-rosegold",
+  "version": "0.1.0",
+  "description": "Tree-sitter grammar for the RoseGold language",
+  "main": "bindings/node",
+  "keywords": [
+    "tree-sitter",
+    "rosegold",
+    "parser"
+  ],
+  "license": "MIT",
+  "scripts": {
+    "generate": "tree-sitter generate",
+    "test": "tree-sitter test"
+  }
+}

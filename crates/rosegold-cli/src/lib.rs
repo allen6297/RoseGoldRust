@@ -18,6 +18,12 @@ pub fn run(args: &[String]) -> i32 {
         rosegold_ide::serve(stdin.lock(), &mut stdout);
         return 0;
     }
+    if args.first().map(String::as_str) == Some("lsp") {
+        let stdin = std::io::stdin();
+        let mut stdout = std::io::stdout();
+        rosegold_ide::serve_lsp(stdin.lock(), &mut stdout);
+        return 0;
+    }
     if matches!(
         args.first().map(String::as_str),
         Some("repl") | Some("--repl")

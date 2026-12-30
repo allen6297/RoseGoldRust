@@ -1,6 +1,7 @@
 # Rust
 /target/
 **/*.rs.bk
+/zed/target/
 
 # LLVM link cache
 .rosegold/

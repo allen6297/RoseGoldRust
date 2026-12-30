@@ -1,0 +1,260 @@
+===
+hello
+===
+
+fn main(): Int {
+    print("hello");
+    return 0;
+}
+
+---
+
+(source_file
+  (function_declaration
+    name: (identifier)
+    (parameters)
+    (type
+      (identifier))
+    (block
+      (expression_statement
+        (postfix_expression
+          (primary_expression
+            (identifier))
+          (call_suffix
+            (arguments
+              (postfix_expression
+                (primary_expression
+                  (string)))))))
+      (return_statement
+        (postfix_expression
+          (primary_expression
+            (integer)))))))
+
+===
+comments_docs
+===
+
+/// Adds two integers.
+fn add(a: Int, b: Int): Int {
+    return a + b;
+}
+
+---
+
+(source_file
+  (doc_comment)
+  (function_declaration
+    name: (identifier)
+    (parameters
+      (parameter
+        name: (identifier)
+        (type
+          (identifier)))
+      (parameter
+        name: (identifier)
+        (type
+          (identifier))))
+    (type
+      (identifier))
+    (block
+      (return_statement
+        (binary_expression
+          (postfix_expression
+            (primary_expression
+              (identifier)))
+          (postfix_expression
+            (primary_expression
+              (identifier))))))))
+
+===
+data_enum_trait
+===
+
+trait Named {
+    fn label(self): String;
+}
+
+data Point {
+    x: Int;
+    y: Int;
+}
+
+enum Maybe[T] {
+    None,
+    Some(T)
+}
+
+---
+
+(source_file
+  (trait_declaration
+    name: (identifier)
+    (trait_method
+      name: (identifier)
+      (parameters
+        (parameter
+          name: (identifier)))
+      (type
+        (identifier))))
+  (data_declaration
+    name: (identifier)
+    (struct_body
+      (struct_field
+        name: (identifier)
+        (type
+          (identifier)))
+      (struct_field
+        name: (identifier)
+        (type
+          (identifier)))))
+  (enum_declaration
+    name: (identifier)
+    (type_parameters
+      (type_parameter
+        (identifier)))
+    (enum_variant
+      name: (identifier))
+    (enum_variant
+      name: (identifier)
+      (type
+        (identifier)))))
+
+===
+imports_mod
+===
+
+import std.math as m;
+from vec import Vec2;
+
+mod util {
+    pub fn answer(): Int {
+        return 42;
+    }
+}
+
+---
+
+(source_file
+  (import_declaration
+    (module_path
+      (identifier)
+      (identifier))
+    (identifier))
+  (from_import_declaration
+    (module_path
+      (identifier))
+    (identifier))
+  (mod_declaration
+    name: (identifier)
+    (function_declaration
+      (visibility)
+      name: (identifier)
+      (parameters)
+      (type
+        (identifier))
+      (block
+        (return_statement
+          (postfix_expression
+            (primary_expression
+              (integer))))))))
+
+===
+attrs_strings
+===
+
+@test
+fn escapes() {
+    var s = "hi\n\x41//not-a-comment";
+    print(f"{s}");
+}
+
+---
+
+(source_file
+  (function_declaration
+    (attribute
+      (identifier))
+    name: (identifier)
+    (parameters)
+    (block
+      (var_declaration
+        name: (identifier)
+        (postfix_expression
+          (primary_expression
+            (string))))
+      (expression_statement
+        (postfix_expression
+          (primary_expression
+            (identifier))
+          (call_suffix
+            (arguments
+              (postfix_expression
+                (primary_expression
+                  (f_string
+                    (interpolation
+                      (postfix_expression
+                        (primary_expression
+                          (identifier))))))))))))))
+
+===
+class_generic
+===
+
+class Slot[T] {
+    var value: T;
+}
+
+fn main(): Int {
+    var c = Slot[String] { value: "ok" };
+    print(c.value);
+    return 0;
+}
+
+---
+
+(source_file
+  (class_declaration
+    name: (identifier)
+    (type_parameters
+      (type_parameter
+        (identifier)))
+    (class_body
+      (class_field
+        name: (identifier)
+        (type
+          (identifier)))))
+  (function_declaration
+    name: (identifier)
+    (parameters)
+    (type
+      (identifier))
+    (block
+      (var_declaration
+        name: (identifier)
+        (postfix_expression
+          (primary_expression
+            (identifier))
+          (index_suffix
+            (postfix_expression
+              (primary_expression
+                (identifier))))
+          (struct_literal_suffix
+            name: (identifier)
+            (postfix_expression
+              (primary_expression
+                (string))))))
+      (expression_statement
+        (postfix_expression
+          (primary_expression
+            (identifier))
+          (call_suffix
+            (arguments
+              (postfix_expression
+                (primary_expression
+                  (identifier))
+                (member_suffix
+                  (identifier)))))))
+      (return_statement
+        (postfix_expression
+          (primary_expression
+            (integer)))))))
