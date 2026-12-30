@@ -190,16 +190,18 @@ use crate::toml_host;
 use crate::value::*;
 use crate::yaml;
 
+#[path = "audio.rs"]
+mod audio;
 #[path = "compile.rs"]
 mod compile;
 #[path = "llvm.rs"]
 mod llvm;
-#[path = "audio.rs"]
-mod audio;
 #[path = "ui.rs"]
 mod ui;
 #[path = "vm.rs"]
 mod vm;
+
+use crate::debug::{DebugClient, DebugSession, Resume, StopReason, StopView};
 
 pub struct Outcome {
     pub ok: bool,
@@ -456,6 +458,31 @@ struct RgFrame {
     file: String,
     call_line: u32,
     call_col: u32,
+    line: u32,
+    col: u32,
+}
+
+struct DebugRuntime {
+    session: DebugSession,
+    client: Box<dyn DebugClient>,
+}
+
+/// Launch options for [`run_file_debug`] / [`run_source_debug`].
+#[derive(Clone, Debug)]
+pub struct DebugLaunch {
+    pub stop_on_entry: bool,
+    pub tree_walk: bool,
+    pub fn_name: Option<String>,
+}
+
+impl Default for DebugLaunch {
+    fn default() -> Self {
+        Self {
+            stop_on_entry: false,
+            tree_walk: false,
+            fn_name: None,
+        }
+    }
 }
 
 struct DeferredEmit {
@@ -550,6 +577,7 @@ pub struct Interp {
     force_tree_walk: bool,
     pub(crate) ffi: crate::ffi::Cache,
     calls: Vec<RgFrame>,
+    debug: Option<DebugRuntime>,
     /// Struct and array pointers already being printed by `debug`.
     debug_stack: Vec<usize>,
     /// Original pointer to the value allocated while `clone` is copying it.
@@ -938,6 +966,125 @@ pub fn run_file_fn(path: &Path, argv: &[String], name: &str) -> Outcome {
 
 pub fn run_source_fn(source: &str, path: &str, argv: &[String], name: &str) -> Outcome {
     on_interp_stack(|| run_source_fn_mode(source, path, argv, name))
+}
+
+/// Debug a file on the interpreter/VM. LLVM and wasm are out of scope.
+pub fn run_file_debug(
+    path: &Path,
+    argv: &[String],
+    launch: &DebugLaunch,
+    client: Box<dyn DebugClient>,
+) -> Outcome {
+    let source = match fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(err) => return fail(&err.to_string()),
+    };
+    let display = path.display().to_string();
+    let owned;
+    let args: &[String] = if argv.is_empty() {
+        owned = vec![display.clone()];
+        &owned
+    } else {
+        argv
+    };
+    run_source_debug(&source, &display, args, launch, client)
+}
+
+pub fn run_source_debug(
+    source: &str,
+    path: &str,
+    argv: &[String],
+    launch: &DebugLaunch,
+    client: Box<dyn DebugClient>,
+) -> Outcome {
+    let launch = launch.clone();
+    on_interp_stack(|| run_source_debug_mode(source, path, argv, &launch, client))
+}
+
+fn run_source_debug_mode(
+    source: &str,
+    path: &str,
+    argv: &[String],
+    launch: &DebugLaunch,
+    client: Box<dyn DebugClient>,
+) -> Outcome {
+    let (program, parse_diags) = rosegold_syntax::parse_source(source, path);
+    if let Some(d) = first_error(&parse_diags) {
+        let kind = if d.kind.is_empty() {
+            "parse error"
+        } else {
+            d.kind.as_str()
+        };
+        let file = if d.file.is_empty() {
+            path
+        } else {
+            d.file.as_str()
+        };
+        return fail(&located(kind, file, d.line, d.col, &d.message));
+    }
+    let has_main = program.fns.iter().any(|f| f.name == "main");
+    let (checker, diags) = rosegold_check::check_interpreted(program, path);
+    if let Some(d) = first_error(&diags) {
+        let kind = if d.kind.is_empty() {
+            "error"
+        } else {
+            d.kind.as_str()
+        };
+        let file = if d.file.is_empty() {
+            path
+        } else {
+            d.file.as_str()
+        };
+        return fail(&located(kind, file, d.line, d.col, &d.message));
+    }
+    let mut interp = Interp::new(checker, argv);
+    if launch.tree_walk {
+        interp.force_tree_walk = true;
+        for code in interp.compiled.values_mut() {
+            *code = None;
+        }
+    }
+    interp.debug = Some(DebugRuntime {
+        session: DebugSession::new(launch.stop_on_entry),
+        client,
+    });
+    let called = if let Some(name) = launch.fn_name.as_deref() {
+        match resolve_run_fn(&interp, name) {
+            Ok(func) => interp.call_func(&func),
+            Err(message) => return fail(&message),
+        }
+    } else if has_main {
+        interp.call_named("main")
+    } else {
+        Ok(Value::Void)
+    };
+    if let Err(err) = &called {
+        if interp.debug_enabled() {
+            let message = interp.halt_message(err);
+            let _ = interp.debug_exception(&message);
+        }
+    }
+    match called {
+        Ok(v) => {
+            let exit_code = match v {
+                Value::Int(n) => n as i32,
+                _ => 0,
+            };
+            Outcome {
+                ok: true,
+                out: std::mem::take(&mut interp.out),
+                message: String::new(),
+                exit_code,
+            }
+        }
+        Err(Halt::Runtime(message)) => fail(&message),
+        Err(Halt::Throw {
+            value,
+            line,
+            col,
+            file,
+        }) => fail(&located_throw(&interp.file, &file, line, col, &value)),
+    }
 }
 
 pub fn run_file_tree_walk(path: &Path, argv: &[String]) -> Outcome {
@@ -1475,6 +1622,7 @@ impl Interp {
             force_tree_walk: false,
             ffi: crate::ffi::Cache::default(),
             calls: Vec::new(),
+            debug: None,
             debug_stack: Vec::new(),
             clone_map: HashMap::new(),
             clone_depth: 0,
@@ -1639,12 +1787,24 @@ impl Interp {
             file: file.clone(),
             call_line: line,
             call_col: col,
+            line: if line == 0 {
+                func.span.line.max(1)
+            } else {
+                line
+            },
+            col: if col == 0 { 1 } else { col },
         });
+        if let Some(runtime) = self.debug.as_mut() {
+            runtime.session.enter_frame();
+        }
         std::mem::replace(&mut self.file, file)
     }
 
     fn leave_fn(&mut self, prev_file: String) {
         self.calls.pop();
+        if let Some(runtime) = self.debug.as_mut() {
+            runtime.session.leave_frame();
+        }
         self.file = prev_file;
     }
 
@@ -1653,6 +1813,221 @@ impl Interp {
             return;
         }
         self.out.push_str(text);
+        if let Some(runtime) = self.debug.as_mut() {
+            runtime.client.output("stdout", text);
+            runtime.client.flush();
+        }
+    }
+
+    fn debug_flush(&mut self) {
+        if let Some(runtime) = self.debug.as_mut() {
+            runtime.client.flush();
+        }
+    }
+
+    fn read_program_line(&mut self) -> Result<Option<String>, String> {
+        self.debug_flush();
+        if let Some(runtime) = self.debug.as_mut() {
+            if let Some(result) = runtime.client.read_line() {
+                return result;
+            }
+        }
+        host_read_line()
+    }
+
+    fn read_program_stdin(&mut self) -> Result<String, String> {
+        self.debug_flush();
+        if let Some(runtime) = self.debug.as_mut() {
+            if let Some(result) = runtime.client.read_stdin() {
+                return result;
+            }
+        }
+        host_read_stdin()
+    }
+
+    pub(crate) fn debug_enabled(&self) -> bool {
+        self.debug.is_some()
+    }
+
+    pub(crate) fn debug_vm_locals(&mut self, locals: &[String], regs: &[Value]) {
+        if self.debug.is_none() {
+            return;
+        }
+        let mut names = Vec::new();
+        for (i, name) in locals.iter().enumerate() {
+            if name.is_empty() || name.starts_with('#') {
+                continue;
+            }
+            if let Some(value) = regs.get(i) {
+                names.push((name.clone(), value.clone()));
+            }
+        }
+        if let Some(runtime) = self.debug.as_mut() {
+            runtime.session.set_locals(names);
+        }
+    }
+
+    fn debug_tree_locals(&mut self) {
+        if self.debug.is_none() {
+            return;
+        }
+        let mut names = Vec::new();
+        if let Some(frame) = self.env.last() {
+            let mut keys: Vec<_> = frame.keys().cloned().collect();
+            keys.sort();
+            for key in keys {
+                if key.starts_with('#') {
+                    continue;
+                }
+                if let Some(binding) = frame.get(&key) {
+                    names.push((key, binding.value.clone()));
+                }
+            }
+        }
+        if let Some(runtime) = self.debug.as_mut() {
+            runtime.session.set_locals(names);
+        }
+    }
+
+    fn debug_globals(&self) -> Vec<(String, Value)> {
+        let mut names = Vec::new();
+        if let Some(frame) = self.env.first() {
+            let mut keys: Vec<_> = frame.keys().cloned().collect();
+            keys.sort();
+            for key in keys {
+                if key.starts_with('#') {
+                    continue;
+                }
+                if let Some(binding) = frame.get(&key) {
+                    names.push((key, binding.value.clone()));
+                }
+            }
+        }
+        names
+    }
+
+    fn debug_stack_snapshot(&self, cur_line: u32, cur_col: u32) -> Vec<crate::debug::StackFrame> {
+        let last = self.calls.len().saturating_sub(1);
+        self.calls
+            .iter()
+            .enumerate()
+            .map(|(i, frame)| crate::debug::StackFrame {
+                name: frame.name.clone(),
+                file: frame.file.clone(),
+                line: if i == last { cur_line } else { frame.line },
+                col: if i == last { cur_col } else { frame.col },
+            })
+            .collect()
+    }
+
+    pub(crate) fn debug_at(&mut self, line: u32, col: u32) -> Result<(), Halt> {
+        if self.debug.is_none() {
+            return Ok(());
+        }
+        if self.force_tree_walk {
+            self.debug_tree_locals();
+        }
+        let file = self.file.clone();
+        let depth = self.call_depth;
+        let mut runtime = self.debug.take().unwrap();
+        runtime.session.set_location(line, col);
+        runtime
+            .session
+            .replace_breakpoints(runtime.client.breakpoints());
+        if let Some(frame) = self.calls.last_mut() {
+            frame.line = if line == 0 { 1 } else { line };
+            frame.col = if col == 0 { 1 } else { col };
+        }
+        if matches!(runtime.client.poll(), Some(Resume::Terminate)) {
+            runtime.session.request_terminate();
+        }
+        if runtime.client.pause_requested() {
+            runtime.session.request_pause();
+        }
+        if runtime.session.terminated() {
+            self.debug = Some(runtime);
+            return Err(Halt::Runtime("debug terminated".into()));
+        }
+        if let Some(reason) = runtime.session.should_stop(&file, line.max(1), depth) {
+            let (cur_line, cur_col) = runtime.session.location();
+            let stack = self.debug_stack_snapshot(cur_line, cur_col);
+            let globals = self.debug_globals();
+            let resume = {
+                let mut view = StopView::new(stack, &mut runtime.session, globals);
+                runtime.client.stopped(reason, &mut view)
+            };
+            runtime.session.apply_resume(resume, depth);
+            if runtime.session.terminated() {
+                self.debug = Some(runtime);
+                return Err(Halt::Runtime("debug terminated".into()));
+            }
+            runtime.session.skip = Some((file, line.max(1)));
+        }
+        self.debug = Some(runtime);
+        Ok(())
+    }
+
+    pub(crate) fn debug_exception(&mut self, message: &str) -> Result<(), Halt> {
+        if self.debug.is_none() {
+            return Ok(());
+        }
+        if self
+            .debug
+            .as_ref()
+            .map(|r| r.session.terminated())
+            .unwrap_or(false)
+        {
+            return Ok(());
+        }
+        if self
+            .debug
+            .as_ref()
+            .map(|r| r.session.exception_stopped)
+            .unwrap_or(false)
+        {
+            return Ok(());
+        }
+        if self.force_tree_walk {
+            self.debug_tree_locals();
+        }
+        let (cur_line, cur_col) = self
+            .debug
+            .as_ref()
+            .map(|r| r.session.location())
+            .unwrap_or((1, 1));
+        let stack = self.debug_stack_snapshot(cur_line, cur_col);
+        let globals = self.debug_globals();
+        let depth = self.call_depth;
+        let file = self.file.clone();
+        let mut runtime = self.debug.take().unwrap();
+        runtime.session.exception = Some(message.to_string());
+        runtime.session.exception_stopped = true;
+        let (line, _) = runtime.session.location();
+        let resume = {
+            let mut view = StopView::new(stack, &mut runtime.session, globals);
+            runtime.client.stopped(StopReason::Exception, &mut view)
+        };
+        runtime.session.apply_resume(resume, depth);
+        runtime.session.skip = Some((file, line));
+        runtime.session.exception_stopped = false;
+        let terminated = runtime.session.terminated();
+        self.debug = Some(runtime);
+        if terminated {
+            return Err(Halt::Runtime("debug terminated".into()));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn halt_message(&self, err: &Halt) -> String {
+        match err {
+            Halt::Runtime(msg) => msg.clone(),
+            Halt::Throw {
+                value,
+                line,
+                col,
+                file,
+            } => located_throw(&self.file, file, *line, *col, value),
+        }
     }
 
     fn now_ms(&self) -> i64 {
@@ -1882,17 +2257,25 @@ impl Interp {
             vm::exec(self, &code, &args, vm_caps.as_ref())
         } else if self.force_tree_walk {
             match self.exec_block(&func.body) {
-                Ok(Flow::Throw(value, tline, tcol)) => Err(Halt::Throw {
-                    value,
-                    line: tline,
-                    col: tcol,
-                    file: self.file.clone(),
-                }),
+                Ok(Flow::Throw(value, tline, tcol)) => {
+                    let message = located_throw(&self.file, &self.file, tline, tcol, &value);
+                    self.debug_exception(&message)?;
+                    Err(Halt::Throw {
+                        value,
+                        line: tline,
+                        col: tcol,
+                        file: self.file.clone(),
+                    })
+                }
                 Ok(Flow::Return(value)) => Ok(value),
                 Ok(Flow::Break) => Err(self.runtime("break outside loop", func.span.line, 1)),
                 Ok(Flow::Continue) => Err(self.runtime("continue outside loop", func.span.line, 1)),
                 Ok(Flow::Next) => Ok(Value::Void),
-                Err(err) => Err(err),
+                Err(err) => {
+                    let message = self.halt_message(&err);
+                    self.debug_exception(&message)?;
+                    Err(err)
+                }
             }
         } else {
             Err(self.runtime(
@@ -1921,6 +2304,9 @@ impl Interp {
     fn exec_stmt(&mut self, stmt: &Stmt) -> Result<Flow, Halt> {
         let line = stmt.span.line;
         let col = stmt.span.col;
+        if stmt.kind != StmtKind::Comment {
+            self.debug_at(line, col)?;
+        }
         match stmt.kind {
             StmtKind::Expr => {
                 if let Some(expr) = &stmt.expr {
@@ -2139,6 +2525,8 @@ impl Interp {
                 file,
             }) => {
                 if stmt.else_body.is_empty() {
+                    let message = located_throw(&self.file, &file, line, col, &value);
+                    self.debug_exception(&message)?;
                     return Err(Halt::Throw {
                         value,
                         line,
@@ -2151,6 +2539,7 @@ impl Interp {
             }
             Err(Halt::Runtime(msg)) => {
                 if stmt.else_body.is_empty() {
+                    self.debug_exception(&msg)?;
                     return Err(Halt::Runtime(msg));
                 }
                 self.bind_catch(&stmt.name, Value::String(msg));
@@ -5352,7 +5741,9 @@ impl Interp {
                 if !args.is_empty() {
                     return Err(self.runtime("io.root takes 0 arguments", line, col));
                 }
-                Ok(Value::String(generic_path(&normalize_abs(&self.sandbox_root))))
+                Ok(Value::String(generic_path(&normalize_abs(
+                    &self.sandbox_root,
+                ))))
             }
             "set_root" => {
                 if args.len() != 1 {
@@ -5676,7 +6067,7 @@ impl Interp {
                 if !args.is_empty() {
                     return Err(self.runtime("io.read_line takes 0 arguments", line, col));
                 }
-                match host_read_line() {
+                match self.read_program_line() {
                     Ok(Some(text)) => Ok(Value::String(text)),
                     Ok(None) => Ok(Value::Void),
                     Err(msg) => Err(self.io_throw(&msg, line, col)),
@@ -5686,7 +6077,7 @@ impl Interp {
                 if !args.is_empty() {
                     return Err(self.runtime("io.read_stdin takes 0 arguments", line, col));
                 }
-                match host_read_stdin() {
+                match self.read_program_stdin() {
                     Ok(text) => Ok(Value::String(text)),
                     Err(msg) => Err(self.io_throw(&msg, line, col)),
                 }

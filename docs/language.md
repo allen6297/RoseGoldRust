@@ -928,6 +928,7 @@ rg new [dir]
 rg new module <name>
 rg ide
 rg lsp
+rg dap
 rg ir [file]
 rg llvm --run [file] [args...]
 rg godot [file] [-o out]
@@ -980,6 +981,10 @@ Line-delimited JSON language service on stdin. Methods: `ping`, `check`, `hover`
 ### `rg lsp`
 
 Language Server Protocol on stdin/stdout. This is a thin adapter over the same services as `rg ide`: diagnostics, hover with `///` docs, go to definition, completion, document symbols, formatting, signature help, references, rename, code actions, and inlay hints. The Zed extension in `zed/` starts `rg lsp`.
+
+### `rg dap`
+
+Debug Adapter Protocol on stdin/stdout. Editors spawn `rg dap` or `rosegold dap` and send `launch`, line breakpoints, continue, pause, and step requests. The adapter debugs the interpreter and bytecode VM only. Program `print` output is sent immediately as DAP `output` events, including at a breakpoint and before `io.read_line`. Launch arguments, requests, and limits: [`dap.md`](dap.md).
 
 ### `rg ir`
 

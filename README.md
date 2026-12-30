@@ -222,6 +222,7 @@ rg new [dir]
 rg new module <name>
 rg ide
 rg lsp
+rg dap
 rg ir [file]
 rg llvm --run [file] [args...]
 rg godot [file] [-o out]
@@ -258,6 +259,8 @@ rg test editor
 The VS Code / Cursor extension in [`vscode/`](vscode/) provides highlighting and snippets for `.rg` files. Diagnostics, completion, hover, go to definition, references, rename, signature help, format, and quick fixes talk to `rg ide`. Commands: **RoseGold: Run File**, **RoseGold: Run Function**, **RoseGold: Run Project**, **RoseGold: Test File**, **RoseGold: Check File**, **RoseGold: Web File**, **RoseGold: Restart Language Service**. Code lenses run `main` and zero-argument functions. Point **RoseGold: Rg** (`rosegold.rg`) at the `rg` executable. An empty setting uses `target/debug/rg` or `target/release/rg` in the workspace, then the same folders next to the extension, then `rg` on `PATH`. See [`vscode/README.md`](vscode/README.md).
 
 The Zed extension in [`zed/`](zed/) highlights `.rg` files with the tree-sitter grammar in [`tree-sitter-rosegold/`](tree-sitter-rosegold/) and talks to `rg lsp`. Install it with `zed: install dev extension` and select the `zed/` directory. Set `lsp.rosegold-lsp.binary.path` or `ROSEGOLD_RG` to the RoseGold compiler; a `PATH` `rg` is often ripgrep. See [`zed/README.md`](zed/README.md).
+
+Editors debug interpreter and VM programs through `rg dap`. RGIDE and other clients spawn that command and speak the Debug Adapter Protocol. Details: [`docs/dap.md`](docs/dap.md).
 
 ## Workspace
 
@@ -308,6 +311,7 @@ If that directory is absent, the matching test skips. The Windows sibling path `
 | --- | --- |
 | [`docs/language.md`](docs/language.md) | Syntax, types, Godot forms, `extern` FFI, CLI |
 | [`docs/web.md`](docs/web.md) | Build HTML/CSS pages and run programs in a browser |
+| [`docs/dap.md`](docs/dap.md) | Debug Adapter Protocol (`rg dap`) for editors such as RGIDE |
 | [`docs/stdlib.md`](docs/stdlib.md) | Standard library APIs |
 | [`docs/rust-toolchain-plan.md`](docs/rust-toolchain-plan.md) | Toolchain status and remaining work |
 | [`godot/README.md`](godot/README.md) | GDExtension demo build and Godot 4 open steps |

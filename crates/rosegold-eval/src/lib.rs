@@ -1,5 +1,6 @@
 mod bytecode;
 mod compress;
+mod debug;
 #[cfg(not(target_arch = "wasm32"))]
 mod ffi;
 #[cfg(target_arch = "wasm32")]
@@ -18,12 +19,16 @@ mod yaml;
 
 pub use bytecode::Fn as ByteFn;
 
+pub use debug::{
+    path_key, paths_match, resolve_program, strip_file_uri, DebugClient, DebugView, Resume,
+    ScopeInfo, StackFrame, StopReason, VariableInfo,
+};
 pub use interp::{
     build_godot_host, bytecode_coverage, dump_ir, emit_llvm, exec_native_file, godot_project_dir,
     install_godot_host, launch_godot_project, link_godot, link_native, open_godot, run_file,
-    run_file_fn, run_file_tree_walk, run_source, run_source_fn, run_source_tree_walk, test_file,
-    test_source, BytecodeFnStatus, GuiElement, GuiScreen, Native, NativeFile, Outcome, Session,
-    SettingOption,
+    run_file_debug, run_file_fn, run_file_tree_walk, run_source, run_source_debug, run_source_fn,
+    run_source_tree_walk, test_file, test_source, BytecodeFnStatus, DebugLaunch, GuiElement,
+    GuiScreen, Native, NativeFile, Outcome, Session, SettingOption,
 };
 pub use repl::{Repl, ReplOutcome};
 pub use value::Value;
