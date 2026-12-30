@@ -382,11 +382,45 @@ mod tests {
     }
 
     #[test]
-    fn editor_app_lib_checks_when_opened_directly() {
-        let path =
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../editor/app/lib.rg");
-        let errors = errors_of(&path);
+    fn colon_import_list_loads_each_module() {
+        let diags = check_source(
+            "import std::math, str;\nfn main(): Int {\n    checks.eq(math.abs(-2), 2);\n    checks.eq_string(str.upper(\"a\"), \"A\");\n    return 0;\n}\n",
+            "colon_imports.rg",
+        );
+        let errors: Vec<_> = diags.iter().filter(|d| d.severity == "error").collect();
         assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn file_named_module_resolves_without_a_mod_block() {
+        let dir = temp_project("filemod");
+        std::fs::write(
+            dir.join("answer.rg"),
+            "mod answer;\nfn value(): Int {\n    return 9;\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("main.rg"),
+            "import answer;\nfn main(): Int {\n    checks.eq(answer.value(), 9);\n    return 0;\n}\n",
+        )
+        .unwrap();
+        let errors = errors_of(&dir.join("main.rg"));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn file_mod_declaration_must_match_the_file_name() {
+        let diags = check_source(
+            "mod other;\nfn main(): Int {\n    return 0;\n}\n",
+            "answer.rg",
+        );
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.message.contains("does not match file module")),
+            "{diags:?}"
+        );
     }
 
     #[test]

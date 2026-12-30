@@ -951,16 +951,18 @@ pub fn crate_from_imports(program: &Program, local: &str) -> String {
         return String::new();
     }
     for im in &program.imports {
-        if im.is_from || im.path.is_empty() {
-            continue;
-        }
-        let bind = if im.alias.is_empty() {
-            im.path.last().map(|s| s.as_str()).unwrap_or("")
-        } else {
-            im.alias.as_str()
-        };
-        if local == bind {
-            return im.path.join(".");
+        for item in im.items() {
+            if item.is_from || item.path.is_empty() {
+                continue;
+            }
+            let bind = if item.alias.is_empty() {
+                item.path.last().map(|s| s.as_str()).unwrap_or("")
+            } else {
+                item.alias.as_str()
+            };
+            if local == bind {
+                return item.path.join(".");
+            }
         }
     }
     String::new()

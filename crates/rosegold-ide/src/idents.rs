@@ -72,6 +72,12 @@ pub fn from_import_crate(prefix: &str) -> String {
             i += 1;
         } else if c == '.' && i + 1 < rest.len() && ident_char(rest[i + 1]) {
             i += 1;
+        } else if c == ':'
+            && i + 2 < rest.len()
+            && rest[i + 1] == ':'
+            && ident_char(rest[i + 2])
+        {
+            i += 2;
         } else {
             break;
         }
@@ -93,7 +99,7 @@ pub fn from_import_crate(prefix: &str) -> String {
     if j + 6 < rest.len() && ident_char(rest[j + 6]) {
         return String::new();
     }
-    rest[..i].iter().collect()
+    rest[..i].iter().collect::<String>().replace("::", ".")
 }
 
 pub fn token_at(source: &str, offset: usize) -> Option<Token> {

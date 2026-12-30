@@ -697,10 +697,11 @@ fn main(): Int {
 ```rg
 import std;
 import math;
+import std::ui, math;
 from vec import Vec2;
 from ui import Color;
 import std.math as m;
-from std.math import clamp;
+from std::math import clamp;
 from std.str import length as slen;
 
 fn main(): Int {
@@ -719,14 +720,16 @@ fn main(): Int {
 
 The examples project maps `import calc` through `project.json` (`"calc": "calc"`).
 
-`import a.b` binds the module under the last segment, or under the `as` alias. `from a import name` binds one exported function or type. `from a.b import name` and longer dotted module paths such as `from a.b.c import foo as bar` load that nested module and bind the exported name. `from` imports take one name per statement. Unused imports are warnings.
+`import a.b` binds the module under the last segment, or under the `as` alias. `::` is the same path separator as `.`, so `import std::math` and `import std.math` load the same module. One `import` statement may name several modules, separated by commas: `import std::ui, math`. Each comma item is its own path. `math` is not rewritten to `std::math` just because it follows `std::ui`; `math` uses the normal lookup order, which already finds the standard `math` module. Write `import std::ui; import math;` when the two imports should stay separate statements. `from a import name` binds one exported function or type. `from a::b import name` and longer paths such as `from a.b.c import foo as bar` load that nested module and bind the exported name. `from` imports take one name per statement. Unused imports are warnings.
+
+A file is a module named after the file: `buffer.rg` is module `buffer`, and `buffer/lib.rg` is still module `buffer`. The file may declare that name with `mod buffer;`, similar to a Java package line. The declared name must match the file stem, or the folder name when the file is `lib.rg`. `mod buffer;` is not a module block. `mod buffer { ... }` is still a nested module. Declarations outside any `mod name { }` block belong to the file module, and that module is rooted in the file's parent directory. Code does not have to be wrapped in a module block.
 
 Lookup order:
 
 1. `godot` when the script asks for it (`builtin/godot`)
 2. Discovered builtin modules: `builtin/std`, then sibling library roots under `builtin/` other than `std` and `godot`. A project-local `builtin/std` wins over the copy shipped with `rg`
 3. A `modules` path from `project.json`
-4. `<name>/` or a sibling file that contains `mod name`, searched from the importing file, from the entry file, from the nearest `project.json` root, and from the parent of a folder module (`name/lib.rg`)
+4. `<name>.rg`, `<name>/`, or a sibling file that contains `mod name`, searched from the importing file, from the entry file, from the nearest `project.json` root, and from the parent of a folder module (`name/lib.rg`)
 
 A builtin module is any `name.rg` or `name/lib.rg` in those roots. Nested `mod` blocks inside a module file are imported as `name.nested`. Adding, renaming, or moving those files does not require a compiler change. The compiler caches that catalog and rechecks the tree about every 250ms, so a newly added module shows up without restarting the language server. The wasm runtime embeds every `.rg` file under `builtin/`.
 
@@ -992,7 +995,7 @@ A source file may contain, in any order:
 - `impl`
 - `signal`
 - `const`
-- `mod`
+- `mod name;` file module declaration, or `mod name { ... }` nested module
 - `macro`
 - `singleton`
 - attributes on the declarations that accept them

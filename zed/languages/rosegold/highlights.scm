@@ -83,6 +83,7 @@
 (trait_declaration name: (identifier) @type)
 (enum_declaration name: (identifier) @type)
 (mod_declaration name: (identifier) @type)
+(file_mod_declaration (module_path (identifier) @type))
 (class_name_declaration (identifier) @type)
 (singleton_declaration (identifier) @type)
 

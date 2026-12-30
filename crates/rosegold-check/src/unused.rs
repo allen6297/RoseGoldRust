@@ -8,7 +8,7 @@ pub fn check(source: &str, path: &str, program: &Program, diags: &mut Vec<Diagno
         return;
     }
     let used = used_idents(source, path, &lines);
-    for im in imports {
+    for im in &imports {
         let bind = bind_name(im);
         if bind.is_empty() || used.contains(&bind) || has_error_on_line(diags, im.span.line) {
             continue;
@@ -28,9 +28,9 @@ fn bind_name(im: &ImportDecl) -> String {
     im.bind_name()
 }
 
-fn collect_program<'a>(
-    program: &'a Program,
-    out: &mut Vec<&'a ImportDecl>,
+fn collect_program(
+    program: &Program,
+    out: &mut Vec<ImportDecl>,
     lines: &mut std::collections::HashSet<u32>,
 ) {
     add(&program.imports, out, lines);
@@ -39,9 +39,9 @@ fn collect_program<'a>(
     }
 }
 
-fn collect_mod<'a>(
-    m: &'a ModDecl,
-    out: &mut Vec<&'a ImportDecl>,
+fn collect_mod(
+    m: &ModDecl,
+    out: &mut Vec<ImportDecl>,
     lines: &mut std::collections::HashSet<u32>,
 ) {
     add(&m.imports, out, lines);
@@ -50,14 +50,16 @@ fn collect_mod<'a>(
     }
 }
 
-fn add<'a>(
-    imports: &'a [ImportDecl],
-    out: &mut Vec<&'a ImportDecl>,
+fn add(
+    imports: &[ImportDecl],
+    out: &mut Vec<ImportDecl>,
     lines: &mut std::collections::HashSet<u32>,
 ) {
     for im in imports {
-        out.push(im);
-        lines.insert(im.span.line);
+        for item in im.items() {
+            lines.insert(item.span.line);
+            out.push(item);
+        }
     }
 }
 

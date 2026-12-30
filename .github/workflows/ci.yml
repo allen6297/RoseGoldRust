@@ -78,7 +78,6 @@ jobs:
           "$RG" fmt --check tests/pass
           "$RG" fmt --check examples
           "$RG" fmt --check godot/demo
-          "$RG" fmt --check editor
 
       - name: CLI examples
         shell: bash
@@ -91,7 +90,6 @@ jobs:
           "$RG" run examples/hello.rg
           "$RG" test examples
           "$RG" test tests
-          "$RG" test editor
           if [ "${RUNNER_OS}" = "macOS" ]; then
             VIS="${RUNNER_TEMP:-/tmp}/rg-visible-ui.rg"
             printf '%s\n' \

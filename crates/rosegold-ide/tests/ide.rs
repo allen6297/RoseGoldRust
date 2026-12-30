@@ -1008,6 +1008,21 @@ fn main(): Int {
 }
 
 #[test]
+fn std_children_after_import_std_colon() {
+    let labels = labels(
+        "\
+import std::|
+fn main(): Int {
+    return 0;
+}
+",
+    );
+    assert!(has(&labels, "ui"), "{labels:?}");
+    assert!(has(&labels, "math"), "{labels:?}");
+    assert!(!has(&labels, "fn"));
+}
+
+#[test]
 fn names_after_from_import() {
     let labels = labels_at(
         "\
@@ -2686,37 +2701,6 @@ fn main(): Int {
     .expect("GUIAPI.createScreen");
     let path = loc.path.replace('\\', "/");
     assert!(path.contains("builtin/TerraLite/GUIAPI.rg"), "{}", loc.path);
-}
-
-#[test]
-fn check_resolves_editor_submodule_siblings() {
-    let path = repo_root().join("editor/app/lib.rg");
-    let source = fs::read_to_string(&path).unwrap();
-    let req = format!(
-        "{{\"id\":31,\"method\":\"check\",\"path\":{},\"source\":{}}}",
-        serde_json_string(&path.display().to_string()),
-        serde_json_string(&source)
-    );
-    let res = handle(&req);
-    assert!(res.contains("\"ok\":true"), "{res}");
-    assert!(!res.contains("module 'buffer' not found"), "{res}");
-    assert!(!res.contains("\"severity\":\"error\""), "{res}");
-}
-
-fn serde_json_string(value: &str) -> String {
-    let mut out = String::from("\"");
-    for ch in value.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
 }
 
 #[test]

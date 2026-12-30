@@ -223,6 +223,11 @@ fn append_program(dst: &mut Program, src: Program) {
         let leading = item.leading_comments;
         match item.kind {
             ItemKind::Import => dst.push(Decl::Import(src.imports[item.index].clone()), leading),
+            ItemKind::FileMod => {
+                if let Some(decl) = src.file_mod.clone() {
+                    dst.push(Decl::FileMod(decl), leading);
+                }
+            }
             ItemKind::Fn => dst.push(Decl::Fn(src.fns[item.index].clone()), leading),
             ItemKind::Struct => dst.push(Decl::Struct(src.structs[item.index].clone()), leading),
             ItemKind::Class => dst.push(Decl::Class(src.classes[item.index].clone()), leading),

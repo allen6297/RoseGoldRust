@@ -68,7 +68,7 @@ fn collect_program(program: &Program, out: &mut Vec<Symbol>) {
                     out.push(span_symbol(&decl.name, 12, decl.span));
                 }
             }
-            ItemKind::Import | ItemKind::Singleton | ItemKind::ClassName => {}
+            ItemKind::Import | ItemKind::FileMod | ItemKind::Singleton | ItemKind::ClassName => {}
         }
     }
 }
