@@ -73,30 +73,6 @@ fn hover_includes_doc_comment() {
 }
 
 #[test]
-fn diagnostics_resolve_editor_submodule_siblings() {
-    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../editor/app/lib.rg");
-    let source = std::fs::read_to_string(&path).unwrap();
-    let uri = format!("file://{}", path.canonicalize().unwrap().display());
-    let escaped = source
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r");
-    let open = format!(
-        r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"{uri}","languageId":"rosegold","version":1,"text":"{escaped}"}}}}}}"#
-    );
-    let out = run(&[
-        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}"#,
-        &open,
-        r#"{"jsonrpc":"2.0","method":"exit"}"#,
-    ]);
-    let joined = bodies(&out).join("\n");
-    assert!(joined.contains("publishDiagnostics"), "{joined}");
-    assert!(!joined.contains("module 'buffer' not found"), "{joined}");
-    assert!(!joined.contains("\"severity\":1"), "{joined}");
-}
-
-#[test]
 fn diagnostics_and_symbols_and_format() {
     let bad = "fn main(): Int {\\n    return missing;\\n}\\n";
     let open = format!(

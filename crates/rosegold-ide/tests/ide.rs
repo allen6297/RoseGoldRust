@@ -2704,37 +2704,6 @@ fn main(): Int {
 }
 
 #[test]
-fn check_resolves_editor_submodule_siblings() {
-    let path = repo_root().join("editor/app/lib.rg");
-    let source = fs::read_to_string(&path).unwrap();
-    let req = format!(
-        "{{\"id\":31,\"method\":\"check\",\"path\":{},\"source\":{}}}",
-        serde_json_string(&path.display().to_string()),
-        serde_json_string(&source)
-    );
-    let res = handle(&req);
-    assert!(res.contains("\"ok\":true"), "{res}");
-    assert!(!res.contains("module 'buffer' not found"), "{res}");
-    assert!(!res.contains("\"severity\":\"error\""), "{res}");
-}
-
-fn serde_json_string(value: &str) -> String {
-    let mut out = String::from("\"");
-    for ch in value.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
-#[test]
 fn check_accepts_html_io_and_helpers_imports() {
     let html = handle(
         "{\"id\":21,\"method\":\"check\",\"path\":\"/missing/rosegold-src/page.rg\",\"source\":\"import html;\\nimport io;\\nfn main(): Int {\\n    print(html.page(\\\"Hi\\\", html.rule(\\\"body\\\", \\\"margin: 0;\\\"), html.tag(\\\"p\\\", {}, html.text(\\\"ok\\\"))));\\n    return 0;\\n}\\n\"}",

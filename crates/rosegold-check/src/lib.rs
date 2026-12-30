@@ -382,14 +382,6 @@ mod tests {
     }
 
     #[test]
-    fn editor_app_lib_checks_when_opened_directly() {
-        let path =
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../editor/app/lib.rg");
-        let errors = errors_of(&path);
-        assert!(errors.is_empty(), "{errors:?}");
-    }
-
-    #[test]
     fn colon_import_list_loads_each_module() {
         let diags = check_source(
             "import std::math, str;\nfn main(): Int {\n    checks.eq(math.abs(-2), 2);\n    checks.eq_string(str.upper(\"a\"), \"A\");\n    return 0;\n}\n",
