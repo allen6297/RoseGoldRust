@@ -694,12 +694,12 @@ fn main(): Int {
 | --- | --- |
 | `open` / `open_theme` | Visible window |
 | `open_hidden` / `open_hidden_theme` | Hidden window |
-| `Window` | `show`, `hide`, `close`, `poll`, `next_frame`, `alive`, `set_title`, `set_size`, `add`, `run`, `confirm`, `alert`, `menu`, `request_close`, `fill`, plus test helpers `click_at`, `right_click_at`, `key_at`, `scroll_at`, `hover_at`, `drag_to`, `drag_end`. `fill` lets the first child occupy the whole window. Tab goes to the focused widget first and cycles focus only when that widget does not consume it |
+| `Window` | `show`, `hide`, `close`, `poll`, `next_frame`, `alive`, `set_title`, `set_size`, `add`, `run`, `confirm`, `alert`, `menu`, `request_close`, `fill`, signals `clicked`, `keyed`, `mouse`, `resized`, `closed`, plus test helpers `click_at`, `right_click_at`, `key_at`, `scroll_at`, `hover_at`, `drag_to`, `drag_end`. `fill` lets the first child occupy the whole window. Tab goes to the focused widget first and cycles focus only when that widget does not consume it |
 | `confirm` / `alert` / `menu` / `request_close` | UFCS wrappers on `Window` |
 | `run()` | Host event loop |
 | `count()` | Open window count |
-| `backend()` / `platform()` / `kind()` | Window host names. `ui.backend()` is not `sys.backend()`. `ui.platform()` follows `os.platform()`, and reports `web` when the OS is `wasm`. `kind` is `desktop`, `mobile`, or `web` |
-| `supports(feature)` | True when the active backend can do `feature` |
+| `backend()` / `platform()` / `kind()` | Window host names. `ui.backend()` is `win32`, `x11`, `cocoa`, `web`, or `none`, and is not `sys.backend()`. `ui.platform()` follows `os.platform()`, and reports `web` when the OS is `wasm`. `kind` is `desktop`, `mobile`, or `web` |
+| `supports(feature)` | True when the active backend can do `feature`, including `events`, `keys`, `mouse`, `resize`, `close`, and `list` |
 | `use(name)` / `use_backend(name)` | Select a backend before opening windows |
 | `backends()` | Backend names this host can select |
 | `clipboard_get` / `clipboard_set` | Clipboard. Ctrl+letter keys are delivered as key codes `65`..`90` with text `ctrl` or `ctrl+shift` |
@@ -740,7 +740,7 @@ Layout helpers used by widgets: `drop_last`, `str_slice`, `line_step`, `control_
 | `LabelRows` / `FilteredLabels` | `LazyRows` sources |
 | `LazyColumn` | Virtualized list |
 
-UFCS helpers: `on_click`, `on_change`, `button`, `label`, `field`, `area`, `form_row`, `toggle`, `checkbox`, `radio_group`, `progress`, `slider`, `dropdown`. `make_image(iw, ih, pixels)` and `load_image(path)` build an `ImageView`.
+UFCS helpers: `on_click`, `on_change`, `button`, `label`, `field`, `area`, `form_row`, `toggle`, `checkbox`, `radio_group`, `progress`, `slider`, `dropdown`. `make_image(iw, ih, pixels)` and `load_image(path)` build an `ImageView`. Canvas drawing: `fill`, `stroke_rect`, `line`, `draw_text`.
 
 ## TerraLite
 

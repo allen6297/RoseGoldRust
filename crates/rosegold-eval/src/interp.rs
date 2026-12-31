@@ -625,6 +625,71 @@ pub fn run_source(source: &str, path: &str, argv: &[String]) -> Outcome {
     on_interp_stack(|| run_source_mode(source, path, argv, false))
 }
 
+/// Run a program and keep the interpreter when a web panel is still open.
+pub fn run_source_keep(source: &str, path: &str, argv: &[String]) -> (Outcome, Option<Interp>) {
+    let (program, parse_diags) = rosegold_syntax::parse_source(source, path);
+    if let Some(d) = first_error(&parse_diags) {
+        let kind = if d.kind.is_empty() {
+            "parse error"
+        } else {
+            d.kind.as_str()
+        };
+        let file = if d.file.is_empty() {
+            path
+        } else {
+            d.file.as_str()
+        };
+        return (fail(&located(kind, file, d.line, d.col, &d.message)), None);
+    }
+    let has_main = program.fns.iter().any(|f| f.name == "main");
+    let (checker, diags) = rosegold_check::check_interpreted(program, path);
+    if let Some(d) = first_error(&diags) {
+        let kind = if d.kind.is_empty() {
+            "error"
+        } else {
+            d.kind.as_str()
+        };
+        let file = if d.file.is_empty() {
+            path
+        } else {
+            d.file.as_str()
+        };
+        return (fail(&located(kind, file, d.line, d.col, &d.message)), None);
+    }
+    let mut interp = Interp::new(checker, argv);
+    let called = if has_main {
+        interp.call_named("main")
+    } else {
+        Ok(Value::Void)
+    };
+    match called {
+        Ok(v) => {
+            let exit_code = match v {
+                Value::Int(n) => n as i32,
+                _ => 0,
+            };
+            let keep = interp.ui_has_mapped();
+            let outcome = Outcome {
+                ok: true,
+                out: std::mem::take(&mut interp.out),
+                message: String::new(),
+                exit_code,
+            };
+            (outcome, if keep { Some(interp) } else { None })
+        }
+        Err(Halt::Runtime(message)) => (fail(&message), None),
+        Err(Halt::Throw {
+            value,
+            line,
+            col,
+            file,
+        }) => (
+            fail(&located_throw(&interp.file, &file, line, col, &value)),
+            None,
+        ),
+    }
+}
+
 /// Tree-walk execution used by VM parity tests. Bytecode is discarded after lowering.
 pub fn run_source_tree_walk(source: &str, path: &str, argv: &[String]) -> Outcome {
     on_interp_stack(|| run_source_mode(source, path, argv, true))
@@ -922,8 +987,16 @@ fn test_cases_on_stack(source: &str, path: &str, filter: &str) -> Result<Vec<Tes
     let (program, parse_diags) = rosegold_syntax::parse_source(source, path);
     if let Some(d) = parse_diags.first() {
         return Err(located(
-            if d.kind.is_empty() { "parse error" } else { d.kind.as_str() },
-            if d.file.is_empty() { path } else { d.file.as_str() },
+            if d.kind.is_empty() {
+                "parse error"
+            } else {
+                d.kind.as_str()
+            },
+            if d.file.is_empty() {
+                path
+            } else {
+                d.file.as_str()
+            },
             d.line,
             d.col,
             &d.message,
@@ -939,8 +1012,16 @@ fn test_cases_on_stack(source: &str, path: &str, filter: &str) -> Result<Vec<Tes
     let (checker, diags) = rosegold_check::check_interpreted(program, path);
     if let Some(d) = diags.first() {
         return Err(located(
-            if d.kind.is_empty() { "error" } else { d.kind.as_str() },
-            if d.file.is_empty() { path } else { d.file.as_str() },
+            if d.kind.is_empty() {
+                "error"
+            } else {
+                d.kind.as_str()
+            },
+            if d.file.is_empty() {
+                path
+            } else {
+                d.file.as_str()
+            },
             d.line,
             d.col,
             &d.message,
@@ -1060,7 +1141,8 @@ pub fn test_file(path: &Path) -> Outcome {
         Ok(s) => s,
         Err(err) => return fail_code(&err.to_string()),
     };
-    if let Err(err) = rosegold_syntax::markdown::require_program(&path.display().to_string(), &source)
+    if let Err(err) =
+        rosegold_syntax::markdown::require_program(&path.display().to_string(), &source)
     {
         return fail_code(&err);
     }
@@ -1068,7 +1150,8 @@ pub fn test_file(path: &Path) -> Outcome {
 }
 
 fn markdown_ready(path: &Path, source: &str) -> Result<(), Outcome> {
-    rosegold_syntax::markdown::require_program(&path.display().to_string(), source).map_err(|err| fail(&err))
+    rosegold_syntax::markdown::require_program(&path.display().to_string(), source)
+        .map_err(|err| fail(&err))
 }
 
 pub fn run_file(path: &Path, argv: &[String]) -> Outcome {
@@ -1850,6 +1933,19 @@ impl Interp {
     }
 
     pub(crate) fn take_out(&mut self) -> String {
+        std::mem::take(&mut self.out)
+    }
+
+    pub fn ui_has_mapped(&self) -> bool {
+        self.ui.has_mapped()
+    }
+
+    pub fn ui_tick(&mut self) {
+        self.ui.mark_mapped_frames();
+        self.ui_native_poll();
+    }
+
+    pub fn take_ui_out(&mut self) -> String {
         std::mem::take(&mut self.out)
     }
 
@@ -6657,8 +6753,8 @@ impl Interp {
             }
         };
         match name {
-            "platform" | "arch" | "family" | "line_sep" | "path_sep" | "exe_suffix" | "hostname"
-            | "username" | "home_dir" | "temp_dir" => {
+            "platform" | "arch" | "family" | "line_sep" | "path_sep" | "exe_suffix"
+            | "hostname" | "username" | "home_dir" | "temp_dir" => {
                 arity(0)?;
                 let text = match name {
                     "platform" => crate::os::platform().to_string(),
@@ -6744,9 +6840,13 @@ impl Interp {
                     })),
                     "mkdir" => {
                         let made = if rosegold_check::vfs_active() {
-                            let parent_ok = path.parent().map(|parent| {
-                                rosegold_check::vfs_is_dir(parent) || parent.as_os_str().is_empty()
-                            }).unwrap_or(true);
+                            let parent_ok = path
+                                .parent()
+                                .map(|parent| {
+                                    rosegold_check::vfs_is_dir(parent)
+                                        || parent.as_os_str().is_empty()
+                                })
+                                .unwrap_or(true);
                             if !parent_ok {
                                 Err(std::io::Error::new(
                                     std::io::ErrorKind::NotFound,
@@ -6773,8 +6873,7 @@ impl Interp {
                         };
                         data.fields
                             .insert("size".to_string(), Value::Int(bytes.len() as i64));
-                        data.fields
-                            .insert("modified_ms".to_string(), Value::Int(0));
+                        data.fields.insert("modified_ms".to_string(), Value::Int(0));
                         Ok(Value::map(data))
                     }
                     _ => crate::os::metadata(&path).map_err(|msg| self.io_throw(&msg, line, col)),

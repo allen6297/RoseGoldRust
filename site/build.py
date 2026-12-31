@@ -680,7 +680,7 @@ def playground_html() -> str:
     <button type="button" class="btn" id="share-btn">Copy share link</button>
     <span id="status" class="status">Loading runtime…</span>
   </div>
-  <p class="pg-note">The playground runs the WebAssembly build of the parser, checker, and bytecode VM. Desktop windows, the host filesystem, processes, and HTTP are not available here.</p>
+  <p class="pg-note">The playground runs the WebAssembly build of the parser, checker, and bytecode VM. <code>std.ui</code> opens a window as a panel in the output area. The host filesystem, processes, and HTTP are not available here.</p>
   <div class="pg-grid">
     <div class="editor-wrap">
       <pre class="highlight" id="highlight" aria-hidden="true"></pre>
@@ -689,6 +689,8 @@ def playground_html() -> str:
     <div class="pg-out">
       <h2>Output</h2>
       <pre id="stdout" class="out"></pre>
+      <h2>Window</h2>
+      <div id="rg-ui-root" class="rg-ui-root"></div>
       <h2>Diagnostics</h2>
       <ol id="diags" class="diags"></ol>
       <div id="files"></div>
@@ -732,6 +734,7 @@ def copy_static() -> None:
         shutil.copytree(src, dst)
     host = ROOT / "web" / "host.js"
     shutil.copy2(host, DIST / "js" / "host.js")
+    shutil.copy2(ROOT / "web" / "ui.js", DIST / "js" / "ui.js")
 
 
 def write_examples() -> None:

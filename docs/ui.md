@@ -1,6 +1,6 @@
 # `std.ui`
 
-`std.ui` is the shared desktop UI crate. Programs keep using the same widgets, windows, and callbacks on every host. A backend layer under that API opens native windows. The default backend is Win32 on Windows, X11 on Linux, and AppKit (`cocoa`) on macOS. Hidden windows always use the software framebuffer.
+`std.ui` is the shared desktop UI crate. Programs keep using the same widgets, windows, and callbacks on every host. A backend layer under that API opens native windows. The default backend is Win32 on Windows, X11 on Linux, AppKit (`cocoa`) on macOS, and `web` in the browser. Hidden windows always use the software framebuffer.
 
 The existing `std.ui` surface stays in place: `open`, `open_hidden`, `Window`, `Label`, `Button`, `TextField`, `Checkbox`, `Slider`, `Canvas`, `ImageView`, `VStack`, `HStack`, `ScrollView`, `LazyColumn`, signals, and the test helpers (`click_at`, `key_at`, and the rest).
 
@@ -29,18 +29,18 @@ fn main(): Int {
 
 | Call | Role |
 | --- | --- |
-| `ui.backend()` | Window backend: `win32`, `x11`, `cocoa`, `canvas`, or `none`. This is not `sys.backend()` |
+| `ui.backend()` | Window backend: `win32`, `x11`, `cocoa`, `web`, or `none`. This is not `sys.backend()` |
 | `ui.platform()` | `windows`, `linux`, `macos`, `ios`, `android`, or `web`. Same OS as `os.platform()`, except the browser reports `web` while `os.platform()` reports `wasm` |
 | `ui.kind()` | `desktop`, `mobile`, or `web` |
 | `ui.supports(feature)` | Capability query for the active window backend |
 | `ui.use(name)` | Select a backend. Throws when the name is unknown, the backend is not on this host, or a window is still open |
 | `ui.backends()` | Names this host can select |
 
-`ui.supports` accepts `hidden`, `visible`, `windows`, `widgets`, `canvas`, `images`, `layout`, `clipboard`, `cursor`, and `web`.
+`ui.supports` accepts `hidden`, `visible`, `windows`, `widgets`, `canvas`, `images`, `layout`, `clipboard`, `cursor`, `web`, `events`, `keys`, `mouse`, `resize`, `close`, and `list`.
 
 `sys.backend()` reports the language runtime: `vm`, `interpreter`, `llvm`, or `wasm`. `os.platform()` reports the operating system: `windows`, `linux`, `macos`, or `wasm`. `ui.backend()` and `ui.supports` describe the window host. A program can print all three without mixing those names.
 
-Later optional backends (web DOM/canvas, GPUI, UIKit, Android views) plug into the same selection path. They are not in this release.
+Later optional backends (GPUI, UIKit, Android views) plug into the same selection path. They are not in this release.
 
 ## Layout
 
@@ -54,13 +54,17 @@ Later optional backends (web DOM/canvas, GPUI, UIKit, Android views) plug into t
 
 ## Widgets and events
 
-`Label`, `Button`, `TextField`, `Checkbox`, `Toggle`, `Slider`, `ImageView`, `Canvas`, `ScrollView`, and `LazyColumn` keep their current constructors and signals. `Button.clicked`, `TextField.changed` / `submitted`, `Checkbox.changed`, `Slider.changed`, and `Canvas.redraw` are the event hooks.
+`Label`, `Button`, `TextField`, `Checkbox`, `Toggle`, `Slider`, `ImageView`, `Canvas`, `ScrollView`, and `LazyColumn` keep their current constructors and signals. `Button.clicked`, `TextField.changed` / `submitted`, `Checkbox.changed`, `Slider.changed`, and `Canvas.redraw` are the widget event hooks.
 
-`Canvas.redraw` receives the window id and the canvas box so a program can draw with the window framebuffer helpers.
+`Window` also emits `clicked(x, y)`, `keyed(code, text)`, `mouse(x, y)`, `resized(w, h)`, and `closed()`. These fire for hidden windows when tests call `click_at`, `key_at`, `hover_at`, and `set_size`, and for visible windows when the native backend delivers the same events.
+
+`Canvas.redraw` receives the window id and the canvas box. Draw with `ui.fill`, `ui.stroke_rect`, `ui.line`, and `ui.draw_text`.
 
 ## Browser
 
-The wasm build keeps hidden windows for headless layout and tests. A visible `ui.open` throws `std.ui web backend is not available`. The playground shows that error and does not crash. A web backend is a later step.
+The wasm build uses the `web` backend. A visible `ui.open` creates a panel in the page. The title bar and the common widgets (`Label`, `Button`, `Checkbox`, `Slider`) are DOM elements. `Canvas` drawing and the rest of the software widgets paint onto a `<canvas>` in that panel. Hidden windows still use the software framebuffer and do not create a panel.
+
+`ui.backend()` is `web`. `ui.supports("visible")` and `ui.supports("web")` are true. `ui.use("canvas")` selects the same backend. The playground shows the panel in the Window output area. `rg web` bundles do the same. `Window.run` paints the panel and returns so the page can keep delivering clicks and keys.
 
 ## Mobile
 

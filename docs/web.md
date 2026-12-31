@@ -67,7 +67,7 @@ Open `hello.html` or `browser.html`. `examples/web/browser.rg` prints a line, us
 
 `rg web --serve` writes the bundle and serves it at a local `http://127.0.0.1` URL.
 
-The browser runtime is the same parser, checker, and bytecode VM as `rg run`. It embeds `builtin/std` and `builtin/TerraLite`. `extern` FFI, Lua, Godot, and visible desktop windows are not available in the browser. Hidden `std.ui` windows still use the software framebuffer. A visible `ui.open` throws `std.ui web backend is not available`. The playground reports that error and keeps running. `ui.platform()` is `web` and `ui.kind()` is `web`. `ui.backend()` is `canvas`. `ui.supports("visible")` is false. `time.sleep` busy-waits on the browser clock.
+The browser runtime is the same parser, checker, and bytecode VM as `rg run`. It embeds `builtin/std` and `builtin/TerraLite`. `extern` FFI, Lua, and Godot are not available in the browser. Hidden `std.ui` windows still use the software framebuffer. A visible `ui.open` opens a panel in the page: DOM widgets for the common controls, and a `<canvas>` for drawing. `ui.platform()` is `web` and `ui.kind()` is `web`. `ui.backend()` is `web`. `ui.supports("visible")` is true. `time.sleep` busy-waits on the browser clock.
 
 `std.audio` plays through the Web Audio API. `audio.backend()` is `webaudio` when the page can create an `AudioContext`, otherwise `none`. WAV load, tones, volume, stop, and wait use the same API as the desktop hosts. If the browser blocks autoplay, the first play still returns a voice and `wait` completes on the tone or file duration.
 

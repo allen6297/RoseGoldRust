@@ -1958,7 +1958,10 @@ static int32_t rg_ui_software_supports(const char *feature) {
     }
     return strcmp(feature, "hidden") == 0 || strcmp(feature, "widgets") == 0
             || strcmp(feature, "canvas") == 0 || strcmp(feature, "images") == 0
-            || strcmp(feature, "layout") == 0 || strcmp(feature, "clipboard") == 0;
+            || strcmp(feature, "layout") == 0 || strcmp(feature, "clipboard") == 0
+            || strcmp(feature, "events") == 0 || strcmp(feature, "keys") == 0
+            || strcmp(feature, "mouse") == 0 || strcmp(feature, "resize") == 0
+            || strcmp(feature, "close") == 0 || strcmp(feature, "list") == 0;
 }
 
 static int32_t rg_ui_headless_available(void) {
@@ -2300,6 +2303,14 @@ static void rg_ui_call(RGValue *dest, const char *name, RGValue *args, int32_t a
     }
     if (strcmp(name, "alive") == 0) {
         rg_set_bool(dest, win != NULL);
+        return;
+    }
+    if (strcmp(name, "mapped") == 0) {
+        rg_set_bool(dest, win != NULL && win->mapped);
+        return;
+    }
+    if (strcmp(name, "dom_begin") == 0 || strcmp(name, "dom_end") == 0 || strcmp(name, "dom_widget") == 0) {
+        rg_set_void(dest);
         return;
     }
     if (strcmp(name, "poll") == 0) {

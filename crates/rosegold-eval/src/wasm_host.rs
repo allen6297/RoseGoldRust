@@ -27,6 +27,34 @@ extern "C" {
     fn rg_audio_web_play(ptr: *const i16, frames: i32, volume_milli: i32) -> i32;
     fn rg_audio_web_stop(voice: i32);
     fn rg_audio_web_set_volume(volume_milli: i32);
+    fn rg_ui_web_available() -> i32;
+    fn rg_ui_web_open(id: i32, title_ptr: *const u8, title_len: usize, w: i32, h: i32) -> i32;
+    fn rg_ui_web_destroy(id: i32);
+    fn rg_ui_web_show(id: i32, visible: i32);
+    fn rg_ui_web_set_title(id: i32, title_ptr: *const u8, title_len: usize);
+    fn rg_ui_web_set_size(id: i32, w: i32, h: i32);
+    fn rg_ui_web_present(id: i32, fb_ptr: *const u32, w: i32, h: i32);
+    fn rg_ui_web_set_cursor(id: i32, kind: i32);
+    fn rg_ui_web_next_event() -> i32;
+    fn rg_ui_web_event_id() -> i32;
+    fn rg_ui_web_event_a() -> i32;
+    fn rg_ui_web_event_b() -> i32;
+    fn rg_ui_web_event_text_len() -> usize;
+    fn rg_ui_web_event_copy_text(ptr: *mut u8);
+    fn rg_ui_web_dom_begin(id: i32);
+    fn rg_ui_web_dom_widget(
+        id: i32,
+        kind_ptr: *const u8,
+        kind_len: usize,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        text_ptr: *const u8,
+        text_len: usize,
+        value: i32,
+    );
+    fn rg_ui_web_dom_end(id: i32);
 }
 
 pub fn now_ms() -> i64 {
@@ -103,4 +131,91 @@ pub fn web_stop(voice: i32) {
 
 pub fn web_set_volume(volume_milli: i32) {
     unsafe { rg_audio_web_set_volume(volume_milli) }
+}
+
+pub fn ui_available() -> bool {
+    unsafe { rg_ui_web_available() != 0 }
+}
+
+pub fn ui_open(id: i64, title: &str, w: i32, h: i32) -> bool {
+    unsafe { rg_ui_web_open(id as i32, title.as_ptr(), title.len(), w, h) != 0 }
+}
+
+pub fn ui_destroy(id: i64) {
+    unsafe { rg_ui_web_destroy(id as i32) }
+}
+
+pub fn ui_show(id: i64, visible: bool) {
+    unsafe { rg_ui_web_show(id as i32, if visible { 1 } else { 0 }) }
+}
+
+pub fn ui_set_title(id: i64, title: &str) {
+    unsafe { rg_ui_web_set_title(id as i32, title.as_ptr(), title.len()) }
+}
+
+pub fn ui_set_size(id: i64, w: i32, h: i32) {
+    unsafe { rg_ui_web_set_size(id as i32, w, h) }
+}
+
+pub fn ui_present(id: i64, fb: &[u32], w: i32, h: i32) {
+    unsafe { rg_ui_web_present(id as i32, fb.as_ptr(), w, h) }
+}
+
+pub fn ui_set_cursor(id: i64, kind: i32) {
+    unsafe { rg_ui_web_set_cursor(id as i32, kind) }
+}
+
+pub struct UiWebEvent {
+    pub kind: i32,
+    pub id: i64,
+    pub a: i32,
+    pub b: i32,
+    pub text: String,
+}
+
+pub fn ui_next_event() -> Option<UiWebEvent> {
+    let kind = unsafe { rg_ui_web_next_event() };
+    if kind == 0 {
+        return None;
+    }
+    let id = unsafe { rg_ui_web_event_id() } as i64;
+    let a = unsafe { rg_ui_web_event_a() };
+    let b = unsafe { rg_ui_web_event_b() };
+    let len = unsafe { rg_ui_web_event_text_len() };
+    let mut buf = vec![0u8; len];
+    if len > 0 {
+        unsafe { rg_ui_web_event_copy_text(buf.as_mut_ptr()) };
+    }
+    Some(UiWebEvent {
+        kind,
+        id,
+        a,
+        b,
+        text: String::from_utf8_lossy(&buf).into_owned(),
+    })
+}
+
+pub fn ui_dom_begin(id: i64) {
+    unsafe { rg_ui_web_dom_begin(id as i32) }
+}
+
+pub fn ui_dom_widget(id: i64, kind: &str, x: i32, y: i32, w: i32, h: i32, text: &str, value: i32) {
+    unsafe {
+        rg_ui_web_dom_widget(
+            id as i32,
+            kind.as_ptr(),
+            kind.len(),
+            x,
+            y,
+            w,
+            h,
+            text.as_ptr(),
+            text.len(),
+            value,
+        )
+    }
+}
+
+pub fn ui_dom_end(id: i64) {
+    unsafe { rg_ui_web_dom_end(id as i32) }
 }

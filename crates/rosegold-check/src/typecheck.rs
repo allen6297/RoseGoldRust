@@ -2487,12 +2487,13 @@ impl<'a> TypeChecker<'a> {
             "clip_push" | "text" => self.check_arity(label, 5, n, line, col),
             "image" => self.check_arity(label, 4, n, line, col),
             "text_width" | "image_width" | "image_height" | "clipboard_set" | "close" | "show"
-            | "hide" | "poll" | "next_frame" | "alive" | "title" | "width" | "height"
-            | "present" | "mouse_x" | "mouse_y" | "mouse_down" | "take_click"
+            | "hide" | "poll" | "next_frame" | "alive" | "mapped" | "title" | "width"
+            | "height" | "present" | "mouse_x" | "mouse_y" | "mouse_down" | "take_click"
             | "take_right_click" | "take_key" | "key_code" | "key_text" | "take_scroll"
-            | "scroll_dx" | "scroll_dy" | "clip_pop" | "supports" => {
+            | "scroll_dx" | "scroll_dy" | "clip_pop" | "supports" | "dom_begin" | "dom_end" => {
                 self.check_arity(label, 1, n, line, col)
             }
+            "dom_widget" => self.check_arity(label, 8, n, line, col),
             "use" => {
                 self.check_arity(label, 1, n, line, col);
                 self.require_try(true, name, line, col);
@@ -5146,8 +5147,8 @@ fn host_return(module: &str, name: &str) -> String {
         "__ui" => match name {
             "open" => "Int".into(),
             "title" | "backend" | "platform" | "key_text" | "clipboard_get" => "String".into(),
-            "alive" | "poll" | "mouse_down" | "take_click" | "take_right_click" | "take_key"
-            | "take_scroll" | "supports" => "Bool".into(),
+            "alive" | "mapped" | "poll" | "mouse_down" | "take_click" | "take_right_click"
+            | "take_key" | "take_scroll" | "supports" => "Bool".into(),
             "next_frame" => "Future[Bool]".into(),
             "width" | "height" | "count" | "mouse_x" | "mouse_y" | "key_code" | "scroll_dx"
             | "scroll_dy" | "text_width" | "font_height" | "image_width" | "image_height" => {

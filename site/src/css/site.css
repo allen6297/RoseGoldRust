@@ -267,6 +267,16 @@ th { background: var(--bg-elev); }
   resize: vertical;
 }
 .out { min-height: 8rem; padding: 0.8rem; }
+.rg-ui-root { display: flex; flex-direction: column; gap: 0.8rem; min-height: 2rem; }
+.rg-ui-window { border: 1px solid var(--line); background: var(--bg-elev); box-shadow: var(--shadow); width: max-content; max-width: 100%; }
+.rg-ui-title { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; padding: 0.35rem 0.6rem; background: var(--accent); color: var(--accent-ink); font-size: 0.92rem; }
+.rg-ui-close { border: 0; background: transparent; color: inherit; font-size: 1.1rem; cursor: pointer; }
+.rg-ui-body { position: relative; background: #f2f2f2; }
+.rg-ui-canvas { display: block; max-width: 100%; }
+.rg-ui-widgets { position: absolute; inset: 0; }
+.rg-ui-label, .rg-ui-button, .rg-ui-check, .rg-ui-slider, .rg-ui-draw { position: absolute; box-sizing: border-box; font-family: var(--sans); }
+.rg-ui-button { border: 0; color: #fff; border-radius: 6px; cursor: pointer; }
+.rg-ui-check { display: flex; align-items: center; color: #2c2222; }
 .diags { padding-left: 1.2rem; }
 .diags li { margin: 0.3rem 0; }
 .diags .error { color: var(--danger); }

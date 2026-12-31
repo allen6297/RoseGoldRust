@@ -1963,6 +1963,10 @@ class Label impl Widget {
         /// `Label` field `i`.
         /// Platform: same as this crate.
         var i = 0;
+        if (web_panel(win_id)) {
+            __ui.dom_widget(win_id, "label", x, y, w, height(w), text, color.value());
+            return;
+        }
         while (i < len(lines)) {
             __ui.text(win_id, x, y + i * step, lines[i], color.value());
             i = i + 1;
@@ -2250,6 +2254,10 @@ class Button impl Widget {
             bg = pressed;
         } elif (hot) {
             bg = hover;
+        }
+        if (web_panel(win_id)) {
+            __ui.dom_widget(win_id, "button", x, y, w, h, text, bg.value());
+            return;
         }
         fill_round(win_id, x, y, w, h, corner_r(), bg.value());
         if (focused && enabled) {
@@ -3719,6 +3727,16 @@ class Checkbox impl Widget {
         if (enabled && pointer_over(win_id, x, y, w, h)) {
             cursor_hand(win_id);
         }
+        if (web_panel(win_id)) {
+            /// `Checkbox` field `flag`.
+            /// Platform: same as this crate.
+            var flag = 0;
+            if (checked) {
+                flag = 1;
+            }
+            __ui.dom_widget(win_id, "checkbox", x, y, w, h, label, flag);
+            return;
+        }
         /// `Checkbox` field `box`.
         /// Platform: same as this crate.
         var box = 18;
@@ -5115,6 +5133,9 @@ class Canvas impl Widget {
     /// Throws: none
     /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
     fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
+        if (web_panel(win_id)) {
+            __ui.dom_widget(win_id, "canvas", x, y, w, h_px, "", 0);
+        }
         __ui.fill(win_id, x, y, w, h_px, fill.value());
         __ui.stroke_rect(win_id, x, y, w, h_px, stroke.value());
         __ui.line(win_id, x + 8, y + h_px - 8, x + w - 8, y + 8, stroke.value());
@@ -5375,6 +5396,10 @@ class Slider impl Widget {
         }
         if (!__ui.mouse_down(win_id)) {
             dragging = false;
+        }
+        if (web_panel(win_id)) {
+            __ui.dom_widget(win_id, "slider", x, y, w, h, "", value);
+            return;
         }
         /// `Slider` field `mid`.
         /// Platform: same as this crate.

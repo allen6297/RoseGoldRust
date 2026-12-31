@@ -29,11 +29,10 @@ pub use interp::{
     install_godot_host, launch_godot_project, link_godot, link_native, link_native_live,
     link_native_target,
     open_godot, run_file, run_file_debug, run_file_fn, run_file_fn_live, run_file_live,
-    run_file_tree_walk, run_source, run_source_debug, run_source_fn, run_source_tree_walk,
-    set_print_hook,
-    test_cases, test_file, test_source, BytecodeFnStatus, DebugLaunch, GuiElement, GuiScreen,
-    Native, TestCase,
-    NativeFile, Outcome, Session, SettingOption,
+    run_file_tree_walk, run_source, run_source_debug, run_source_fn, run_source_keep,
+    run_source_tree_walk, set_print_hook, test_cases, test_file, test_source, BytecodeFnStatus,
+    DebugLaunch, GuiElement, GuiScreen, Interp, Native, NativeFile, Outcome, Session,
+    SettingOption, TestCase,
 };
 pub use repl::{Repl, ReplOutcome};
 pub use value::Value;

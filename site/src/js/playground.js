@@ -1,13 +1,9 @@
 import { renderResult } from "./host.js";
+import { bindUiMemory, driveUi, resetUi, uiImports } from "./ui.js";
 
 const ENTRY = "/app/main.rg";
 
 const NATIVE = [
-  {
-    test: /\bimport\s+(std\.)?ui\b|\bfrom\s+(std\.)?ui\b|\bui\.open\b/,
-    message:
-      "std.ui web backend is not available. The playground cannot open native windows. Hidden windows still run. Use rg on a desktop host for a visible window.",
-  },
   {
     test: /\bimport\s+(std\.)?process\b|\bprocess\.(run|env|has_env)\b/,
     message:
@@ -97,7 +93,7 @@ function nativeNotes(source) {
 function rewriteMessage(message) {
   if (!message) return message;
   if (message.includes("cannot create window")) {
-    return message + "\nstd.ui windows need a desktop host. The playground cannot open native windows.";
+    return message + "\nThe web UI backend could not open a panel in this page.";
   }
   if (message.includes("process.run is not available in the browser")) {
     return message + "\nThe playground cannot start other programs.";
@@ -234,10 +230,12 @@ async function instantiate() {
       rg_audio_web_set_volume: (volumeMilli) => {
         audioHost.master = Math.max(0, Math.min(1, volumeMilli / 1000));
       },
+      ...uiImports(),
     },
   };
   const { instance } = await WebAssembly.instantiate(wasmBytes, imports);
   wasmExports = instance.exports;
+  bindUiMemory(instance.exports.memory);
   return instance.exports;
 }
 
@@ -265,6 +263,7 @@ async function runProgram() {
   writeHash(source);
   stdoutEl.textContent = "";
   filesEl.innerHTML = "";
+  resetUi();
   showDiags([]);
   const notes = nativeNotes(source);
   const blocking = notes.filter((n) => !n.warnOnly);
@@ -295,6 +294,11 @@ async function runProgram() {
     const result = mountAndCall(exports, source, "rg_run");
     result.message = rewriteMessage(result.message || "");
     renderResult(result, stdoutEl, filesEl);
+    if (result.ui) {
+      driveUi(exports, (chunk) => {
+        stdoutEl.textContent += chunk;
+      });
+    }
     const diags = [];
     if (notes.length) {
       for (const note of notes) {
