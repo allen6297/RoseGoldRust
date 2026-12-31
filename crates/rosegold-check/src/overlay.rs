@@ -23,12 +23,18 @@ pub fn is_active() -> bool {
 pub fn read_to_string(path: impl AsRef<Path>) -> std::io::Result<String> {
     let path = path.as_ref();
     if let Some(text) = lookup(path) {
-        return Ok(text);
+        return Ok(program_text(path, text));
     }
     if crate::vfs::is_active() {
-        return crate::vfs::read_to_string(path);
+        let text = crate::vfs::read_to_string(path)?;
+        return Ok(program_text(path, text));
     }
-    std::fs::read_to_string(path)
+    let text = std::fs::read_to_string(path)?;
+    Ok(program_text(path, text))
+}
+
+fn program_text(path: &Path, text: String) -> String {
+    rosegold_syntax::analysis_source(&path.to_string_lossy(), &text)
 }
 
 fn lookup(path: &Path) -> Option<String> {

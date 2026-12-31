@@ -146,6 +146,9 @@ pub fn serve<R: BufRead, W: Write>(mut input: R, output: &mut W) {
             "workspace/diagnostic" => {
                 reply(output, id, workspace_diagnostic_result(&docs, &roots));
             }
+            "rosegold/markdownBlocks" => {
+                reply(output, id, markdown_blocks_result(&docs, &msg));
+            }
             _ => {
                 if let Some(id) = id {
                     write_message(
@@ -229,8 +232,9 @@ fn hover_result(docs: &HashMap<String, Doc>, msg: &Json) -> Json {
     let Some((doc, offset)) = doc_offset(docs, msg) else {
         return Json::Null;
     };
+    let text = view_text(doc);
     install(docs);
-    let info = hover::at(&doc.text, &doc.path, offset);
+    let info = hover::at(&text, &doc.path, offset);
     clear();
     let Some(info) = info else {
         return Json::Null;
@@ -250,7 +254,7 @@ fn hover_result(docs: &HashMap<String, Doc>, msg: &Json) -> Json {
         ),
         (
             "range",
-            range_from_offsets(&doc.text, info.start, info.end),
+            range_from_offsets(&text, info.start, info.end),
         ),
     ])
 }
@@ -259,13 +263,14 @@ fn definition_result(docs: &HashMap<String, Doc>, msg: &Json) -> Json {
     let Some((doc, offset)) = doc_offset(docs, msg) else {
         return Json::Null;
     };
+    let source = view_text(doc);
     install(docs);
-    let loc = goto::at(&doc.text, &doc.path, offset);
+    let loc = goto::at(&source, &doc.path, offset);
     clear();
     let Some(loc) = loc else {
         return Json::Null;
     };
-    let text = file_text(docs, &loc.path, &doc.text);
+    let text = file_text(docs, &loc.path, &source);
     location_json(&loc.path, &text, loc.line, loc.col, loc.start, loc.end)
 }
 
@@ -273,8 +278,9 @@ fn completion_result(docs: &HashMap<String, Doc>, msg: &Json) -> Json {
     let Some((doc, offset)) = doc_offset(docs, msg) else {
         return Json::Arr(Vec::new());
     };
+    let text = view_text(doc);
     install(docs);
-    let items = completions::suggest(&doc.text, &doc.path, offset);
+    let items = completions::suggest(&text, &doc.path, offset);
     clear();
     Json::Arr(
         items
@@ -295,10 +301,11 @@ fn symbol_result(docs: &HashMap<String, Doc>, msg: &Json) -> Json {
     let Some(doc) = docs.get(&uri) else {
         return Json::Arr(Vec::new());
     };
+    let text = view_text(doc);
     Json::Arr(
-        symbols::document_symbols(&doc.text, &doc.path)
+        symbols::document_symbols(&text, &doc.path)
             .iter()
-            .map(|s| symbol_json(&doc.text, s))
+            .map(|s| symbol_json(&text, s))
             .collect(),
     )
 }
@@ -308,7 +315,11 @@ fn format_result(docs: &HashMap<String, Doc>, msg: &Json) -> Json {
     let Some(doc) = docs.get(&uri) else {
         return Json::Arr(Vec::new());
     };
-    let result = format::format_source(&doc.text, &doc.path, &Options::default());
+    let result = if rosegold_syntax::is_markdown_path(&doc.path) {
+        rosegold_syntax::markdown::format_markdown(&doc.text, &doc.path, &Options::default())
+    } else {
+        format::format_source(&doc.text, &doc.path, &Options::default())
+    };
     if !result.ok {
         return Json::Arr(Vec::new());
     }
@@ -329,8 +340,9 @@ fn signature_result(docs: &HashMap<String, Doc>, msg: &Json) -> Json {
     let Some((doc, offset)) = doc_offset(docs, msg) else {
         return Json::Null;
     };
+    let text = view_text(doc);
     install(docs);
-    let info = signatures::at(&doc.text, &doc.path, offset);
+    let info = signatures::at(&text, &doc.path, offset);
     clear();
     let Some(info) = info else {
         return Json::Null;
@@ -369,13 +381,14 @@ fn references_result(docs: &HashMap<String, Doc>, msg: &Json) -> Json {
             _ => None,
         })
         .unwrap_or(true);
+    let source = view_text(doc);
     install(docs);
-    let hits = usages::including_crates_filtered(&doc.text, &doc.path, offset, include_declaration);
+    let hits = usages::including_crates_filtered(&source, &doc.path, offset, include_declaration);
     clear();
     Json::Arr(
         hits.iter()
             .map(|hit| {
-                let text = file_text(docs, &hit.path, &doc.text);
+                let text = file_text(docs, &hit.path, &source);
                 location_json(&hit.path, &text, hit.line, hit.col, hit.start, hit.end)
             })
             .collect(),
@@ -386,8 +399,9 @@ fn prepare_rename_result(docs: &HashMap<String, Doc>, msg: &Json) -> Json {
     let Some((doc, offset)) = doc_offset(docs, msg) else {
         return Json::Null;
     };
+    let text = view_text(doc);
     install(docs);
-    let hit = rename::prepare(&doc.text, &doc.path, offset);
+    let hit = rename::prepare(&text, &doc.path, offset);
     clear();
     let Some(hit) = hit else {
         return Json::Null;
@@ -395,7 +409,7 @@ fn prepare_rename_result(docs: &HashMap<String, Doc>, msg: &Json) -> Json {
     jobj(vec![
         (
             "range",
-            range_from_line_col(&doc.text, hit.line, hit.col, hit.start, hit.end),
+            range_from_line_col(&text, hit.line, hit.col, hit.start, hit.end),
         ),
         ("placeholder", jstr(hit.name)),
     ])
@@ -413,13 +427,14 @@ fn rename_result(docs: &HashMap<String, Doc>, msg: &Json) -> Json {
     let Some((doc, offset)) = doc_offset(docs, msg) else {
         return Json::Null;
     };
+    let source = view_text(doc);
     install(docs);
-    let hits = rename::rewrite_hits(&doc.text, &doc.path, offset);
-    let moved = rename::module_move(&doc.text, &doc.path, offset, new_name);
+    let hits = rename::rewrite_hits(&source, &doc.path, offset);
+    let moved = rename::module_move(&source, &doc.path, offset, new_name);
     clear();
     let mut changes: HashMap<String, Vec<Json>> = HashMap::new();
     for hit in hits {
-        let text = file_text(docs, &hit.path, &doc.text);
+        let text = file_text(docs, &hit.path, &source);
         let uri = path_to_uri(&hit.path);
         changes.entry(uri).or_default().push(jobj(vec![
             (
@@ -462,14 +477,15 @@ fn code_action_result(docs: &HashMap<String, Doc>, msg: &Json) -> Json {
     let range = msg.get("params").and_then(|p| p.get("range"));
     let start = range
         .and_then(|r| r.get("start"))
-        .map(|p| lsp_offset(&doc.text, p))
+        .map(|p| lsp_offset(&view_text(doc), p))
         .unwrap_or(0);
     let end = range
         .and_then(|r| r.get("end"))
-        .map(|p| lsp_offset(&doc.text, p))
+        .map(|p| lsp_offset(&view_text(doc), p))
         .unwrap_or(start);
+    let source = view_text(doc);
     install(docs);
-    let found = actions::collect(&doc.text, &doc.path, start, end, false);
+    let found = actions::collect(&source, &doc.path, start, end, false);
     clear();
     Json::Arr(
         found
@@ -477,7 +493,7 @@ fn code_action_result(docs: &HashMap<String, Doc>, msg: &Json) -> Json {
             .map(|action| {
                 let mut changes: HashMap<String, Vec<Json>> = HashMap::new();
                 for edit in &action.edits {
-                    let text = file_text(docs, &edit.path, &doc.text);
+                    let text = file_text(docs, &edit.path, &source);
                     changes
                         .entry(path_to_uri(&edit.path))
                         .or_default()
@@ -514,8 +530,9 @@ fn inlay_result(docs: &HashMap<String, Doc>, msg: &Json) -> Json {
     let Some(doc) = docs.get(&uri) else {
         return Json::Arr(Vec::new());
     };
+    let text = view_text(doc);
     install(docs);
-    let hints = inlays::collect(&doc.text, &doc.path);
+    let hints = inlays::collect(&text, &doc.path);
     clear();
     Json::Arr(
         hints
@@ -525,7 +542,7 @@ fn inlay_result(docs: &HashMap<String, Doc>, msg: &Json) -> Json {
                     InlayKind::Param => 2,
                     InlayKind::Type => 1,
                 };
-                let col = pos::utf16_col(&doc.text, hint.line, hint.col).saturating_sub(1);
+                let col = pos::utf16_col(&text, hint.line, hint.col).saturating_sub(1);
                 jobj(vec![
                     ("position", position(hint.line.saturating_sub(1), col)),
                     ("label", jstr(hint.label.clone())),
@@ -569,7 +586,7 @@ fn publish_workspace(output: &mut impl Write, docs: &HashMap<String, Doc>, roots
         }
     } else {
         for root in roots {
-            files.extend(rosegold_syntax::list_rg_files(std::path::Path::new(root)));
+            files.extend(rosegold_syntax::list_program_files(std::path::Path::new(root)));
         }
     }
     let mut seen = std::collections::HashSet::new();
@@ -622,15 +639,32 @@ fn publish(output: &mut impl Write, docs: &HashMap<String, Doc>, uri: &str) {
 }
 
 fn diagnostic_items(doc: &Doc) -> Vec<Json> {
+    let text = view_text(doc);
+    if rosegold_syntax::is_markdown_path(&doc.path)
+        && rosegold_syntax::markdown::blocks(&doc.text).is_empty()
+    {
+        return vec![jobj(vec![
+            (
+                "range",
+                jobj(vec![("start", position(0, 0)), ("end", position(0, 1))]),
+            ),
+            ("severity", jnum(1)),
+            ("source", jstr("rosegold")),
+            (
+                "message",
+                jstr("no ```rg or ```rosegold blocks"),
+            ),
+        ])];
+    }
     let diags = check_source(&doc.text, &doc.path);
     let mut items = Vec::new();
     for d in diags {
         if !d.file.is_empty() && !rosegold_check::same_rg_file(&d.file, &doc.path) {
             continue;
         }
-        let extra = diagnostics::span_hint(&doc.text, &doc.path, &d);
-        let start_col = pos::utf16_col(&doc.text, d.line, d.col).saturating_sub(1);
-        let end_col = pos::utf16_col(&doc.text, extra.end_line, extra.end_col).saturating_sub(1);
+        let extra = diagnostics::span_hint(&text, &doc.path, &d);
+        let start_col = pos::utf16_col(&text, d.line, d.col).saturating_sub(1);
+        let end_col = pos::utf16_col(&text, extra.end_line, extra.end_col).saturating_sub(1);
         let severity = if d.severity == "warning" { 2 } else { 1 };
         let mut message = d.message.clone();
         if !extra.hint.is_empty() {
@@ -682,7 +716,7 @@ fn workspace_diagnostic_result(docs: &HashMap<String, Doc>, roots: &[String]) ->
         }
     } else {
         for root in roots {
-            files.extend(rosegold_syntax::list_rg_files(std::path::Path::new(root)));
+            files.extend(rosegold_syntax::list_program_files(std::path::Path::new(root)));
         }
     }
     for doc in docs.values() {
@@ -813,7 +847,8 @@ fn doc_offset<'a>(docs: &'a HashMap<String, Doc>, msg: &Json) -> Option<(&'a Doc
     let uri = doc_uri(msg);
     let doc = docs.get(&uri)?;
     let pos = msg.get("params")?.get("position")?;
-    Some((doc, lsp_offset(&doc.text, pos)))
+    let text = view_text(doc);
+    Some((doc, lsp_offset(&text, pos)))
 }
 
 fn lsp_offset(source: &str, pos_json: &Json) -> usize {
@@ -852,10 +887,37 @@ fn doc_uri(msg: &Json) -> String {
         .to_string()
 }
 
+fn view_text(doc: &Doc) -> String {
+    rosegold_syntax::analysis_source(&doc.path, &doc.text)
+}
+
+fn markdown_blocks_result(docs: &HashMap<String, Doc>, msg: &Json) -> Json {
+    let uri = doc_uri(msg);
+    let Some(doc) = docs.get(&uri) else {
+        return Json::Arr(Vec::new());
+    };
+    let found = rosegold_syntax::markdown::blocks(&doc.text);
+    Json::Arr(
+        found
+            .iter()
+            .map(|block| {
+                jobj(vec![
+                    ("index", jnum(block.index as i64)),
+                    ("tag", jstr(block.tag.clone())),
+                    ("start_line", jnum(block.start_line as i64)),
+                    ("end_line", jnum(block.end_line as i64)),
+                    ("code_start_line", jnum(block.code_start_line as i64)),
+                    ("code_end_line", jnum(block.code_end_line as i64)),
+                ])
+            })
+            .collect(),
+    )
+}
+
 fn install(docs: &HashMap<String, Doc>) {
     let files: Vec<(String, String)> = docs
         .values()
-        .map(|d| (d.path.clone(), d.text.clone()))
+        .map(|d| (d.path.clone(), view_text(d)))
         .collect();
     crate::buffers::set_open(files.clone());
     rosegold_check::set_source_overlay(files);
@@ -869,7 +931,7 @@ fn clear() {
 fn file_text(docs: &HashMap<String, Doc>, path: &str, fallback: &str) -> String {
     docs.values()
         .find(|d| rosegold_check::same_rg_file(&d.path, path))
-        .map(|d| d.text.clone())
+        .map(view_text)
         .or_else(|| crate::buffers::read_text(path))
         .unwrap_or_else(|| fallback.to_string())
 }

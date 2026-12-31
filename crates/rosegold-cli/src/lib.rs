@@ -8,7 +8,7 @@ mod suite;
 mod web;
 
 pub use commands::{execute, fmt_program, VERSION};
-pub use format::{format_source, list_rg_files, FormatResult, Options};
+pub use format::{format_source, list_program_files, list_rg_files, FormatResult, Options};
 
 use std::path::PathBuf;
 

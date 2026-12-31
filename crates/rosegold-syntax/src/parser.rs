@@ -75,6 +75,8 @@ struct Parser {
 }
 
 pub fn parse_source(source: &str, file: &str) -> (Program, Vec<Diagnostic>) {
+    let prepared = crate::markdown::analysis_source(file, source);
+    let source = prepared.as_str();
     let mut errors = Vec::new();
     let tokens = tokenize(source, file, &mut errors);
     let mut parser = Parser {

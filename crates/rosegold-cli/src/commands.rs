@@ -8,7 +8,7 @@ use rosegold_eval::{
 };
 use rosegold_syntax::Diagnostic;
 
-use crate::format::{self, list_rg_files, Options};
+use crate::format::{self, list_program_files, list_rg_files, Options};
 use crate::project::{self, Project};
 use crate::scaffold;
 use crate::suite;
@@ -23,6 +23,18 @@ pub fn execute(args: &[String], cwd: &Path, stdin: &str) -> i32 {
         print_help();
         return 0;
     }
+    let stripped;
+    let args = match take_block_flag(args) {
+        Ok(None) => args,
+        Ok(Some(next)) => {
+            stripped = next;
+            &stripped
+        }
+        Err(message) => {
+            eprintln!("{message}");
+            return 2;
+        }
+    };
     let cmd = args[0].as_str();
     let rest = &args[1..];
     if is_command(cmd, "help") {
@@ -41,6 +53,9 @@ pub fn execute(args: &[String], cwd: &Path, stdin: &str) -> i32 {
     }
     if is_command(cmd, "check") {
         return check_program(rest, cwd, stdin);
+    }
+    if cmd == "md-blocks" || cmd == "--md-blocks" {
+        return md_blocks_program(rest, cwd);
     }
     if is_command(cmd, "fmt") {
         return fmt_program(rest, cwd);
@@ -117,6 +132,11 @@ fn ir_program(args: &[String], cwd: &Path) -> i32 {
             return 1;
         }
     };
+    if let Err(err) = rosegold_syntax::markdown::require_program(&file.display().to_string(), &source)
+    {
+        eprintln!("{err}");
+        return 1;
+    }
     match dump_ir(&source, &file.display().to_string()) {
         Ok(text) => {
             print!("{text}");
@@ -350,6 +370,10 @@ fn llvm_program(args: &[String], cwd: &Path) -> i32 {
         }
     };
     let file_name = file.display().to_string();
+    if let Err(err) = rosegold_syntax::markdown::require_program(&file_name, &source) {
+        eprintln!("{err}");
+        return 1;
+    }
     let (program, diags) = rosegold_syntax::parse_source(&source, &file_name);
     if !diags.is_empty() {
         for d in &diags {
@@ -548,7 +572,12 @@ fn fmt_file(file: &Path, opts: &Options, write: bool, check_only: bool) -> i32 {
         }
     };
     let normalized = normalize_newlines(&original);
-    let fmt = format::format_source(&normalized, &file.display().to_string(), opts);
+    let path = file.display().to_string();
+    let fmt = if rosegold_syntax::is_markdown_path(&path) {
+        rosegold_syntax::markdown::format_markdown(&normalized, &path, opts)
+    } else {
+        format::format_source(&normalized, &path, opts)
+    };
     if !fmt.ok {
         eprintln!("{}: {}", file.display(), fmt.message);
         return if fmt.exit_code != 0 { fmt.exit_code } else { 1 };
@@ -685,13 +714,36 @@ fn check_program(args: &[String], cwd: &Path, stdin: &str) -> i32 {
             eprintln!("Usage: check [--json] [--stdin] <file>");
             return 2;
         }
-        check_source(stdin, &path)
+        {
+            if let Err(err) = rosegold_syntax::markdown::require_program(&path, stdin) {
+                let diag = Diagnostic::new(path.clone(), 1, 1, "error", err, "error");
+                if json {
+                    print!("{}", diagnostics_json(&[diag]));
+                } else {
+                    eprintln!("{}", diag.to_human());
+                }
+                return 1;
+            }
+            check_source(stdin, &path)
+        }
     } else if let Some(dir) = dir {
         check_directory(&dir)
     } else {
         let file = file.unwrap();
         match fs::read_to_string(&file) {
-            Ok(source) => check_source(&source, &file.display().to_string()),
+            Ok(source) => {
+                let path = file.display().to_string();
+                if let Err(err) = rosegold_syntax::markdown::require_program(&path, &source) {
+                    let diag = Diagnostic::new(path, 1, 1, "error", err, "error");
+                    if json {
+                        print!("{}", diagnostics_json(&[diag]));
+                    } else {
+                        eprintln!("{}", diag.to_human());
+                    }
+                    return 1;
+                }
+                check_source(&source, &file.display().to_string())
+            }
             Err(_) => {
                 eprintln!("cannot open {}", file.display());
                 return 2;
@@ -714,7 +766,7 @@ fn check_program(args: &[String], cwd: &Path, stdin: &str) -> i32 {
 
 fn check_directory(dir: &Path) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
-    for file in list_rg_files(dir) {
+    for file in list_program_files(dir) {
         match fs::read_to_string(&file) {
             Ok(source) => diags.extend(check_source(&source, &file.display().to_string())),
             Err(err) => diags.push(Diagnostic::new(
@@ -856,12 +908,13 @@ fn test_files(cwd: &Path, path_arg: &str) -> Result<Vec<PathBuf>, String> {
     if !target.is_dir() {
         return Err(format!("cannot open {}", target.display()));
     }
-    let mut files = list_rg_files(&target);
+    let mut files = list_program_files(&target);
     files.retain(|file| {
         let Ok(source) = fs::read_to_string(file) else {
             return false;
         };
-        source.contains("@test")
+        let shown = file.display().to_string();
+        rosegold_syntax::analysis_source(&shown, &source).contains("@test")
     });
     Ok(files)
 }
@@ -959,6 +1012,92 @@ fn missing_entry(project: &Project) -> Diagnostic {
         format!("entry '{}' not found", project.entry),
         "error",
     )
+}
+
+fn take_block_flag(args: &[String]) -> Result<Option<Vec<String>>, String> {
+    let mut only = None;
+    let mut out = Vec::new();
+    let mut i = 0;
+    let mut seen = false;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--" {
+            out.extend(args[i..].iter().cloned());
+            break;
+        }
+        if arg == "--block" {
+            if i + 1 >= args.len() {
+                return Err("Usage: --block n".to_string());
+            }
+            let index = args[i + 1]
+                .parse::<usize>()
+                .map_err(|_| format!("invalid --block {}", args[i + 1]))?;
+            only = Some(index);
+            seen = true;
+            i += 2;
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--block=") {
+            let index = value
+                .parse::<usize>()
+                .map_err(|_| format!("invalid --block {value}"))?;
+            only = Some(index);
+            seen = true;
+            i += 1;
+            continue;
+        }
+        out.push(args[i].clone());
+        i += 1;
+    }
+    rosegold_syntax::markdown::set_only_block(only);
+    if seen {
+        Ok(Some(out))
+    } else {
+        Ok(None)
+    }
+}
+
+fn md_blocks_program(args: &[String], cwd: &Path) -> i32 {
+    let mut json = false;
+    let mut path = String::new();
+    for arg in args {
+        if arg == "--json" || arg == "-j" {
+            json = true;
+        } else if path.is_empty() {
+            path = arg.clone();
+        } else {
+            eprintln!("Usage: md-blocks [--json] <file.md>");
+            return 2;
+        }
+    }
+    if path.is_empty() {
+        eprintln!("Usage: md-blocks [--json] <file.md>");
+        return 2;
+    }
+    let file = project::resolve(cwd, Path::new(&path));
+    let source = match fs::read_to_string(&file) {
+        Ok(source) => source,
+        Err(_) => {
+            eprintln!("cannot open {}", file.display());
+            return 2;
+        }
+    };
+    if !rosegold_syntax::is_markdown_path(&file.display().to_string()) {
+        eprintln!("{} is not a Markdown file", file.display());
+        return 2;
+    }
+    let found = rosegold_syntax::markdown::blocks(&source);
+    if json {
+        println!("{}", rosegold_syntax::markdown::blocks_json(&source));
+    } else {
+        for block in &found {
+            println!(
+                "{} {} {}-{}",
+                block.index, block.tag, block.start_line, block.end_line
+            );
+        }
+    }
+    0
 }
 
 fn is_project_name(name: &str) -> bool {
@@ -1066,13 +1205,15 @@ fn print_help() {
     println!("Commands:");
     print_aliases("help");
     print_aliases("run");
-    println!("      run [--fn name] [file] [args...]");
+    println!("      run [--fn name] [--block n] [file] [args...]");
     println!("      run --fn name   call one zero-argument function instead of main");
     println!("  repl");
     println!("      repl    interactive session; :help lists meta-commands");
     print_aliases("check");
-    println!("      check [--json] [--stdin] [file|dir]");
+    println!("      check [--json] [--stdin] [--block n] [file|dir]");
     println!("      check --stdin <file>   read source from stdin; <file> is the reported path");
+    println!("  md-blocks [--json] <file.md>");
+    println!("      md-blocks    list ```rg and ```rosegold fences; --block n is 0-based");
     print_aliases("fmt");
     println!("      fmt [--write|-w] [--check] [--compact] [--no-comments] [file|dir]");
     print_aliases("test");
@@ -1091,7 +1232,7 @@ fn print_help() {
     print_aliases("llvm");
     println!("      llvm [file]");
     println!("      llvm --link [file] [-o out]");
-    println!("      llvm --run [file] [args...]");
+    println!("      llvm --run [--block n] [file] [args...]");
     println!("      llvm --test [file]");
     println!("      llvm --test --run [file]");
     println!("      llvm --godot [file] [-o out]");

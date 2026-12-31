@@ -93,6 +93,8 @@ pub fn check(
     diags: &mut Vec<Diagnostic>,
     godot: bool,
 ) {
+    let prepared = rosegold_syntax::analysis_source(file, source);
+    let source = prepared.as_str();
     diags.extend(crate::expand::expand(&mut program, file));
     let taken = std::mem::take(diags);
     let checker = Checker::new(program, file, taken);
@@ -109,6 +111,8 @@ pub fn check_owned(
     file: &str,
     godot: bool,
 ) -> (Checker, Vec<Diagnostic>) {
+    let prepared = rosegold_syntax::analysis_source(file, source);
+    let source = prepared.as_str();
     let expanded = crate::expand::expand(&mut program, file);
     let checker = Checker::new(program, file, expanded);
     checker.run(godot);
@@ -2113,7 +2117,12 @@ impl Checker {
             if crate::vfs::is_file(&file_mod) {
                 add(&file_mod, &mut out, &mut seen);
             } else {
-                add_dir(&dir_mod, &mut out, &mut seen);
+                let md_mod = base.join(format!("{stem}.md"));
+                if crate::vfs::is_file(&md_mod) && !crate::vfs::is_dir(&dir_mod) {
+                    add(&md_mod, &mut out, &mut seen);
+                } else {
+                    add_dir(&dir_mod, &mut out, &mut seen);
+                }
             }
             if dotted != stem {
                 add_dir(&base.join(&dotted), &mut out, &mut seen);
@@ -2250,7 +2259,7 @@ impl Checker {
         if files.is_empty() {
             self.load_fail(
                 from_file,
-                &format!("module '{name}' not found (tried {name}.rg, {name}/, or mod {name})"),
+                &format!("module '{name}' not found (tried {name}.rg, {name}.md, {name}/, or mod {name})"),
                 line,
                 col,
             );

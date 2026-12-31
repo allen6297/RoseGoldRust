@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use rosegold_check::Project;
-use rosegold_syntax::list_rg_files;
+use rosegold_syntax::list_program_files;
 
 use crate::walk::parse_quiet;
 
@@ -51,13 +51,14 @@ pub fn root_for(path: &str) -> PathBuf {
 
 pub fn rg_files(path: &str) -> Vec<PathBuf> {
     let root = root_for(path);
-    let mut files = list_rg_files(&root);
+    let mut files = list_program_files(&root);
     files.retain(|file| !is_builtin(file));
     files
 }
 
 pub fn module_name(path: &str, source: &str) -> String {
-    let program = parse_quiet(source, path);
+    let prepared = rosegold_syntax::analysis_source(path, source);
+    let program = parse_quiet(&prepared, path);
     if let Some(decl) = &program.file_mod {
         if !decl.path.is_empty() {
             return decl.path.join(".");
