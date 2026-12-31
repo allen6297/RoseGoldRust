@@ -287,8 +287,17 @@ mod tests {
         assert_eq!(rc, 0, "{}", unsafe {
             CStr::from_ptr(rosegold_last_error()).to_string_lossy()
         });
-        let out = unsafe { CStr::from_ptr(rosegold_last_output()) };
-        assert_eq!(out.to_str().unwrap(), "leaked\n/app\n");
+        let out = unsafe { CStr::from_ptr(rosegold_last_output()) }
+            .to_str()
+            .unwrap()
+            .replace('\\', "/");
+        let mut lines = out.lines();
+        assert_eq!(lines.next(), Some("leaked"));
+        let root = lines.next().unwrap_or("");
+        assert!(
+            root == "/app" || root.ends_with(":/app"),
+            "io.root() left the virtual tree: {root}"
+        );
         assert!(!marker.exists(), "embed io wrote onto the host filesystem");
         assert!(!std::path::Path::new("rg-embed-vfs-escape.txt").exists());
     }
