@@ -1,4 +1,6 @@
 import ui;
+import os;
+import sys;
 from ui import Label;
 from ui import Button;
 from ui import Checkbox;
@@ -14,6 +16,17 @@ fn main(): Int {
     checks.that(ui.supports("layout"));
     checks.that(ui.supports("images"));
     checks.that(!ui.supports("not-a-feature"));
+    var runtime = sys.backend();
+    checks.that(runtime == "vm" || runtime == "interpreter" || runtime == "llvm" || runtime == "wasm");
+    checks.that(ui.backend() != runtime);
+    var os_platform = os.platform();
+    if (os_platform == "wasm") {
+        checks.eq_string(ui.platform(), "web");
+        checks.that(ui.supports("web"));
+    } else {
+        checks.eq_string(ui.platform(), os_platform);
+        checks.that(!ui.supports("web"));
+    }
     var names = ui.backends();
     checks.that(len(names) >= 1);
     checks.eq_string(names[0], "none");

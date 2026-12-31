@@ -29,14 +29,16 @@ fn main(): Int {
 
 | Call | Role |
 | --- | --- |
-| `ui.backend()` | Active backend: `win32`, `x11`, `cocoa`, `canvas`, or `none` |
-| `ui.platform()` | `windows`, `linux`, `macos`, or `web` |
+| `ui.backend()` | Window backend: `win32`, `x11`, `cocoa`, `canvas`, or `none`. This is not `sys.backend()` |
+| `ui.platform()` | `windows`, `linux`, `macos`, or `web`. Same OS as `os.platform()`, except the browser reports `web` while `os.platform()` reports `wasm` |
 | `ui.kind()` | `desktop`, `mobile`, or `web` |
-| `ui.supports(feature)` | Capability query |
+| `ui.supports(feature)` | Capability query for the active window backend |
 | `ui.use(name)` | Select a backend. Throws when the name is unknown, the backend is not on this host, or a window is still open |
 | `ui.backends()` | Names this host can select |
 
 `ui.supports` accepts `hidden`, `visible`, `windows`, `widgets`, `canvas`, `images`, `layout`, `clipboard`, `cursor`, and `web`.
+
+`sys.backend()` reports the language runtime: `vm`, `interpreter`, `llvm`, or `wasm`. `os.platform()` reports the operating system: `windows`, `linux`, `macos`, or `wasm`. `ui.backend()` and `ui.supports` describe the window host. A program can print all three without mixing those names.
 
 Later optional backends (web DOM/canvas, GPUI, UIKit, Android views) plug into the same selection path. They are not in this release.
 

@@ -3,6 +3,8 @@
 /// Throws: none
 /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
 /// Example: `var w = try ui.open_hidden("demo", 160, 100);`
+/// `ui.backend()` is the window backend. `sys.backend()` is the language runtime. `ui.platform()` follows `os.platform()`, and reports `web` when `os.platform()` is `wasm`.
+import os;
 
 /// Layout, paint, input, and focus contract for desktop widgets.
 /// Throws: none
@@ -2924,8 +2926,8 @@ fn count(): Int {
     return __ui.count();
 }
 
-/// Host backend name.
-/// Returns: String
+/// Window backend name.
+/// Returns: `win32`, `x11`, `cocoa`, `canvas`, or `none`. This is not `sys.backend()`, which reports the language runtime (`vm`, `interpreter`, `llvm`, or `wasm`).
 /// Throws: none
 /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
 fn backend(): String {
@@ -2989,10 +2991,17 @@ fn backends(): Array[String] {
 }
 
 /// Host platform name.
-/// Returns: String
+/// Returns: `windows`, `linux`, `macos`, or `web`. Same OS as `os.platform()`, except the browser reports `web` while `os.platform()` reports `wasm`.
 /// Throws: none
 /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
 fn platform(): String {
+    var p = os.platform();
+    if (p == "wasm") {
+        return "web";
+    }
+    if (p == "windows" || p == "linux" || p == "macos") {
+        return p;
+    }
     return __ui.platform();
 }
 
