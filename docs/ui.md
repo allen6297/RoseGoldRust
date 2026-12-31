@@ -36,7 +36,7 @@ fn main(): Int {
 | `ui.use(name)` | Select a backend. Throws when the name is unknown, the backend is not on this host, or a window is still open |
 | `ui.backends()` | Names this host can select |
 
-`ui.supports` accepts `hidden`, `visible`, `windows`, `widgets`, `canvas`, `images`, `layout`, `clipboard`, `cursor`, and `web`.
+`ui.supports` accepts `hidden`, `visible`, `windows`, `widgets`, `canvas`, `images`, `layout`, `clipboard`, `cursor`, `web`, `events`, `keys`, `mouse`, `resize`, `close`, and `list`.
 
 `sys.backend()` reports the language runtime: `vm`, `interpreter`, `llvm`, or `wasm`. `os.platform()` reports the operating system: `windows`, `linux`, `macos`, or `wasm`. `ui.backend()` and `ui.supports` describe the window host. A program can print all three without mixing those names.
 
@@ -54,9 +54,11 @@ Later optional backends (web DOM/canvas, GPUI, UIKit, Android views) plug into t
 
 ## Widgets and events
 
-`Label`, `Button`, `TextField`, `Checkbox`, `Toggle`, `Slider`, `ImageView`, `Canvas`, `ScrollView`, and `LazyColumn` keep their current constructors and signals. `Button.clicked`, `TextField.changed` / `submitted`, `Checkbox.changed`, `Slider.changed`, and `Canvas.redraw` are the event hooks.
+`Label`, `Button`, `TextField`, `Checkbox`, `Toggle`, `Slider`, `ImageView`, `Canvas`, `ScrollView`, and `LazyColumn` keep their current constructors and signals. `Button.clicked`, `TextField.changed` / `submitted`, `Checkbox.changed`, `Slider.changed`, and `Canvas.redraw` are the widget event hooks.
 
-`Canvas.redraw` receives the window id and the canvas box so a program can draw with the window framebuffer helpers.
+`Window` also emits `clicked(x, y)`, `keyed(code, text)`, `mouse(x, y)`, `resized(w, h)`, and `closed()`. These fire for hidden windows when tests call `click_at`, `key_at`, `hover_at`, and `set_size`, and for visible windows when the native backend delivers the same events.
+
+`Canvas.redraw` receives the window id and the canvas box. Draw with `ui.fill`, `ui.stroke_rect`, `ui.line`, and `ui.draw_text`.
 
 ## Browser
 

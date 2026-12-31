@@ -16,6 +16,13 @@ fn main(): Int {
     go.clicked.connect(fn () {
         print("ok");
     });
+    var w = try ui.open_hidden("ui-example", 320, 240);
+    w.clicked.connect(fn (x: Int, y: Int) {
+        print("click");
+    });
+    w.keyed.connect(fn (code: Int, text: String) {
+        print("key");
+    });
     var form = ui.column(8);
     form.pad = 8;
     form.add(title);
@@ -23,9 +30,9 @@ fn main(): Int {
     form.add(agree);
     form.add(amount);
     form.add(go);
-    var w = try ui.open_hidden("ui-example", 320, 240);
     w.add(form);
     w.click_at(24, 24);
+    w.key_at(65, "a");
     w.close();
     return 0;
 }
