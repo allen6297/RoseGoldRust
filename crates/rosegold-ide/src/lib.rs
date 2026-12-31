@@ -19,6 +19,7 @@ mod signatures;
 mod tests;
 mod usages;
 mod walk;
+mod workspace;
 
 pub use actions::{apply as apply_action_edits, collect as code_actions, Action, Edit};
 pub use completions::{suggest, Item};
@@ -34,3 +35,4 @@ pub use runnables::{in_file as runnables_in_file, Runnable};
 pub use signatures::{at as signature_at, Info as SignatureInfo};
 pub use tests::{in_file as tests_in_file, TestFn};
 pub use usages::{in_file as usages_in_file, including_crates, of_name, Hit};
+pub use workspace::{rg_files as workspace_rg_files, set_roots as set_workspace_roots};

@@ -113,8 +113,93 @@ fn actions_for(
     }
     if diag.message.contains("(in crate ") {
         out.extend(missing_imports(source, path, program, diag));
+    } else if let Some(name) = unresolved_name(&diag.message) {
+        out.extend(workspace_imports(source, path, program, &name));
+    }
+    if let Some(missing) = missing_module(&diag.message) {
+        out.extend(module_path_fixes(source, path, diag, &missing));
     }
     out.extend(typo_fixes(source, path, program, diag));
+    out
+}
+
+fn missing_module(message: &str) -> Option<String> {
+    quoted_after(message, "module '").filter(|_| message.contains("not found"))
+}
+
+fn module_path_fixes(source: &str, path: &str, diag: &Diagnostic, missing: &str) -> Vec<Action> {
+    let mut out = Vec::new();
+    for name in crate::workspace::module_names(path) {
+        if name == missing {
+            continue;
+        }
+        let dist = edit_distance(&name, missing);
+        if dist == 0 || dist > 2 {
+            continue;
+        }
+        out.push(Action {
+            title: format!("Change module '{missing}' to '{name}'"),
+            kind: "quickfix".to_string(),
+            edits: replace_ident_edits(source, path, missing, &name),
+        });
+    }
+    let _ = diag;
+    out
+}
+
+fn workspace_imports(
+    source: &str,
+    path: &str,
+    program: &Program,
+    name: &str,
+) -> Vec<Action> {
+    let mut out = Vec::new();
+    let home = crate::workspace::module_name(path, source);
+    for file in crate::workspace::rg_files(path) {
+        let file_path = file.display().to_string();
+        if same_rg_file(&file_path, path) {
+            continue;
+        }
+        let Some(text) = buffers::read_text(&file_path) else {
+            continue;
+        };
+        let other = parse_quiet(&text, &file_path);
+        let module = crate::workspace::module_name(&file_path, &text);
+        if module.is_empty() || module == home {
+            continue;
+        }
+        let exports_fn = other.fns.iter().any(|f| f.name == name);
+        let exports_type = other.structs.iter().any(|s| s.name == name)
+            || other.classes.iter().any(|c| c.name == name)
+            || other.enums.iter().any(|e| e.name == name)
+            || other.traits.iter().any(|t| t.name == name);
+        if !exports_fn && !exports_type && module != name {
+            continue;
+        }
+        if already_imported(program, &module, name) {
+            continue;
+        }
+        let import_line = if module == name {
+            format!("import {module};\n")
+        } else {
+            format!("from {module} import {name};\n")
+        };
+        let insert = import_insert(source, path, program);
+        let text = import_insert_text(source, insert, &import_line);
+        let title = if module == name {
+            format!("Import module '{module}'")
+        } else {
+            format!("Import '{name}' from {module}")
+        };
+        if out.iter().any(|a: &Action| a.title == title) {
+            continue;
+        }
+        out.push(Action {
+            title,
+            kind: "quickfix".to_string(),
+            edits: vec![insert_edit(path, source, insert.0, insert.1, &text)],
+        });
+    }
     out
 }
 

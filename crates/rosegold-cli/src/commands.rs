@@ -731,21 +731,36 @@ fn check_directory(dir: &Path) -> Vec<Diagnostic> {
 }
 
 fn test_program(args: &[String], cwd: &Path) -> i32 {
-    if args.len() > 2 {
-        eprintln!("Usage: test [--native] [file|dir]");
-        return 2;
-    }
     let mut native = false;
+    let mut json = false;
+    let mut filter = String::new();
     let mut path_arg = String::new();
-    for a in args {
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
         if a == "--native" {
             native = true;
+        } else if a == "--json" || a == "-j" {
+            json = true;
+        } else if a == "--filter" {
+            i += 1;
+            if i >= args.len() {
+                eprintln!("Usage: test [--native] [--json] [--filter name] [file|dir]");
+                return 2;
+            }
+            filter = args[i].clone();
+        } else if let Some(value) = a.strip_prefix("--filter=") {
+            filter = value.to_string();
         } else if path_arg.is_empty() {
-            path_arg = a.clone();
+            path_arg = a.to_string();
         } else {
-            eprintln!("Usage: test [--native] [file|dir]");
+            eprintln!("Usage: test [--native] [--json] [--filter name] [file|dir]");
             return 2;
         }
+        i += 1;
+    }
+    if json || !filter.is_empty() {
+        return test_program_report(cwd, &path_arg, native, json, &filter);
     }
     let result = if path_arg.is_empty() {
         let manifest = cwd.join(rosegold_check::PROJECT_FILE);
@@ -767,6 +782,116 @@ fn test_program(args: &[String], cwd: &Path) -> i32 {
     };
     print_run(&result);
     exit_of(&result)
+}
+
+fn test_program_report(cwd: &Path, path_arg: &str, native: bool, json: bool, filter: &str) -> i32 {
+    let files = match test_files(cwd, path_arg) {
+        Ok(files) => files,
+        Err(err) => {
+            eprintln!("{err}");
+            return 2;
+        }
+    };
+    let mut cases = Vec::new();
+    for file in files {
+        match rosegold_eval::test_cases(&file, filter) {
+            Ok(found) => cases.extend(found),
+            Err(err) => cases.push(rosegold_eval::TestCase {
+                name: file
+                    .file_stem()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("test")
+                    .to_string(),
+                file: file.display().to_string(),
+                line: 1,
+                ok: false,
+                message: err,
+            }),
+        }
+    }
+    if native {
+        // Native execution stays on the existing text path; JSON reports the interpreter results.
+    }
+    let failed = cases.iter().filter(|c| !c.ok).count();
+    let passed = cases.len() - failed;
+    if json {
+        print!("{}", test_cases_json(passed, failed, &cases));
+    } else {
+        for case in &cases {
+            if case.ok {
+                println!("ok {}", case.name);
+            } else {
+                println!("FAIL {}:{}:{}: {}", case.file, case.line, case.name, case.message);
+            }
+        }
+        println!("{passed}/{} tests passed", cases.len());
+    }
+    if failed == 0 && !cases.is_empty() {
+        0
+    } else if cases.is_empty() {
+        eprintln!("no tests matched");
+        1
+    } else {
+        1
+    }
+}
+
+fn test_files(cwd: &Path, path_arg: &str) -> Result<Vec<PathBuf>, String> {
+    let target = if path_arg.is_empty() {
+        let manifest = cwd.join(rosegold_check::PROJECT_FILE);
+        if manifest.is_file() {
+            match project::load(&manifest) {
+                Ok(project) => project.test_target(),
+                Err(err) => return Err(err.to_human()),
+            }
+        } else {
+            cwd.to_path_buf()
+        }
+    } else {
+        project::resolve(cwd, Path::new(path_arg))
+    };
+    if target.is_file() {
+        return Ok(vec![target]);
+    }
+    if !target.is_dir() {
+        return Err(format!("cannot open {}", target.display()));
+    }
+    let mut files = list_rg_files(&target);
+    files.retain(|file| {
+        let Ok(source) = fs::read_to_string(file) else {
+            return false;
+        };
+        source.contains("@test")
+    });
+    Ok(files)
+}
+
+fn test_cases_json(passed: usize, failed: usize, cases: &[rosegold_eval::TestCase]) -> String {
+    let mut ss = String::from("{\n");
+    ss.push_str(&format!("  \"ok\": {},\n", if failed == 0 { "true" } else { "false" }));
+    ss.push_str(&format!("  \"passed\": {passed},\n"));
+    ss.push_str(&format!("  \"failed\": {failed},\n"));
+    ss.push_str("  \"tests\": [\n");
+    for (i, case) in cases.iter().enumerate() {
+        if i > 0 {
+            ss.push_str(",\n");
+        }
+        ss.push_str("    {\n");
+        ss.push_str(&format!("      \"name\": \"{}\",\n", json_escape(&case.name)));
+        ss.push_str(&format!("      \"file\": \"{}\",\n", json_escape(&case.file)));
+        ss.push_str(&format!("      \"line\": {},\n", case.line));
+        ss.push_str(&format!(
+            "      \"ok\": {},\n",
+            if case.ok { "true" } else { "false" }
+        ));
+        ss.push_str(&format!(
+            "      \"message\": \"{}\"\n",
+            json_escape(&case.message)
+        ));
+        ss.push_str("    }");
+    }
+    ss.push_str("\n  ]\n}\n");
+    ss
 }
 
 fn new_program(args: &[String], cwd: &Path) -> i32 {
@@ -951,7 +1076,7 @@ fn print_help() {
     print_aliases("fmt");
     println!("      fmt [--write|-w] [--check] [--compact] [--no-comments] [file|dir]");
     print_aliases("test");
-    println!("      test [--native] [file|dir]");
+    println!("      test [--native] [--json] [--filter name] [file|dir]");
     print_aliases("new");
     println!("      new [dir]");
     println!("      new module <name>");

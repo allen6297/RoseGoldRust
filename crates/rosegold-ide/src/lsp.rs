@@ -26,6 +26,7 @@ struct Doc {
 
 pub fn serve<R: BufRead, W: Write>(mut input: R, output: &mut W) {
     let mut docs: HashMap<String, Doc> = HashMap::new();
+    let mut roots: Vec<String> = Vec::new();
     let mut shutdown = false;
     loop {
         let Some(body) = read_message(&mut input) else {
@@ -37,6 +38,7 @@ pub fn serve<R: BufRead, W: Write>(mut input: R, output: &mut W) {
         let method = msg.get("method").and_then(Json::as_str).unwrap_or("");
         let id = msg.get("id").cloned();
         if method == "exit" {
+            crate::workspace::clear_roots();
             break;
         }
         if method == "shutdown" {
@@ -51,15 +53,21 @@ pub fn serve<R: BufRead, W: Write>(mut input: R, output: &mut W) {
         }
         match method {
             "initialize" => {
+                roots = workspace_roots(&msg);
+                crate::workspace::set_roots(roots.iter().map(std::path::PathBuf::from).collect());
                 if let Some(id) = id {
                     write_message(output, &response(id, initialize_result()));
                 }
             }
-            "initialized" | "$/cancelRequest" | "$/setTrace" => {}
+            "initialized" => {
+                publish_workspace(output, &docs, &roots);
+            }
+            "$/cancelRequest" | "$/setTrace" => {}
             "textDocument/didOpen" => {
                 if let Some(doc) = open_doc(&msg) {
                     docs.insert(doc_uri(&msg), doc);
                     publish(output, &docs, &doc_uri(&msg));
+                    publish_workspace(output, &docs, &roots);
                 }
             }
             "textDocument/didChange" => {
@@ -83,6 +91,7 @@ pub fn serve<R: BufRead, W: Write>(mut input: R, output: &mut W) {
                     }
                 }
                 publish(output, &docs, &uri);
+                publish_workspace(output, &docs, &roots);
             }
             "textDocument/didClose" => {
                 let uri = doc_uri(&msg);
@@ -118,6 +127,9 @@ pub fn serve<R: BufRead, W: Write>(mut input: R, output: &mut W) {
             }
             "textDocument/references" => {
                 reply(output, id, references_result(&docs, &msg));
+            }
+            "textDocument/prepareRename" => {
+                reply(output, id, prepare_rename_result(&docs, &msg));
             }
             "textDocument/rename" => {
                 reply(output, id, rename_result(&docs, &msg));
@@ -182,7 +194,10 @@ fn initialize_result() -> Json {
                     )]),
                 ),
                 ("referencesProvider", Json::Bool(true)),
-                ("renameProvider", Json::Bool(true)),
+                (
+                    "renameProvider",
+                    jobj(vec![("prepareProvider", Json::Bool(true))]),
+                ),
                 ("codeActionProvider", Json::Bool(true)),
                 ("inlayHintProvider", Json::Bool(true)),
             ]),
@@ -332,8 +347,17 @@ fn references_result(docs: &HashMap<String, Doc>, msg: &Json) -> Json {
     let Some((doc, offset)) = doc_offset(docs, msg) else {
         return Json::Arr(Vec::new());
     };
+    let include_declaration = msg
+        .get("params")
+        .and_then(|p| p.get("context"))
+        .and_then(|c| c.get("includeDeclaration"))
+        .and_then(|v| match v {
+            Json::Bool(flag) => Some(*flag),
+            _ => None,
+        })
+        .unwrap_or(true);
     install(docs);
-    let hits = usages::including_crates(&doc.text, &doc.path, offset);
+    let hits = usages::including_crates_filtered(&doc.text, &doc.path, offset, include_declaration);
     clear();
     Json::Arr(
         hits.iter()
@@ -343,6 +367,25 @@ fn references_result(docs: &HashMap<String, Doc>, msg: &Json) -> Json {
             })
             .collect(),
     )
+}
+
+fn prepare_rename_result(docs: &HashMap<String, Doc>, msg: &Json) -> Json {
+    let Some((doc, offset)) = doc_offset(docs, msg) else {
+        return Json::Null;
+    };
+    install(docs);
+    let hit = rename::prepare(&doc.text, &doc.path, offset);
+    clear();
+    let Some(hit) = hit else {
+        return Json::Null;
+    };
+    jobj(vec![
+        (
+            "range",
+            range_from_line_col(&doc.text, hit.line, hit.col, hit.start, hit.end),
+        ),
+        ("placeholder", jstr(hit.name)),
+    ])
 }
 
 fn rename_result(docs: &HashMap<String, Doc>, msg: &Json) -> Json {
@@ -359,6 +402,7 @@ fn rename_result(docs: &HashMap<String, Doc>, msg: &Json) -> Json {
     };
     install(docs);
     let hits = rename::rewrite_hits(&doc.text, &doc.path, offset);
+    let moved = rename::module_move(&doc.text, &doc.path, offset, new_name);
     clear();
     let mut changes: HashMap<String, Vec<Json>> = HashMap::new();
     for hit in hits {
@@ -375,6 +419,24 @@ fn rename_result(docs: &HashMap<String, Doc>, msg: &Json) -> Json {
     let mut map = std::collections::BTreeMap::new();
     for (uri, edits) in changes {
         map.insert(uri, Json::Arr(edits));
+    }
+    if let Some((from, to)) = moved {
+        let mut document_changes = Vec::new();
+        for (uri, edits) in &map {
+            document_changes.push(jobj(vec![
+                (
+                    "textDocument",
+                    jobj(vec![("uri", jstr(uri.clone())), ("version", Json::Null)]),
+                ),
+                ("edits", edits.clone()),
+            ]));
+        }
+        document_changes.push(jobj(vec![
+            ("kind", jstr("rename")),
+            ("oldUri", jstr(path_to_uri(&from))),
+            ("newUri", jstr(path_to_uri(&to))),
+        ]));
+        return jobj(vec![("documentChanges", Json::Arr(document_changes))]);
     }
     jobj(vec![("changes", Json::Obj(map))])
 }
@@ -459,6 +521,75 @@ fn inlay_result(docs: &HashMap<String, Doc>, msg: &Json) -> Json {
             })
             .collect(),
     )
+}
+
+fn workspace_roots(msg: &Json) -> Vec<String> {
+    let mut roots = Vec::new();
+    if let Some(folders) = msg
+        .get("params")
+        .and_then(|p| p.get("workspaceFolders"))
+        .and_then(Json::as_array)
+    {
+        for folder in folders {
+            if let Some(uri) = folder.get("uri").and_then(Json::as_str) {
+                roots.push(uri_to_path(uri));
+            }
+        }
+    }
+    if roots.is_empty() {
+        if let Some(uri) = msg
+            .get("params")
+            .and_then(|p| p.get("rootUri"))
+            .and_then(Json::as_str)
+        {
+            roots.push(uri_to_path(uri));
+        }
+    }
+    roots
+}
+
+fn publish_workspace(output: &mut impl Write, docs: &HashMap<String, Doc>, roots: &[String]) {
+    let mut files = Vec::new();
+    if roots.is_empty() {
+        if let Some(doc) = docs.values().next() {
+            files = crate::workspace::rg_files(&doc.path);
+        }
+    } else {
+        for root in roots {
+            files.extend(rosegold_syntax::list_rg_files(std::path::Path::new(root)));
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    for file in files {
+        let path = file.display().to_string();
+        if path.replace('\\', "/").contains("/builtin/") {
+            continue;
+        }
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        let uri = path_to_uri(&path);
+        if docs.contains_key(&uri) {
+            publish(output, docs, &uri);
+            continue;
+        }
+        let Some(text) = crate::buffers::read_text(&path).or_else(|| std::fs::read_to_string(&file).ok())
+        else {
+            continue;
+        };
+        let mut scratch = HashMap::new();
+        for (open_uri, doc) in docs {
+            scratch.insert(
+                open_uri.clone(),
+                Doc {
+                    path: doc.path.clone(),
+                    text: doc.text.clone(),
+                },
+            );
+        }
+        scratch.insert(uri.clone(), Doc { path, text });
+        publish(output, &scratch, &uri);
+    }
 }
 
 fn publish(output: &mut impl Write, docs: &HashMap<String, Doc>, uri: &str) {
@@ -672,13 +803,41 @@ fn completion_kind(kind: &str) -> i64 {
 }
 
 fn uri_to_path(uri: &str) -> String {
-    let raw = uri.strip_prefix("file://").unwrap_or(uri);
-    let decoded = percent_decode(raw);
-    if cfg!(windows) {
-        decoded.trim_start_matches('/').replace('/', "\\")
-    } else {
-        decoded
+    let raw = uri
+        .strip_prefix("file://")
+        .or_else(|| uri.strip_prefix("file:"))
+        .unwrap_or(uri);
+    let mut decoded = percent_decode(raw);
+    if let Some(rest) = decoded.strip_prefix("localhost") {
+        decoded = rest.to_string();
     }
+    decoded = strip_verbatim_prefix(&decoded);
+    if cfg!(windows) || looks_like_windows_path(&decoded) {
+        let trimmed = decoded.trim_start_matches('/');
+        let trimmed = strip_verbatim_prefix(trimmed);
+        return trimmed.replace('/', "\\");
+    }
+    decoded
+}
+
+fn strip_verbatim_prefix(path: &str) -> String {
+    let normalized = path.replace('\\', "/");
+    let stripped = normalized
+        .strip_prefix("//?/")
+        .or_else(|| normalized.strip_prefix("/?/"))
+        .or_else(|| normalized.strip_prefix("?/"))
+        .unwrap_or(&normalized);
+    if path.contains('\\') && !cfg!(windows) {
+        stripped.replace('/', "\\")
+    } else {
+        stripped.to_string()
+    }
+}
+
+fn looks_like_windows_path(path: &str) -> bool {
+    let trimmed = path.trim_start_matches('/').trim_start_matches('\\');
+    let bytes = trimmed.as_bytes();
+    bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic()
 }
 
 fn path_to_uri(path: &str) -> String {
