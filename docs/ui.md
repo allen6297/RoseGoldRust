@@ -29,7 +29,7 @@ fn main(): Int {
 
 | Call | Role |
 | --- | --- |
-| `ui.backend()` | Window backend: `win32`, `x11`, `cocoa`, `web`, or `none`. This is not `sys.backend()` |
+| `ui.backend()` | Window backend: `win32`, `x11`, `cocoa`, `web`, `gpui`, or `none`. This is not `sys.backend()` |
 | `ui.platform()` | `windows`, `linux`, `macos`, `ios`, `android`, or `web`. Same OS as `os.platform()`, except the browser reports `web` while `os.platform()` reports `wasm` |
 | `ui.kind()` | `desktop`, `mobile`, or `web` |
 | `ui.supports(feature)` | Capability query for the active window backend |
@@ -40,7 +40,11 @@ fn main(): Int {
 
 `sys.backend()` reports the language runtime: `vm`, `interpreter`, `llvm`, or `wasm`. `os.platform()` reports the operating system: `windows`, `linux`, `macos`, or `wasm`. `ui.backend()` and `ui.supports` describe the window host. A program can print all three without mixing those names.
 
-Later optional backends (GPUI, UIKit, Android views) plug into the same selection path. They are not in this release.
+`gpui` is an optional backend. Build it with `cargo build -p rosegold-cli --features ui-gpui`. Then select it with `--ui gpui`, `RG_UI_BACKEND=gpui`, or `ui.use("gpui")`. A default `rg` build does not include GPUI. Selecting it throws `ui backend gpui is not available; build rg with --features ui-gpui`.
+
+The GPUI backend uses GPUI 0.3 and `gpui_platform` 0.3, with Wayland and X11 on Linux. It opens a GPUI window, presents the shared software framebuffer, and delivers mouse, key, wheel, resize, and close events. The shared widgets, layout, and canvas drawing stay in `std.ui`. `ui.backend()` is `gpui`. `ui.supports("visible")`, `widgets`, `canvas`, `events`, `keys`, `mouse`, `resize`, and `close` are true when the backend starts. Set `GPUI_HEADLESS=1` to open GPUI windows without a display server. LLVM-native builds do not include this backend.
+
+Later optional backends (UIKit, Android views) plug into the same selection path. They are not in this release.
 
 ## Layout
 
