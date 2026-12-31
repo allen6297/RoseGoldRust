@@ -220,6 +220,8 @@ static void rg_os_call(RGValue *dest, const char *name, RGValue *args, int32_t a
     if (strcmp(name, "chdir") == 0) {
         const char *path;
         rg_os_need(argc, 1, "__os.chdir");
+        /* Freeze the I/O sandbox at the directory from process start, matching the interpreter. */
+        (void) rg_sandbox_root();
         path = rg_arg_str(args, 0, argc, "__os.chdir");
 #if defined(_WIN32)
         if (_chdir(path) != 0) {

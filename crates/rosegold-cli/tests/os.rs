@@ -59,6 +59,55 @@ fn os_example_runs_on_vm_and_llvm() {
 }
 
 #[test]
+fn chdir_does_not_move_the_io_sandbox() {
+    let root = std::env::temp_dir().join(format!("rg-os-sandbox-{}", std::process::id()));
+    let other = std::env::temp_dir().join(format!("rg-os-other-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&other);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    let escaped = other.join("escaped.txt");
+    let source = format!(
+        "import os;\nimport io;\nfn main(): Int {{\n    try os.chdir(\"{}\");\n    try io.write_text(\"{}\", \"no\");\n    return 0;\n}}\n",
+        other.display().to_string().replace('\\', "/"),
+        escaped.display().to_string().replace('\\', "/"),
+    );
+    let file = root.join("chdir.rg");
+    std::fs::write(&file, source).unwrap();
+
+    let run = |mode: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_rg"));
+        if mode == "llvm" {
+            cmd.args(["llvm", "--run", file.to_str().unwrap()]);
+        } else {
+            cmd.args(["run", file.to_str().unwrap()]);
+        }
+        cmd.current_dir(&root).output().expect("spawn rg")
+    };
+
+    let vm = run("vm");
+    let vm_err = String::from_utf8_lossy(&vm.stderr);
+    assert_ne!(vm.status.code().unwrap_or(0), 0, "vm stderr={vm_err}");
+    assert!(vm_err.contains("path outside sandbox"), "{vm_err}");
+    assert!(!escaped.exists());
+
+    let clang = Command::new("clang")
+        .arg("--version")
+        .output()
+        .map(|out| out.status.success())
+        .unwrap_or(false);
+    if clang {
+        let llvm = run("llvm");
+        let llvm_err = String::from_utf8_lossy(&llvm.stderr);
+        assert_ne!(llvm.status.code().unwrap_or(0), 0, "llvm stderr={llvm_err}");
+        assert!(llvm_err.contains("path outside sandbox"), "{llvm_err}");
+        assert!(!escaped.exists());
+    }
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&other);
+}
+
+#[test]
 fn os_pass_tests_run() {
     let (code, stdout, stderr) = rg(&["test", "tests/pass/stdlib_os.rg"]);
     assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
