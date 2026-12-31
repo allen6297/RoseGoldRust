@@ -20,7 +20,7 @@ Typical client sequence:
 1. `initialize`
 2. wait for the `initialized` event
 3. `launch`
-4. `setBreakpoints` for each source file
+4. `setBreakpoints` for each source file, optionally with `condition`
 5. `setExceptionBreakpoints` (optional)
 6. `configurationDone`
 
@@ -72,15 +72,16 @@ DAP already owns stdin. When the debuggee calls `try io.read_line()` or `try io.
 
 | Request | Notes |
 | --- | --- |
-| `initialize` | Reports configuration-done, pause, terminate, and a `runtime` exception filter. |
+| `initialize` | Reports configuration-done, pause, terminate, conditional breakpoints, evaluate-for-hovers, and a `runtime` exception filter. |
 | `launch` | Starts the interpreter/VM after `configurationDone`. |
-| `setBreakpoints` | Line breakpoints. Replaces the previous set for that source. Paths match across `/` and `\`, and Windows compares case-insensitively. |
+| `setBreakpoints` | Line breakpoints. Replaces the previous set for that source. Paths match across `/` and `\`, and Windows compares case-insensitively. A breakpoint may include `condition`, a RoseGold expression evaluated in the current frame. The debugger stops only when the condition is truthy. A condition that fails to evaluate still stops. |
+| `evaluate` | Evaluates `expression` in `frameId`. `context` is `watch`, `hover`, or `repl`. Watch and hover accept an expression. Repl accepts an expression or statements, including assignment to a local. The response includes `result`, `type`, and `variablesReference` when the value expands. |
 | `setExceptionBreakpoints` | Accepted. Uncaught runtime errors always stop. |
 | `configurationDone` | Required before the program starts. |
 | `threads` | One thread, id `1`, name `main`. |
 | `stackTrace` | Innermost frame first. `source.path` is the RoseGold file. |
 | `scopes` | `Locals` and `Globals` for a frame. |
-| `variables` | Arrays, maps, structs, enum payloads, ranges, and futures expand through `variablesReference`. |
+| `variables` | Arrays, maps, structs, enum payloads, ranges, and futures expand through `variablesReference`. Each variable includes `type` and `evaluateName` so hover and watch can name the value. |
 | `continue` | Resume until the next breakpoint, pause, or end. |
 | `next` | Step over. |
 | `stepIn` | Step into. |
@@ -105,7 +106,7 @@ DAP already owns stdin. When the debuggee calls `try io.read_line()` or `try io.
 
 - Interpreter and bytecode VM only. `rg llvm --run` and wasm are not debug targets.
 - One thread. Async tasks share that thread.
-- No conditional breakpoints, logpoints, or `evaluate`.
+- No logpoints, hit counts, or `setVariable`. Repl assignment updates the stopped frame and is written back before resume.
 - Pause and terminate are observed at the next statement. A long host call such as `time.sleep` delays them until it returns.
 - Caught `try` / `catch` errors do not stop. Uncaught runtime errors do.
 - Variable values are snapshots of the stopped state. The adapter does not write variables.

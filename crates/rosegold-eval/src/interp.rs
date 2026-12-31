@@ -575,6 +575,8 @@ pub struct Interp {
     host: Option<*mut WorldHost>,
     compiled: HashMap<String, Option<Rc<BcFn>>>,
     force_tree_walk: bool,
+    live_stdout: bool,
+    evaluating: bool,
     pub(crate) ffi: crate::ffi::Cache,
     calls: Vec<RgFrame>,
     debug: Option<DebugRuntime>,
@@ -598,6 +600,16 @@ pub fn run_source_tree_walk(source: &str, path: &str, argv: &[String]) -> Outcom
 }
 
 fn run_source_mode(source: &str, path: &str, argv: &[String], tree: bool) -> Outcome {
+    run_source_mode_live(source, path, argv, tree, false)
+}
+
+fn run_source_mode_live(
+    source: &str,
+    path: &str,
+    argv: &[String],
+    tree: bool,
+    live: bool,
+) -> Outcome {
     let (program, parse_diags) = rosegold_syntax::parse_source(source, path);
     if let Some(d) = first_error(&parse_diags) {
         let kind = if d.kind.is_empty() {
@@ -628,6 +640,7 @@ fn run_source_mode(source: &str, path: &str, argv: &[String], tree: bool) -> Out
         return fail(&located(kind, file, d.line, d.col, &d.message));
     }
     let mut interp = Interp::new(checker, argv);
+    interp.live_stdout = live;
     if tree {
         interp.force_tree_walk = true;
         for code in interp.compiled.values_mut() {
@@ -663,8 +676,18 @@ fn run_source_mode(source: &str, path: &str, argv: &[String], tree: bool) -> Out
 }
 
 fn run_source_fn_mode(source: &str, path: &str, argv: &[String], name: &str) -> Outcome {
+    run_source_fn_mode_live(source, path, argv, name, false)
+}
+
+fn run_source_fn_mode_live(
+    source: &str,
+    path: &str,
+    argv: &[String],
+    name: &str,
+    live: bool,
+) -> Outcome {
     if name == "main" {
-        return run_source_mode(source, path, argv, false);
+        return run_source_mode_live(source, path, argv, false, live);
     }
     let (program, parse_diags) = rosegold_syntax::parse_source(source, path);
     if let Some(d) = first_error(&parse_diags) {
@@ -695,6 +718,7 @@ fn run_source_fn_mode(source: &str, path: &str, argv: &[String], name: &str) -> 
         return fail(&located(kind, file, d.line, d.col, &d.message));
     }
     let mut interp = Interp::new(checker, argv);
+    interp.live_stdout = live;
     let func = match resolve_run_fn(&interp, name) {
         Ok(func) => func,
         Err(message) => return fail(&message),
@@ -946,6 +970,24 @@ pub fn run_file(path: &Path, argv: &[String]) -> Outcome {
     run_source(&source, &display, args)
 }
 
+/// Same as [`run_file`], but `print` writes to stdout immediately and flushes
+/// before `io.read_line`. The returned [`Outcome::out`] still holds the capture.
+pub fn run_file_live(path: &Path, argv: &[String]) -> Outcome {
+    let source = match fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(err) => return fail(&err.to_string()),
+    };
+    let display = path.display().to_string();
+    let owned;
+    let args: &[String] = if argv.is_empty() {
+        owned = vec![display.clone()];
+        &owned
+    } else {
+        argv
+    };
+    on_interp_stack(|| run_source_mode_live(&source, &display, args, false, true))
+}
+
 /// Run one named function. `main` keeps the same exit-code rules as [`run_file`].
 /// Any other function prints a non-`Void` return value and exits 0 on success.
 pub fn run_file_fn(path: &Path, argv: &[String], name: &str) -> Outcome {
@@ -966,6 +1008,23 @@ pub fn run_file_fn(path: &Path, argv: &[String], name: &str) -> Outcome {
 
 pub fn run_source_fn(source: &str, path: &str, argv: &[String], name: &str) -> Outcome {
     on_interp_stack(|| run_source_fn_mode(source, path, argv, name))
+}
+
+/// Live-stdout form of [`run_file_fn`].
+pub fn run_file_fn_live(path: &Path, argv: &[String], name: &str) -> Outcome {
+    let source = match fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(err) => return fail(&err.to_string()),
+    };
+    let display = path.display().to_string();
+    let owned;
+    let args: &[String] = if argv.is_empty() {
+        owned = vec![display.clone()];
+        &owned
+    } else {
+        argv
+    };
+    on_interp_stack(|| run_source_fn_mode_live(&source, &display, args, name, true))
 }
 
 /// Debug a file on the interpreter/VM. LLVM and wasm are out of scope.
@@ -1620,6 +1679,8 @@ impl Interp {
             host: None,
             compiled,
             force_tree_walk: false,
+            live_stdout: false,
+            evaluating: false,
             ffi: crate::ffi::Cache::default(),
             calls: Vec::new(),
             debug: None,
@@ -1813,6 +1874,12 @@ impl Interp {
             return;
         }
         self.out.push_str(text);
+        if self.live_stdout {
+            use std::io::Write;
+            let mut stdout = std::io::stdout();
+            let _ = stdout.write_all(text.as_bytes());
+            let _ = stdout.flush();
+        }
         if let Some(runtime) = self.debug.as_mut() {
             runtime.client.output("stdout", text);
             runtime.client.flush();
@@ -1825,7 +1892,15 @@ impl Interp {
         }
     }
 
+    fn flush_live_stdout(&mut self) {
+        if self.live_stdout {
+            use std::io::Write;
+            let _ = std::io::stdout().flush();
+        }
+    }
+
     fn read_program_line(&mut self) -> Result<Option<String>, String> {
+        self.flush_live_stdout();
         self.debug_flush();
         if let Some(runtime) = self.debug.as_mut() {
             if let Some(result) = runtime.client.read_line() {
@@ -1836,6 +1911,7 @@ impl Interp {
     }
 
     fn read_program_stdin(&mut self) -> Result<String, String> {
+        self.flush_live_stdout();
         self.debug_flush();
         if let Some(runtime) = self.debug.as_mut() {
             if let Some(result) = runtime.client.read_stdin() {
@@ -1921,7 +1997,7 @@ impl Interp {
     }
 
     pub(crate) fn debug_at(&mut self, line: u32, col: u32) -> Result<(), Halt> {
-        if self.debug.is_none() {
+        if self.debug.is_none() || self.evaluating {
             return Ok(());
         }
         if self.force_tree_walk {
@@ -1949,11 +2025,25 @@ impl Interp {
             return Err(Halt::Runtime("debug terminated".into()));
         }
         if let Some(reason) = runtime.session.should_stop(&file, line.max(1), depth) {
+            if reason == crate::debug::StopReason::Breakpoint {
+                if let Some(condition) = runtime.session.breakpoint_condition(&file, line.max(1)) {
+                    self.debug = Some(runtime);
+                    let pass = match self.debug_evaluate_condition(&condition) {
+                        Ok(value) => value.truthy(),
+                        Err(_) => true,
+                    };
+                    if !pass {
+                        return Ok(());
+                    }
+                    runtime = self.debug.take().unwrap();
+                }
+            }
             let (cur_line, cur_col) = runtime.session.location();
             let stack = self.debug_stack_snapshot(cur_line, cur_col);
             let globals = self.debug_globals();
             let resume = {
-                let mut view = StopView::new(stack, &mut runtime.session, globals);
+                let mut view =
+                    StopView::new(stack, &mut runtime.session, globals, self as *mut Interp);
                 runtime.client.stopped(reason, &mut view)
             };
             runtime.session.apply_resume(resume, depth);
@@ -2004,7 +2094,7 @@ impl Interp {
         runtime.session.exception_stopped = true;
         let (line, _) = runtime.session.location();
         let resume = {
-            let mut view = StopView::new(stack, &mut runtime.session, globals);
+            let mut view = StopView::new(stack, &mut runtime.session, globals, self as *mut Interp);
             runtime.client.stopped(StopReason::Exception, &mut view)
         };
         runtime.session.apply_resume(resume, depth);
@@ -2016,6 +2106,130 @@ impl Interp {
             return Err(Halt::Runtime("debug terminated".into()));
         }
         Ok(())
+    }
+
+    fn debug_evaluate_condition(&mut self, expression: &str) -> Result<Value, String> {
+        let Some(mut runtime) = self.debug.take() else {
+            return Err("not debugging".into());
+        };
+        let result = self.debug_evaluate(expression, 0, "watch", &mut runtime.session);
+        self.debug = Some(runtime);
+        result
+    }
+
+    pub(crate) fn debug_evaluate(
+        &mut self,
+        expression: &str,
+        frame_id: i64,
+        context: &str,
+        session: &mut crate::debug::DebugSession,
+    ) -> Result<Value, String> {
+        let locals = session.frame_locals(frame_id);
+        let saved_env = self.env.clone();
+        if let Some(frame) = self.env.last_mut() {
+            for (name, value) in &locals {
+                frame.insert(
+                    name.clone(),
+                    Binding {
+                        value: value.clone(),
+                        is_const: false,
+                    },
+                );
+            }
+        }
+        let path = self.file.clone();
+        self.evaluating = true;
+        let result = if context == "repl" {
+            self.debug_eval_repl(expression, &path)
+        } else {
+            self.debug_eval_expr(expression, &path)
+        };
+        self.evaluating = false;
+        if result.is_ok() {
+            let mut updated = Vec::new();
+            if let Some(frame) = self.env.last() {
+                let mut keys: Vec<_> = frame.keys().cloned().collect();
+                keys.sort();
+                for key in keys {
+                    if key.starts_with('#') {
+                        continue;
+                    }
+                    if let Some(binding) = frame.get(&key) {
+                        updated.push((key, binding.value.clone()));
+                    }
+                }
+            }
+            session.set_frame_locals(frame_id, updated);
+        }
+        self.env = saved_env;
+        if result.is_ok() && frame_id <= 0 {
+            // Keep the live top frame in sync for the next resume.
+            if let Some(frame) = self.env.last_mut() {
+                for (name, value) in session.frame_locals(0) {
+                    frame.insert(
+                        name,
+                        Binding {
+                            value,
+                            is_const: false,
+                        },
+                    );
+                }
+            }
+        }
+        result
+    }
+
+    fn debug_eval_expr(&mut self, expression: &str, path: &str) -> Result<Value, String> {
+        let (expr, diags) = rosegold_syntax::parse_expr_source(expression, path);
+        if let Some(d) = first_error(&diags) {
+            return Err(d.message.clone());
+        }
+        let Some(expr) = expr else {
+            return Err("expected expression".into());
+        };
+        self.eval(&expr).map_err(|err| self.halt_message(&err))
+    }
+
+    fn debug_eval_repl(&mut self, source: &str, path: &str) -> Result<Value, String> {
+        if let Ok(value) = self.debug_eval_expr(source, path) {
+            return Ok(value);
+        }
+        let (input, diags) = rosegold_syntax::parse_repl(source, path);
+        if let Some(d) = first_error(&diags) {
+            return Err(d.message.clone());
+        }
+        match input {
+            rosegold_syntax::ReplInput::Empty => Ok(Value::Void),
+            rosegold_syntax::ReplInput::Stmts(stmts) => {
+                for stmt in &stmts {
+                    match self.exec_stmt(stmt) {
+                        Ok(_) => {}
+                        Err(err) => return Err(self.halt_message(&err)),
+                    }
+                }
+                Ok(Value::Void)
+            }
+            rosegold_syntax::ReplInput::Decls(_) => {
+                Err("declarations are not available in the debug repl".into())
+            }
+        }
+    }
+
+    pub(crate) fn debug_vm_restore(&mut self, locals: &[String], regs: &mut [Value]) {
+        let Some(runtime) = self.debug.as_ref() else {
+            return;
+        };
+        let names = runtime.session.frame_locals(0);
+        for (i, name) in locals.iter().enumerate() {
+            if name.is_empty() || name.starts_with('#') {
+                continue;
+            }
+            if let Some((_, value)) = names.iter().find(|(n, _)| n == name) {
+                if let Some(slot) = regs.get_mut(i) {
+                    *slot = value.clone();
+                }
+            }
+        }
     }
 
     pub(crate) fn halt_message(&self, err: &Halt) -> String {
@@ -8270,7 +8484,8 @@ impl Interp {
 
 pub use llvm::{
     build_godot_host, emit as emit_llvm, exec_native_file, godot_project_dir, install_godot_host,
-    launch_godot_project, link_and_run as link_native, link_godot, open_godot, Native, NativeFile,
+    launch_godot_project, link_and_run as link_native, link_and_run_live as link_native_live,
+    link_godot, open_godot, Native, NativeFile,
 };
 
 pub fn dump_ir(source: &str, path: &str) -> Result<String, String> {

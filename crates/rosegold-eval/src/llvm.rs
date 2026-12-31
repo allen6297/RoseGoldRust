@@ -3323,6 +3323,31 @@ pub fn link_and_run(
     cwd: &Path,
     headless: bool,
 ) -> Native {
+    link_and_run_stdio(checker, test, output, run, argv, cwd, headless, false)
+}
+
+pub fn link_and_run_live(
+    checker: &Checker,
+    test: bool,
+    output: Option<&Path>,
+    run: bool,
+    argv: &[String],
+    cwd: &Path,
+    headless: bool,
+) -> Native {
+    link_and_run_stdio(checker, test, output, run, argv, cwd, headless, true)
+}
+
+fn link_and_run_stdio(
+    checker: &Checker,
+    test: bool,
+    output: Option<&Path>,
+    run: bool,
+    argv: &[String],
+    cwd: &Path,
+    headless: bool,
+    live: bool,
+) -> Native {
     let ir = emit(checker, test);
     if !test && !ir.contains("define i32 @main(") && !ir.contains("{ not lowered to llvm }") {
         return Native {
@@ -3486,13 +3511,29 @@ pub fn link_and_run(
     let mut exec_cmd = Command::new(&out);
     exec_cmd.args(argv).current_dir(cwd);
     exec_cmd.stdin(Stdio::inherit());
-    exec_cmd.stdout(Stdio::piped());
-    exec_cmd.stderr(Stdio::piped());
+    if live {
+        exec_cmd.stdout(Stdio::inherit());
+        exec_cmd.stderr(Stdio::inherit());
+    } else {
+        exec_cmd.stdout(Stdio::piped());
+        exec_cmd.stderr(Stdio::piped());
+    }
     if headless {
         exec_cmd.env("RG_UI_HEADLESS", "1");
         exec_cmd.env("RG_AUDIO_HEADLESS", "1");
     }
-    let exec = exec_cmd.spawn().and_then(|child| child.wait_with_output());
+    let exec = if live {
+        exec_cmd.spawn().and_then(|mut child| {
+            let status = child.wait()?;
+            Ok(std::process::Output {
+                status,
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
+        })
+    } else {
+        exec_cmd.spawn().and_then(|child| child.wait_with_output())
+    };
     match exec {
         Ok(exec) => Native {
             ok: exec.status.success(),

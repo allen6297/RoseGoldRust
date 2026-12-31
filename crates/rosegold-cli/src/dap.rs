@@ -64,7 +64,7 @@ struct DapSession<W: Write> {
     launched: bool,
     configured: bool,
     launch: Option<LaunchConfig>,
-    breakpoints: Arc<Mutex<Vec<(String, Vec<u32>)>>>,
+    breakpoints: Arc<Mutex<Vec<(String, Vec<rosegold_eval::BreakpointSpec>)>>>,
     cwd: PathBuf,
     pause: Arc<AtomicBool>,
     terminate_flag: Arc<AtomicBool>,
@@ -316,7 +316,7 @@ struct DapClient<W: Write> {
     rx: Option<Receiver<Json>>,
     pause: Arc<AtomicBool>,
     terminate: Arc<AtomicBool>,
-    breakpoints: Arc<Mutex<Vec<(String, Vec<u32>)>>>,
+    breakpoints: Arc<Mutex<Vec<(String, Vec<rosegold_eval::BreakpointSpec>)>>>,
     stdin_lines: Vec<String>,
     stdin_eof: bool,
     waiting_for_input: bool,
@@ -409,6 +409,7 @@ impl<W: Write + Send> DapClient<W> {
                             ("value", jstr(v.value)),
                             ("type", jstr(v.type_name)),
                             ("variablesReference", jnum(v.variables_reference)),
+                            ("evaluateName", jstr(v.evaluate_name)),
                         ];
                         if v.named_children > 0 {
                             pairs.push(("namedVariables", jnum(v.named_children)));
@@ -427,6 +428,39 @@ impl<W: Write + Send> DapClient<W> {
                     true,
                     jobj(vec![("variables", Json::Arr(arr))]),
                 );
+                None
+            }
+            "evaluate" => {
+                let args = msg.get("arguments");
+                let expression = args
+                    .and_then(|a| a.get("expression"))
+                    .and_then(Json::as_str)
+                    .unwrap_or("");
+                let frame_id = args
+                    .and_then(|a| a.get("frameId"))
+                    .and_then(Json::as_i64)
+                    .unwrap_or(0);
+                let context = args
+                    .and_then(|a| a.get("context"))
+                    .and_then(Json::as_str)
+                    .unwrap_or("repl");
+                match view.evaluate(expression, frame_id, context) {
+                    Ok(value) => {
+                        let mut pairs = vec![
+                            ("result", jstr(value.result)),
+                            ("type", jstr(value.type_name)),
+                            ("variablesReference", jnum(value.variables_reference)),
+                        ];
+                        if value.named_children > 0 {
+                            pairs.push(("namedVariables", jnum(value.named_children)));
+                        }
+                        if value.indexed_children > 0 {
+                            pairs.push(("indexedVariables", jnum(value.indexed_children)));
+                        }
+                        write_response(&self.out, &self.seq, seq, command, true, jobj(pairs));
+                    }
+                    Err(err) => write_error(&self.out, &self.seq, seq, command, &err),
+                }
                 None
             }
             "continue" => {
@@ -646,7 +680,7 @@ impl<W: Write + Send> DebugClient for DapClient<W> {
         }
     }
 
-    fn breakpoints(&mut self) -> Vec<(String, Vec<u32>)> {
+    fn breakpoints(&mut self) -> Vec<(String, Vec<rosegold_eval::BreakpointSpec>)> {
         self.breakpoints
             .lock()
             .map(|b| b.clone())
@@ -811,14 +845,22 @@ impl DebugView for EmptyView {
     fn exception_text(&self) -> Option<&str> {
         None
     }
+    fn evaluate(
+        &mut self,
+        _expression: &str,
+        _frame_id: i64,
+        _context: &str,
+    ) -> Result<rosegold_eval::EvaluateResult, String> {
+        Err("not stopped".into())
+    }
 }
 
 fn initialize_body() -> Json {
     jobj(vec![
         ("supportsConfigurationDoneRequest", Json::Bool(true)),
         ("supportsFunctionBreakpoints", Json::Bool(false)),
-        ("supportsConditionalBreakpoints", Json::Bool(false)),
-        ("supportsEvaluateForHovers", Json::Bool(false)),
+        ("supportsConditionalBreakpoints", Json::Bool(true)),
+        ("supportsEvaluateForHovers", Json::Bool(true)),
         ("supportsStepBack", Json::Bool(false)),
         ("supportsTerminateRequest", Json::Bool(true)),
         ("supportsPauseRequest", Json::Bool(true)),
@@ -840,7 +882,10 @@ fn threads_body() -> Json {
     )])
 }
 
-fn apply_breakpoints(store: &Arc<Mutex<Vec<(String, Vec<u32>)>>>, args: Option<&Json>) -> Json {
+fn apply_breakpoints(
+    store: &Arc<Mutex<Vec<(String, Vec<rosegold_eval::BreakpointSpec>)>>>,
+    args: Option<&Json>,
+) -> Json {
     let path = source_path(args.and_then(|a| a.get("source")));
     let mut lines = Vec::new();
     let mut verified = Vec::new();
@@ -851,7 +896,12 @@ fn apply_breakpoints(store: &Arc<Mutex<Vec<(String, Vec<u32>)>>>, args: Option<&
         for bp in bps {
             let line = bp.get("line").and_then(Json::as_i64).unwrap_or(0) as u32;
             if line > 0 {
-                lines.push(line);
+                let condition = bp
+                    .get("condition")
+                    .and_then(Json::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_string());
+                lines.push(rosegold_eval::BreakpointSpec { line, condition });
                 verified.push(jobj(vec![
                     ("verified", Json::Bool(true)),
                     ("line", jnum(line as i64)),
@@ -862,7 +912,10 @@ fn apply_breakpoints(store: &Arc<Mutex<Vec<(String, Vec<u32>)>>>, args: Option<&
         for item in raw {
             if let Some(line) = item.as_i64() {
                 if line > 0 {
-                    lines.push(line as u32);
+                    lines.push(rosegold_eval::BreakpointSpec {
+                        line: line as u32,
+                        condition: None,
+                    });
                     verified.push(jobj(vec![
                         ("verified", Json::Bool(true)),
                         ("line", jnum(line)),

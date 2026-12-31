@@ -940,7 +940,7 @@ Most commands accept a one-letter alias (`r`, `-r`, `--r` for `run`).
 
 ### `rg run`
 
-Typechecks and executes a file, or the `project.json` entry when the file is omitted. Extra arguments are available through `argv` / `argv_len`. The default path compiles each function to register bytecode and runs the VM. A function that cannot be lowered is a runtime error.
+Typechecks and executes a file, or the `project.json` entry when the file is omitted. Extra arguments are available through `argv` / `argv_len`. The default path compiles each function to register bytecode and runs the VM. A function that cannot be lowered is a runtime error. `print` writes to stdout immediately and flushes before `io.read_line`, so a prompt is visible before the program waits for input.
 
 `--fn name` calls one function instead of `main`. The function must take no required arguments; parameters with defaults are filled in. Nested module functions use a dotted name such as `util.ping`. `--fn main` keeps the usual `main` exit-code rules. Any other function prints a non-`Void` return value and exits 0 on success.
 
@@ -962,7 +962,7 @@ Pretty-prints `.rg` files. Default is stdout. `--write` / `-w` updates files. A 
 
 ### `rg llvm`
 
-Emits LLVM IR. `--run` invokes `clang`, links `native/`, and executes. `--link` writes a native binary. `--test` runs `@test` functions. `--godot` builds a Godot script library. Linking requires every function to lower; a leftover `{ not lowered to llvm }` is an error. `rg llvm --run` needs `clang` on `PATH`.
+Emits LLVM IR. `--run` invokes `clang`, links `native/`, and executes with inherited stdin, stdout, and stderr, so program output appears immediately and the program can read input. `--link` writes a native binary. `--test` runs `@test` functions. `--godot` builds a Godot script library. Linking requires every function to lower; a leftover `{ not lowered to llvm }` is an error. `rg llvm --run` needs `clang` on `PATH`.
 
 The LLVM backend lowers the in-repo `tests/pass` suite, the `examples/` programs, and `examples/ffi`, including control flow, closures, f-strings, collections, structs/classes/enums, `match`/`switch`, `try`/`throw`/`catch`, macros, `@derive`, the standard library, and `extern` FFI. Native string length, indexing, slicing, and search use UTF-16 code units, matching the interpreter.
 
@@ -984,7 +984,7 @@ Language Server Protocol on stdin/stdout. This is a thin adapter over the same s
 
 ### `rg dap`
 
-Debug Adapter Protocol on stdin/stdout. Editors spawn `rg dap` or `rosegold dap` and send `launch`, line breakpoints, continue, pause, and step requests. The adapter debugs the interpreter and bytecode VM only. Program `print` output is sent immediately as DAP `output` events, including at a breakpoint and before `io.read_line`. Launch arguments, requests, and limits: [`dap.md`](dap.md).
+Debug Adapter Protocol on stdin/stdout. Editors spawn `rg dap` or `rosegold dap` and send `launch`, line breakpoints, conditional breakpoints, `evaluate`, continue, pause, and step requests. The adapter debugs the interpreter and bytecode VM only. Program `print` output is sent immediately as DAP `output` events, including at a breakpoint and before `io.read_line`. Launch arguments, requests, and limits: [`dap.md`](dap.md).
 
 ### `rg ir`
 

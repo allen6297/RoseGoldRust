@@ -1170,6 +1170,7 @@ static void rg_io_call(RGValue *dest, const char *name, RGValue *args, int32_t a
             rg_fail("io.read_line takes 0 arguments");
             return;
         }
+        fflush(stdout);
         memset(&buf, 0, sizeof(buf));
         c = fgetc(stdin);
         if (c == EOF) {
@@ -1214,6 +1215,7 @@ static void rg_io_call(RGValue *dest, const char *name, RGValue *args, int32_t a
             rg_fail("io.read_stdin takes 0 arguments");
             return;
         }
+        fflush(stdout);
         memset(&buf, 0, sizeof(buf));
         while ((c = fgetc(stdin)) != EOF) {
             rg_buf_ch(&buf, (char) c);
