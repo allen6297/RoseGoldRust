@@ -28,7 +28,7 @@ pub use goto::{at as goto_at, Loc};
 pub use hover::{at as hover_at, Info as HoverInfo};
 pub use inlays::{collect as inlays, Hint as InlayHint, Kind as InlayKind};
 pub use keywords::{is_keyword, ATTRIBUTES, KEYWORDS};
-pub use lsp::serve as serve_lsp;
+pub use lsp::{path_to_uri, serve as serve_lsp, uri_to_path};
 pub use protocol::{handle, serve};
 pub use rename::{apply as rename_apply, is_stdlib_file, is_valid_name, rewrite_hits, skip_file};
 pub use runnables::{in_file as runnables_in_file, Runnable};

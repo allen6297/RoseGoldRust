@@ -51,6 +51,12 @@ fn initialize_advertises_hover_and_format() {
         "{}",
         msgs[0]
     );
+    assert!(
+        msgs[0].contains("\"workspaceDiagnostics\":true"),
+        "{}",
+        msgs[0]
+    );
+    assert!(msgs[0].contains("\"prepareProvider\":true"), "{}", msgs[0]);
 }
 
 #[test]

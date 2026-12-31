@@ -19,6 +19,7 @@
 | `renameProvider` | `{ "prepareProvider": true }` |
 | `codeActionProvider` | `true` |
 | `inlayHintProvider` | `true` |
+| `diagnosticProvider` | `{ "interFileDependencies": true, "workspaceDiagnostics": true }` |
 
 ## Navigation
 
@@ -44,8 +45,10 @@ A normal rename returns `changes`, a map of file URI to text edits. Renaming a f
 
 Opening, changing, or saving a file publishes `textDocument/publishDiagnostics` for that file. After `initialized`, and on save, the server also publishes diagnostics for every other `.rg` file under `rootUri` or `workspaceFolders`.
 
+`workspace/diagnostic` is the pull form. It returns `{ "items": [ { "uri", "kind": "full", "items": [diagnostics] } ] }` for every `.rg` file in the workspace, including files that are not open. `textDocument/diagnostic` returns the same full report for one open file.
+
 `rg check --json [file|dir]` prints the same diagnostics as a JSON array. A directory checks every `.rg` file in that tree.
 
 ## Windows paths
 
-`file:` URIs are decoded to paths. A Windows verbatim prefix (`\\?\`, `//?/`, or `/?/`) is stripped, and a drive path such as `file:///C:/src/main.rg` becomes `C:\src\main.rg`.
+`file:` URIs are decoded to paths and encoded back with `path_to_uri`. Percent-encoding is decoded, including `%3A` in a drive letter. Drive-letter case is preserved. A Windows verbatim prefix (`\\?\`, `//?/`, or `/?/`) is stripped, and a drive path such as `file:///C:/src/main.rg` becomes `C:\src\main.rg`. `path_to_uri` of that path returns a `file:` URI that `uri_to_path` maps back to the same path.

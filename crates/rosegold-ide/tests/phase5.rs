@@ -3,7 +3,7 @@ use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rosegold_ide::serve_lsp;
+use rosegold_ide::{path_to_uri, serve_lsp, uri_to_path};
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -34,7 +34,23 @@ fn temp() -> PathBuf {
 }
 
 fn uri(path: &std::path::Path) -> String {
-    format!("file://{}", path.display())
+    let normalized = path.display().to_string().replace('\\', "/");
+    let mut encoded = String::new();
+    for ch in normalized.chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '/' | ':' | '-' | '_' | '.' | '~') {
+            encoded.push(ch);
+        } else {
+            let mut buf = [0u8; 4];
+            for byte in ch.encode_utf8(&mut buf).as_bytes() {
+                encoded.push_str(&format!("%{byte:02X}"));
+            }
+        }
+    }
+    if encoded.starts_with('/') {
+        format!("file://{encoded}")
+    } else {
+        format!("file:///{encoded}")
+    }
 }
 
 fn frame(body: &str) -> String {
@@ -128,6 +144,58 @@ fn code_actions_import_and_module_path() {
     assert!(out.contains("wrong.rg"), "{out}");
     assert!(out.contains("module 'utli' not found"), "{out}");
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn workspace_diagnostic_pull_covers_unopened_files() {
+    let dir = temp();
+    fs::write(
+        dir.join("bad.rg"),
+        "fn main(): Int {\n    return missing;\n}\n",
+    )
+    .unwrap();
+    let out = run(&[
+        format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"rootUri":"{}"}}}}"#,
+            uri(&dir)
+        ),
+        r#"{"jsonrpc":"2.0","id":2,"method":"workspace/diagnostic","params":{"previousResultIds":[]}}"#
+            .to_string(),
+        r#"{"jsonrpc":"2.0","method":"exit"}"#.to_string(),
+    ]);
+    assert!(out.contains("\"workspaceDiagnostics\":true"), "{out}");
+    assert!(out.contains("bad.rg"), "{out}");
+    assert!(out.contains("missing"), "{out}");
+    assert!(out.contains("\"kind\":\"full\""), "{out}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn windows_file_uris_round_trip() {
+    let cases = [
+        "file:///C:/src/main.rg",
+        "file:///c:/src/main.rg",
+        "file:///C%3A/src/main.rg",
+        "file:///c%3A/My%20Docs/main.rg",
+        "file://?/C:/src/main.rg",
+        "file:///%5C%5C%3F%5CC%3A%5Csrc%5Cmain.rg",
+    ];
+    for uri in cases {
+        let path = uri_to_path(uri);
+        assert!(
+            !path.contains('?') && path.to_ascii_lowercase().contains("main.rg"),
+            "{uri} -> {path}"
+        );
+        assert!(
+            path.starts_with("C:\\") || path.starts_with("c:\\"),
+            "{uri} -> {path}"
+        );
+        let again = uri_to_path(&path_to_uri(&path));
+        assert_eq!(again, path, "{uri}");
+    }
+    let verbatim = uri_to_path(r"\\?\C:\src\main.rg");
+    assert_eq!(verbatim, r"C:\src\main.rg");
+    assert_eq!(uri_to_path(&path_to_uri(&verbatim)), verbatim);
 }
 
 #[test]
