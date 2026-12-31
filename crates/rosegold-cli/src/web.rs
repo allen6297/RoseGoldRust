@@ -9,6 +9,7 @@ use rosegold_check::{check_owned, files_for_crate};
 use rosegold_syntax::parse_source;
 
 const HOST_JS: &str = include_str!("../../../web/host.js");
+const UI_JS: &str = include_str!("../../../web/ui.js");
 
 pub fn web_program(args: &[String], cwd: &Path) -> i32 {
     let usage = "Usage: web [file] [-o out.html] [--serve]";
@@ -212,8 +213,7 @@ fn virt_path(path: &Path, root: &Path) -> String {
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
-    a == b
-        || a.to_string_lossy().replace('\\', "/") == b.to_string_lossy().replace('\\', "/")
+    a == b || a.to_string_lossy().replace('\\', "/") == b.to_string_lossy().replace('\\', "/")
 }
 
 fn find_or_build_wasm(cwd: &Path) -> Result<PathBuf, String> {
@@ -331,15 +331,27 @@ body {{ font-family: Georgia, serif; margin: 2rem; background: #fff8f4; color: #
 h1 {{ color: #b76e79; }}
 pre {{ background: #fff; border: 1px solid #e6d2c8; padding: 1rem; overflow: auto; }}
 iframe {{ width: 100%; min-height: 16rem; border: 1px solid #e6d2c8; background: #fff; }}
+#rg-ui-root {{ display: flex; flex-direction: column; gap: 1rem; margin: 1rem 0; }}
+.rg-ui-window {{ border: 1px solid #c9a8a0; background: #fff; box-shadow: 0 8px 24px rgba(80,40,40,.12); width: max-content; }}
+.rg-ui-title {{ display: flex; justify-content: space-between; align-items: center; padding: .35rem .6rem; background: #b76e79; color: #fff; font-family: sans-serif; }}
+.rg-ui-close {{ border: 0; background: transparent; color: #fff; font-size: 1.1rem; cursor: pointer; }}
+.rg-ui-body {{ position: relative; background: #f2f2f2; }}
+.rg-ui-canvas {{ display: block; }}
+.rg-ui-widgets {{ position: absolute; inset: 0; }}
+.rg-ui-label, .rg-ui-button, .rg-ui-check, .rg-ui-slider, .rg-ui-draw {{ position: absolute; box-sizing: border-box; font-family: sans-serif; }}
+.rg-ui-button {{ border: 0; color: #fff; border-radius: 6px; cursor: pointer; }}
+.rg-ui-check {{ display: flex; align-items: center; }}
 </style>
 </head>
 <body>
 <h1>RoseGold</h1>
 <p>This page runs a RoseGold program in the browser.</p>
 <pre id="out">starting…</pre>
+<div id="rg-ui-root"></div>
 <div id="files"></div>
 <script type="module">
-{HOST_JS}
+{UI_JS}
+{HOST_BODY}
 const wasmBytes = Uint8Array.from(atob("{wasm_b64}"), c => c.charCodeAt(0));
 const files = {files_json};
 const entry = {entry_json};
@@ -355,7 +367,13 @@ try {{
 </body>
 </html>
 "##,
-        HOST_JS = HOST_JS,
+        UI_JS = UI_JS.replace("export ", ""),
+        HOST_BODY = HOST_JS
+            .replace(
+                "import { bindUiMemory, driveUi, resetUi, uiImports } from \"./ui.js\";\n\n",
+                ""
+            )
+            .replace("export ", ""),
         wasm_b64 = wasm_b64,
         files_json = files_json,
         entry_json = json_string(entry),

@@ -1,3 +1,5 @@
+import { bindUiMemory, driveUi, resetUi, uiImports } from "./ui.js";
+
 function utf8Bytes(text) {
   return new TextEncoder().encode(text);
 }
@@ -164,12 +166,15 @@ export async function runRoseGold(wasmBytes, files, entry) {
       rg_audio_web_set_volume: (volumeMilli) => {
         audioHost.master = Math.max(0, Math.min(1, volumeMilli / 1000));
       },
+      ...uiImports(),
     },
   };
+  resetUi();
   const { instance } = await WebAssembly.instantiate(wasmBytes, imports);
   const exports = instance.exports;
   wasmExports = exports;
   memory = exports.memory;
+  bindUiMemory(memory);
   exports.rg_reset();
   for (const file of files) {
     const path = writeString(exports, file.path);
@@ -183,7 +188,13 @@ export async function runRoseGold(wasmBytes, files, entry) {
   const resultLen = exports.rg_result_len();
   const json = readUtf8(exports.memory, resultPtr, resultLen);
   exports.rg_dealloc(entryBuf.ptr, entryBuf.len);
-  return JSON.parse(json);
+  const result = JSON.parse(json);
+  if (result.ui) {
+    await driveUi(exports, (chunk) => {
+      result.out = (result.out || "") + chunk;
+    });
+  }
+  return result;
 }
 
 export function renderResult(result, stdoutEl, filesEl) {

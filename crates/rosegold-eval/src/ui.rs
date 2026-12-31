@@ -1,9 +1,8 @@
 //! Software `__ui` host. Hidden windows always succeed. A visible window uses
 //! the selected native backend (Win32 on Windows, X11 on Linux, AppKit on macOS)
 //! when one exists and throws `"cannot create window"` when it does not.
-//! The browser/wasm build throws `"std.ui web backend is not available"` for a
-//! visible open. Drawing, input queues, clipboard, and image decode are part of
-//! this host.
+//! The browser/wasm build opens a visible window as a panel in the page.
+//! Drawing, input queues, clipboard, and image decode are part of this host.
 
 #[path = "font.rs"]
 mod font;
@@ -98,6 +97,20 @@ impl HostUi {
             None
         }
     }
+
+    pub(super) fn has_mapped(&self) -> bool {
+        self.wins
+            .values()
+            .any(|w| w.alive && w.mapped && w.hwnd != 0)
+    }
+
+    pub(super) fn mark_mapped_frames(&mut self) {
+        for win in self.wins.values_mut() {
+            if win.alive && win.mapped && win.hwnd != 0 {
+                win.needs_frame = true;
+            }
+        }
+    }
 }
 
 impl Interp {
@@ -158,13 +171,73 @@ impl Interp {
                 let id = self.ui_int(name, args, 0, line, col)?;
                 Ok(Value::Bool(self.ui.is_alive(id)))
             }
+            "mapped" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                let id = self.ui_int(name, args, 0, line, col)?;
+                Ok(Value::Bool(
+                    self.ui.wins.get(&id).is_some_and(|w| w.alive && w.mapped),
+                ))
+            }
+            "dom_begin" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                let id = self.ui_int(name, args, 0, line, col)?;
+                #[cfg(target_arch = "wasm32")]
+                {
+                    crate::wasm_host::ui_dom_begin(id);
+                }
+                let _ = id;
+                Ok(Value::Void)
+            }
+            "dom_widget" => {
+                self.ui_arity(name, args, 8, line, col)?;
+                let id = self.ui_int(name, args, 0, line, col)?;
+                let kind = self.ui_str(name, args, 1, line, col)?;
+                let x = self.ui_int(name, args, 2, line, col)? as i32;
+                let y = self.ui_int(name, args, 3, line, col)? as i32;
+                let w = self.ui_int(name, args, 4, line, col)? as i32;
+                let h = self.ui_int(name, args, 5, line, col)? as i32;
+                let text = self.ui_str(name, args, 6, line, col)?;
+                let value = self.ui_int(name, args, 7, line, col)? as i32;
+                #[cfg(target_arch = "wasm32")]
+                {
+                    crate::wasm_host::ui_dom_widget(id, &kind, x, y, w, h, &text, value);
+                }
+                let _ = (id, kind, x, y, w, h, text, value);
+                Ok(Value::Void)
+            }
+            "dom_end" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                let id = self.ui_int(name, args, 0, line, col)?;
+                #[cfg(target_arch = "wasm32")]
+                {
+                    crate::wasm_host::ui_dom_end(id);
+                }
+                let _ = id;
+                Ok(Value::Void)
+            }
             "show" => {
                 self.ui_arity(name, args, 1, line, col)?;
                 let id = self.ui_int(name, args, 0, line, col)?;
                 if let Some(win) = self.ui.alive_mut(id) {
                     win.mapped = true;
-                    let hwnd = win.hwnd;
-                    native::show(hwnd, true);
+                    win.needs_frame = true;
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        if win.hwnd == 0 {
+                            let title = win.title.clone();
+                            let width = win.width;
+                            let height = win.height;
+                            if let Some(hwnd) = native::open(id, &title, width, height, true) {
+                                win.hwnd = hwnd;
+                            }
+                        } else {
+                            native::show(win.hwnd, true);
+                        }
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        native::show(win.hwnd, true);
+                    }
                 }
                 Ok(Value::Void)
             }
@@ -588,7 +661,7 @@ impl Interp {
             Win {
                 alive: true,
                 mapped: visible,
-                needs_frame: false,
+                needs_frame: visible,
                 width: w as i32,
                 height: h as i32,
                 title,
@@ -893,7 +966,7 @@ impl Interp {
         }
     }
 
-    fn ui_native_poll(&mut self) {
+    pub(super) fn ui_native_poll(&mut self) {
         if self.ui.in_frame {
             return;
         }

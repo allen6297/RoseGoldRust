@@ -2291,6 +2291,14 @@ static void rg_ui_call(RGValue *dest, const char *name, RGValue *args, int32_t a
         rg_set_bool(dest, win != NULL);
         return;
     }
+    if (strcmp(name, "mapped") == 0) {
+        rg_set_bool(dest, win != NULL && win->mapped);
+        return;
+    }
+    if (strcmp(name, "dom_begin") == 0 || strcmp(name, "dom_end") == 0 || strcmp(name, "dom_widget") == 0) {
+        rg_set_void(dest);
+        return;
+    }
     if (strcmp(name, "poll") == 0) {
         rg_ui_pump();
         rg_ui_run_frames();
