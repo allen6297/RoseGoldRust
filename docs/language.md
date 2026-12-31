@@ -922,7 +922,7 @@ The `rg` binary is built from `crates/rosegold-cli`. After `cargo build -p roseg
 rg run [--fn name] [file] [args...]
 rg repl
 rg check [--json] [--stdin] [file|dir]
-rg test [--native] [file|dir]
+rg test [--native] [--json] [--filter name] [file|dir]
 rg fmt [--write|-w] [--check] [--compact] [--no-comments] [file|dir]
 rg new [dir]
 rg new module <name>
@@ -946,15 +946,21 @@ Typechecks and executes a file, or the `project.json` entry when the file is omi
 
 ### `rg repl`
 
-Interactive session. Bindings, functions, types, and imports persist across entries. Bare expressions print their value. Unclosed `()`, `[]`, `{}`, strings, or block comments continue onto the next line. Meta-commands: `:help`, `:reset`, `:type <expr>`, `:quit`, `:exit`.
+Interactive session. Bindings, functions, types, and imports persist across entries. Bare expressions print their value. Unclosed `()`, `[]`, `{}`, strings, or block comments continue onto the next line. Meta-commands: `:help`, `:reset`, `:type <expr>`, `:quit`, `:exit`. The same session runs when stdin is a pipe, so an editor can drive it. Prompts are printed only when stdin is a terminal.
 
 ### `rg check`
 
-Parses and typechecks. `--json` prints diagnostics. `--stdin` reads source from stdin; the file argument is the reported path.
+Parses and typechecks. `--json` prints a JSON array of diagnostics. A directory argument checks every `.rg` file under that directory, which is the project-wide check RGIDE can call. `--stdin` reads source from stdin; the file argument is the reported path.
+
+Each `--json` diagnostic is an object:
+
+```json
+{"file":"main.rg","line":2,"col":12,"severity":"error","message":"unknown function 'greet'"}
+```
 
 ### `rg test`
 
-Runs `@test` functions, a `project.json` test entry, or `pass` / `fail` directories. Pass files are programs whose `main` returns 0. Fail files pin the expected message with a first-line comment `# expect: …` (`// expect:` and `/// expect:` work the same way). `--native` runs through LLVM when the file lowers fully, and falls back to the interpreter otherwise.
+Runs `@test` functions, a `project.json` test entry, or `pass` / `fail` directories. A function marked `@test` is a unit test. Pass files are programs whose `main` returns 0. Fail files pin the expected message with a first-line comment `# expect: …` (`// expect:` and `/// expect:` work the same way). `--native` runs through LLVM when the file lowers fully, and falls back to the interpreter otherwise. `--filter name` keeps tests whose name contains `name`. `--json` prints one object with `ok`, `passed`, `failed`, and `tests`. Each test has `name`, `file`, `line`, `ok`, and `message`. See [`testing.md`](testing.md).
 
 ### `rg fmt`
 
@@ -980,7 +986,7 @@ Line-delimited JSON language service on stdin. Methods: `ping`, `check`, `hover`
 
 ### `rg lsp`
 
-Language Server Protocol on stdin/stdout. This is a thin adapter over the same services as `rg ide`: diagnostics, hover with `///` docs, go to definition, completion, document symbols, formatting, signature help, references, rename, code actions, and inlay hints. The Zed extension in `zed/` starts `rg lsp`.
+Language Server Protocol on stdin/stdout. This is a thin adapter over the same services as `rg ide`: diagnostics, hover with `///` docs, go to definition, completion, document symbols, formatting, signature help, references, rename, prepare rename, code actions, and inlay hints. After `initialized`, and again on save, the server publishes diagnostics for every `.rg` file in the workspace, including files that are not open. The Zed extension in `zed/` starts `rg lsp`. Capabilities and request shapes: [`lsp.md`](lsp.md).
 
 ### `rg dap`
 

@@ -867,8 +867,85 @@ pub(crate) fn load_for_test(source: &str, path: &str) -> Result<Interp, String> 
     Ok(Interp::new(checker, &[]))
 }
 
+/// One `@test` function result, including the declaration line.
+#[derive(Clone, Debug)]
+pub struct TestCase {
+    pub name: String,
+    pub file: String,
+    pub line: u32,
+    pub ok: bool,
+    pub message: String,
+}
+
 pub fn test_source(source: &str, path: &str) -> Outcome {
     on_interp_stack(|| test_source_on_stack(source, path))
+}
+
+pub fn test_cases(path: &Path, filter: &str) -> Result<Vec<TestCase>, String> {
+    let source = fs::read_to_string(path).map_err(|err| err.to_string())?;
+    on_interp_stack(|| test_cases_on_stack(&source, &path.display().to_string(), filter))
+}
+
+fn test_cases_on_stack(source: &str, path: &str, filter: &str) -> Result<Vec<TestCase>, String> {
+    let (program, parse_diags) = rosegold_syntax::parse_source(source, path);
+    if let Some(d) = parse_diags.first() {
+        return Err(located(
+            if d.kind.is_empty() { "parse error" } else { d.kind.as_str() },
+            if d.file.is_empty() { path } else { d.file.as_str() },
+            d.line,
+            d.col,
+            &d.message,
+        ));
+    }
+    let tests: Vec<(String, u32)> = program
+        .fns
+        .iter()
+        .filter(|f| f.is_test)
+        .filter(|f| filter.is_empty() || f.name.contains(filter))
+        .map(|f| (f.name.clone(), f.span.line))
+        .collect();
+    let (checker, diags) = rosegold_check::check_interpreted(program, path);
+    if let Some(d) = diags.first() {
+        return Err(located(
+            if d.kind.is_empty() { "error" } else { d.kind.as_str() },
+            if d.file.is_empty() { path } else { d.file.as_str() },
+            d.line,
+            d.col,
+            &d.message,
+        ));
+    }
+    let mut interp = Interp::new(checker, &[path.to_string()]);
+    let mut out = Vec::new();
+    for (name, line) in tests {
+        match interp.call_named(&name) {
+            Ok(_) => out.push(TestCase {
+                name,
+                file: path.to_string(),
+                line,
+                ok: true,
+                message: String::new(),
+            }),
+            Err(err) => {
+                let msg = match err {
+                    Halt::Runtime(msg) => msg,
+                    Halt::Throw {
+                        value,
+                        line,
+                        col,
+                        file,
+                    } => located_throw(&interp.file, &file, line, col, &value),
+                };
+                out.push(TestCase {
+                    name,
+                    file: path.to_string(),
+                    line,
+                    ok: false,
+                    message: msg,
+                });
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn test_source_on_stack(source: &str, path: &str) -> Outcome {

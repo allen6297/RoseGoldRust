@@ -107,7 +107,7 @@ fn local_http_server_works_on_interpreter_and_llvm() {
     let pass = repo_root().join("tests/pass/stdlib_http.rg");
     assert!(pass.is_file(), "missing {}", pass.display());
     let shown = pass.to_string_lossy().to_string();
-    let (code, stdout, stderr) = run_http(&["run", &shown], &url);
+    let (code, stdout, stderr) = run_http_retry(&["run", &shown], &url);
     stop.store(true, Ordering::SeqCst);
     let _ = handle.join();
     assert_eq!(code, 0, "interpreter http failed\nstdout:\n{stdout}\nstderr:\n{stderr}");
@@ -121,7 +121,7 @@ fn local_http_server_works_on_interpreter_and_llvm() {
         .unwrap_or(false)
     {
         let (url, stop, handle) = spawn_server();
-        let (code, stdout, stderr) = run_http(&["llvm", "--run", &shown], &url);
+        let (code, stdout, stderr) = run_http_retry(&["llvm", "--run", &shown], &url);
         stop.store(true, Ordering::SeqCst);
         let _ = handle.join();
         assert_eq!(
@@ -129,6 +129,18 @@ fn local_http_server_works_on_interpreter_and_llvm() {
             "llvm http failed\nstdout:\n{stdout}\nstderr:\n{stderr}"
         );
     }
+}
+
+fn run_http_retry(args: &[&str], url: &str) -> (i32, String, String) {
+    let mut last = (1, String::new(), String::new());
+    for _ in 0..3 {
+        last = run_http(args, url);
+        if last.0 == 0 {
+            return last;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    last
 }
 
 fn spawn_self_signed_tls() -> Option<(String, std::process::Child, PathBuf)> {

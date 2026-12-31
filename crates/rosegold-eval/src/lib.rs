@@ -28,7 +28,8 @@ pub use interp::{
     install_godot_host, launch_godot_project, link_godot, link_native, link_native_live,
     open_godot, run_file, run_file_debug, run_file_fn, run_file_fn_live, run_file_live,
     run_file_tree_walk, run_source, run_source_debug, run_source_fn, run_source_tree_walk,
-    test_file, test_source, BytecodeFnStatus, DebugLaunch, GuiElement, GuiScreen, Native,
+    test_cases, test_file, test_source, BytecodeFnStatus, DebugLaunch, GuiElement, GuiScreen,
+    Native, TestCase,
     NativeFile, Outcome, Session, SettingOption,
 };
 pub use repl::{Repl, ReplOutcome};
