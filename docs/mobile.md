@@ -15,7 +15,9 @@ This page is step 1 of mobile support: the interpreter, bytecode VM, and stdlib 
 | `os.arch()` | `aarch64` or `x86_64` | `aarch64`, `x86_64`, or `arm` |
 | `ui.kind()` | `mobile` | `mobile` |
 | Hidden `std.ui` software windows | yes | yes |
-| Visible desktop windows | throws `cannot create window` | throws `cannot create window` |
+| `ui.backend()` | `none` | `none` |
+| `ui.supports("visible")` | false | false |
+| Visible desktop windows | throws `std.ui mobile backend is not available` | throws `std.ui mobile backend is not available` |
 | `process.run` / `process.run_opts` | throws `process.run is not available on iOS` | throws `process.run is not available on Android` |
 | `std.audio` playback | throws `std.audio is not available on ios` | throws `std.audio is not available on android` |
 | `std.http` | Foundation | POSIX sockets |

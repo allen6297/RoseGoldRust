@@ -133,7 +133,7 @@ The checker knows `Int`, `Float`, `String`, `Bool`, `Void`, `Ptr`, `Array[T]`, `
 
 `import std` loads `builtin/std/lib.rg` (`UUID`, `v4`, `nil`, `parse`, `valid`). Child crates load by short name (`import math`) or dotted name (`import std.math`). JSON, CSV, TOML, and YAML are nested modules of `parsing` (`import parsing.json`). TerraLite mods can `import ConfigAPI`, `import GUIAPI`, `import helpers`, and the other crates under `builtin/TerraLite/`. A project is a directory with `project.json`.
 
-`std.ui` opens a Win32 window on Windows, an X11 window on Linux when `DISPLAY` is set (including XWayland), and an AppKit window on macOS. Hidden windows work on those hosts. A visible `ui.open` throws `cannot create window` when no desktop is available, or when `RG_UI_HEADLESS=1`.
+`std.ui` opens a Win32 window on Windows, an X11 window on Linux when `DISPLAY` is set (including XWayland), and an AppKit window on macOS. Hidden windows work on those hosts. A visible `ui.open` throws `cannot create window` when no desktop is available, or when `RG_UI_HEADLESS=1`. `--ui name`, `RG_UI_BACKEND`, and `ui.use(name)` select the backend. `ui.supports("visible")` reports whether the active backend can open a desktop window. The browser build throws `std.ui web backend is not available` for a visible window.
 
 The desktop editor in [`editor/`](editor/) is a RoseGold program on `std.ui`. Run `rg run editor/main.rg` or see [`editor/README.md`](editor/README.md).
 
@@ -217,7 +217,7 @@ Scaffold a project with `rg new mygame` (`project.json`, `main.rg`, `tests.rg`).
 ## CLI
 
 ```text
-rg run [--fn name] [file] [args...]
+rg run [--fn name] [--ui name] [file] [args...]
 rg repl
 rg check [--json] [--stdin] [file|dir]
 rg test [--native] [file|dir]

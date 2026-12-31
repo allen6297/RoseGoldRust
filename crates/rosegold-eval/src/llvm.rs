@@ -1801,6 +1801,8 @@ fn is_host_call(module: &str, name: &str) -> bool {
             name,
             "backend"
                 | "platform"
+                | "supports"
+                | "use"
                 | "open"
                 | "close"
                 | "alive"

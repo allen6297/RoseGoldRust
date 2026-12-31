@@ -1,7 +1,9 @@
 //! Software `__ui` host. Hidden windows always succeed. A visible window uses
-//! the platform desktop (Win32 on Windows, X11 on Linux, AppKit on macOS) when
-//! one exists and throws `"cannot create window"` when it does not.
-//! Drawing, input queues, clipboard, and image decode are part of this host.
+//! the selected native backend (Win32 on Windows, X11 on Linux, AppKit on macOS)
+//! when one exists and throws `"cannot create window"` when it does not.
+//! The browser/wasm build throws `"std.ui web backend is not available"` for a
+//! visible open. Drawing, input queues, clipboard, and image decode are part of
+//! this host.
 
 #[path = "font.rs"]
 mod font;
@@ -73,6 +75,7 @@ pub(super) struct HostUi {
 
 impl HostUi {
     pub(super) fn new() -> Self {
+        native::reset_backend_override();
         Self {
             wins: BTreeMap::new(),
             frame_fns: BTreeMap::new(),
@@ -113,6 +116,26 @@ impl Interp {
             "platform" => {
                 self.ui_arity(name, args, 0, line, col)?;
                 Ok(Value::String(platform_name()))
+            }
+            "supports" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                let feature = self.ui_str(name, args, 0, line, col)?;
+                Ok(Value::Bool(native::supports(&feature)))
+            }
+            "use" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                let backend = self.ui_str(name, args, 0, line, col)?;
+                if self.ui.wins.values().any(|w| w.alive) {
+                    return Err(self.ui_throw(
+                        "close windows before changing ui backend",
+                        line,
+                        col,
+                    ));
+                }
+                if let Err(msg) = native::use_backend(&backend) {
+                    return Err(self.ui_throw(&msg, line, col));
+                }
+                Ok(Value::Void)
             }
             "open" => self.ui_open(args, line, col),
             "close" => {
@@ -591,7 +614,7 @@ impl Interp {
         );
         if visible && hwnd == 0 {
             self.ui.wins.remove(&id);
-            return Err(self.ui_throw("cannot create window", line, col));
+            return Err(self.ui_throw(native::visible_open_error(), line, col));
         }
         if let Some(win) = self.ui.wins.get_mut(&id) {
             ensure_fb(win);
@@ -992,34 +1015,7 @@ fn wheel_pixels(win: &mut Win, delta: i32) -> i32 {
 }
 
 fn backend_name() -> String {
-    if cfg!(target_arch = "wasm32") {
-        return "canvas".to_string();
-    }
-    if cfg!(any(target_os = "ios", target_os = "android")) {
-        return "none".to_string();
-    }
-    if native::forced_headless() {
-        return "none".to_string();
-    }
-    if cfg!(windows) {
-        return "win32".to_string();
-    }
-    #[cfg(target_os = "macos")]
-    {
-        if native::cocoa_available() {
-            return "cocoa".to_string();
-        }
-        return "none".to_string();
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
-    {
-        if std::env::var("DISPLAY").ok().is_some_and(|v| !v.is_empty()) {
-            return "x11".to_string();
-        }
-        return "none".to_string();
-    }
-    #[allow(unreachable_code)]
-    "none".to_string()
+    native::backend_name()
 }
 
 fn platform_name() -> String {

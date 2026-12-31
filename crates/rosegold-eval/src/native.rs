@@ -1,9 +1,13 @@
-//! Platform window backends for `__ui`. Windows uses Win32. Linux uses X11
-//! through a dynamically loaded `libX11`, including XWayland when `DISPLAY` is
-//! set. macOS uses AppKit through the Objective-C host in `native/host_cocoa.m`.
-//! iOS and Android have no desktop window backend yet: hidden software windows
-//! still work, and a visible `open` throws `cannot create window`.
-//! Headless sessions keep software windows and refuse a visible open.
+//! Platform window backends for `__ui`. Every backend implements [`UiBackend`].
+//! Windows uses Win32, Linux uses X11 through a dynamically loaded `libX11`
+//! (including XWayland when `DISPLAY` is set), and macOS uses AppKit through
+//! the Objective-C host in `native/host_cocoa.m`. Headless sessions keep
+//! software windows and refuse a visible open. The browser/wasm build uses a
+//! stub backend: hidden windows work, visible windows throw. iOS and Android
+//! use a mobile stub: `ui.backend()` is `none`, `ui.supports("visible")` is
+//! false, and a visible `open` throws.
+
+use std::sync::Mutex;
 
 #[cfg(target_os = "macos")]
 #[path = "cocoa.rs"]
@@ -15,7 +19,8 @@ mod win32;
     unix,
     not(target_os = "macos"),
     not(target_os = "ios"),
-    not(target_os = "android")
+    not(target_os = "android"),
+    not(target_arch = "wasm32")
 ))]
 #[path = "x11.rs"]
 mod x11;
@@ -59,6 +64,352 @@ pub(super) enum MouseKind {
     RightUp,
 }
 
+/// Native window host. Software drawing stays in the shared `__ui` layer;
+/// backends only create windows, present the framebuffer, and pump events.
+pub(super) trait UiBackend {
+    fn name(&self) -> &'static str;
+    fn available(&self) -> bool;
+    fn supports(&self, feature: &str) -> bool;
+    fn open(&self, id: i64, title: &str, w: i32, h: i32, visible: bool) -> Option<isize>;
+    fn destroy(&self, hwnd: isize);
+    fn show(&self, hwnd: isize, visible: bool);
+    fn set_title(&self, hwnd: isize, title: &str);
+    fn set_client_size(&self, hwnd: isize, w: i32, h: i32);
+    fn present(&self, hwnd: isize, fb: &[u32], w: i32, h: i32);
+    fn set_cursor(&self, hwnd: isize, kind: i32);
+    fn pump(&self) -> Vec<NativeEvent>;
+}
+
+struct HeadlessBackend;
+struct WasmBackend;
+#[cfg(any(target_os = "ios", target_os = "android"))]
+struct MobileBackend;
+
+#[cfg(windows)]
+struct Win32Backend;
+#[cfg(all(
+    unix,
+    not(target_os = "macos"),
+    not(target_os = "ios"),
+    not(target_os = "android"),
+    not(target_arch = "wasm32")
+))]
+struct X11Backend;
+#[cfg(target_os = "macos")]
+struct CocoaBackend;
+
+static OVERRIDE: Mutex<Option<String>> = Mutex::new(None);
+
+fn software_supports(feature: &str) -> bool {
+    matches!(
+        feature,
+        "hidden" | "widgets" | "canvas" | "images" | "layout" | "clipboard"
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn desktop_supports(feature: &str, available: bool) -> bool {
+    if software_supports(feature) {
+        return true;
+    }
+    available && matches!(feature, "visible" | "windows" | "cursor")
+}
+
+impl UiBackend for HeadlessBackend {
+    fn name(&self) -> &'static str {
+        "none"
+    }
+    fn available(&self) -> bool {
+        false
+    }
+    fn supports(&self, feature: &str) -> bool {
+        software_supports(feature)
+    }
+    fn open(&self, _id: i64, _title: &str, _w: i32, _h: i32, _visible: bool) -> Option<isize> {
+        None
+    }
+    fn destroy(&self, _hwnd: isize) {}
+    fn show(&self, _hwnd: isize, _visible: bool) {}
+    fn set_title(&self, _hwnd: isize, _title: &str) {}
+    fn set_client_size(&self, _hwnd: isize, _w: i32, _h: i32) {}
+    fn present(&self, _hwnd: isize, _fb: &[u32], _w: i32, _h: i32) {}
+    fn set_cursor(&self, _hwnd: isize, _kind: i32) {}
+    fn pump(&self) -> Vec<NativeEvent> {
+        Vec::new()
+    }
+}
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+impl UiBackend for MobileBackend {
+    fn name(&self) -> &'static str {
+        "none"
+    }
+    fn available(&self) -> bool {
+        false
+    }
+    fn supports(&self, feature: &str) -> bool {
+        software_supports(feature)
+    }
+    fn open(&self, _id: i64, _title: &str, _w: i32, _h: i32, _visible: bool) -> Option<isize> {
+        None
+    }
+    fn destroy(&self, _hwnd: isize) {}
+    fn show(&self, _hwnd: isize, _visible: bool) {}
+    fn set_title(&self, _hwnd: isize, _title: &str) {}
+    fn set_client_size(&self, _hwnd: isize, _w: i32, _h: i32) {}
+    fn present(&self, _hwnd: isize, _fb: &[u32], _w: i32, _h: i32) {}
+    fn set_cursor(&self, _hwnd: isize, _kind: i32) {}
+    fn pump(&self) -> Vec<NativeEvent> {
+        Vec::new()
+    }
+}
+
+impl UiBackend for WasmBackend {
+    fn name(&self) -> &'static str {
+        "canvas"
+    }
+    fn available(&self) -> bool {
+        false
+    }
+    fn supports(&self, feature: &str) -> bool {
+        software_supports(feature) || feature == "web"
+    }
+    fn open(&self, _id: i64, _title: &str, _w: i32, _h: i32, _visible: bool) -> Option<isize> {
+        None
+    }
+    fn destroy(&self, _hwnd: isize) {}
+    fn show(&self, _hwnd: isize, _visible: bool) {}
+    fn set_title(&self, _hwnd: isize, _title: &str) {}
+    fn set_client_size(&self, _hwnd: isize, _w: i32, _h: i32) {}
+    fn present(&self, _hwnd: isize, _fb: &[u32], _w: i32, _h: i32) {}
+    fn set_cursor(&self, _hwnd: isize, _kind: i32) {}
+    fn pump(&self) -> Vec<NativeEvent> {
+        Vec::new()
+    }
+}
+
+#[cfg(windows)]
+impl UiBackend for Win32Backend {
+    fn name(&self) -> &'static str {
+        "win32"
+    }
+    fn available(&self) -> bool {
+        !forced_headless()
+    }
+    fn supports(&self, feature: &str) -> bool {
+        desktop_supports(feature, self.available())
+    }
+    fn open(&self, id: i64, title: &str, w: i32, h: i32, visible: bool) -> Option<isize> {
+        if !self.available() {
+            return None;
+        }
+        win32::open(id, title, w, h, visible)
+    }
+    fn destroy(&self, hwnd: isize) {
+        win32::destroy(hwnd);
+    }
+    fn show(&self, hwnd: isize, visible: bool) {
+        win32::show(hwnd, visible);
+    }
+    fn set_title(&self, hwnd: isize, title: &str) {
+        win32::set_title(hwnd, title);
+    }
+    fn set_client_size(&self, hwnd: isize, w: i32, h: i32) {
+        win32::set_client_size(hwnd, w, h);
+    }
+    fn present(&self, hwnd: isize, fb: &[u32], w: i32, h: i32) {
+        win32::present(hwnd, fb, w, h);
+    }
+    fn set_cursor(&self, hwnd: isize, kind: i32) {
+        win32::set_cursor(hwnd, kind);
+    }
+    fn pump(&self) -> Vec<NativeEvent> {
+        win32::pump()
+    }
+}
+
+#[cfg(all(
+    unix,
+    not(target_os = "macos"),
+    not(target_os = "ios"),
+    not(target_os = "android"),
+    not(target_arch = "wasm32")
+))]
+impl UiBackend for X11Backend {
+    fn name(&self) -> &'static str {
+        "x11"
+    }
+    fn available(&self) -> bool {
+        !forced_headless() && std::env::var("DISPLAY").ok().is_some_and(|v| !v.is_empty())
+    }
+    fn supports(&self, feature: &str) -> bool {
+        desktop_supports(feature, self.available())
+    }
+    fn open(&self, id: i64, title: &str, w: i32, h: i32, visible: bool) -> Option<isize> {
+        if !self.available() {
+            return None;
+        }
+        x11::open(id, title, w, h, visible)
+    }
+    fn destroy(&self, hwnd: isize) {
+        x11::destroy(hwnd);
+    }
+    fn show(&self, hwnd: isize, visible: bool) {
+        x11::show(hwnd, visible);
+    }
+    fn set_title(&self, hwnd: isize, title: &str) {
+        x11::set_title(hwnd, title);
+    }
+    fn set_client_size(&self, hwnd: isize, w: i32, h: i32) {
+        x11::set_client_size(hwnd, w, h);
+    }
+    fn present(&self, hwnd: isize, fb: &[u32], w: i32, h: i32) {
+        x11::present(hwnd, fb, w, h);
+    }
+    fn set_cursor(&self, hwnd: isize, kind: i32) {
+        x11::set_cursor(hwnd, kind);
+    }
+    fn pump(&self) -> Vec<NativeEvent> {
+        x11::pump()
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl UiBackend for CocoaBackend {
+    fn name(&self) -> &'static str {
+        "cocoa"
+    }
+    fn available(&self) -> bool {
+        !forced_headless() && cocoa::available()
+    }
+    fn supports(&self, feature: &str) -> bool {
+        desktop_supports(feature, self.available())
+    }
+    fn open(&self, id: i64, title: &str, w: i32, h: i32, visible: bool) -> Option<isize> {
+        if !self.available() {
+            return None;
+        }
+        cocoa::open(id, title, w, h, visible)
+    }
+    fn destroy(&self, hwnd: isize) {
+        cocoa::destroy(hwnd);
+    }
+    fn show(&self, hwnd: isize, visible: bool) {
+        cocoa::show(hwnd, visible);
+    }
+    fn set_title(&self, hwnd: isize, title: &str) {
+        cocoa::set_title(hwnd, title);
+    }
+    fn set_client_size(&self, hwnd: isize, w: i32, h: i32) {
+        cocoa::set_client_size(hwnd, w, h);
+    }
+    fn present(&self, hwnd: isize, fb: &[u32], w: i32, h: i32) {
+        cocoa::present(hwnd, fb, w, h);
+    }
+    fn set_cursor(&self, hwnd: isize, kind: i32) {
+        cocoa::set_cursor(hwnd, kind);
+    }
+    fn pump(&self) -> Vec<NativeEvent> {
+        cocoa::pump()
+    }
+}
+
+fn normalize_name(name: &str) -> String {
+    let lower = name.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "headless" | "software" => "none".to_string(),
+        "appkit" | "macos" => "cocoa".to_string(),
+        "windows" | "gdi" => "win32".to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn platform_default_name() -> &'static str {
+    if cfg!(target_arch = "wasm32") {
+        "canvas"
+    } else if cfg!(any(target_os = "ios", target_os = "android")) {
+        "none"
+    } else if cfg!(windows) {
+        "win32"
+    } else if cfg!(target_os = "macos") {
+        "cocoa"
+    } else {
+        "x11"
+    }
+}
+
+fn requested_name() -> String {
+    if let Ok(guard) = OVERRIDE.lock() {
+        if let Some(name) = guard.as_ref() {
+            return normalize_name(name);
+        }
+    }
+    if let Ok(value) = std::env::var("RG_UI_BACKEND") {
+        if !value.trim().is_empty() {
+            return normalize_name(&value);
+        }
+    }
+    platform_default_name().to_string()
+}
+
+fn known_backend(name: &str) -> bool {
+    matches!(
+        name,
+        "none" | "headless" | "canvas" | "win32" | "x11" | "cocoa" | "web"
+    )
+}
+
+fn compiled_backend(name: &str) -> bool {
+    match name {
+        "none" | "headless" => true,
+        "canvas" | "web" => cfg!(target_arch = "wasm32"),
+        "win32" => cfg!(windows),
+        "x11" => cfg!(all(
+            unix,
+            not(target_os = "macos"),
+            not(target_os = "ios"),
+            not(target_os = "android"),
+            not(target_arch = "wasm32")
+        )),
+        "cocoa" => cfg!(target_os = "macos"),
+        _ => false,
+    }
+}
+
+fn with_backend<T>(f: impl FnOnce(&dyn UiBackend) -> T) -> T {
+    let requested = requested_name();
+    if forced_headless() || requested == "none" {
+        return f(&HeadlessBackend);
+    }
+    if cfg!(target_arch = "wasm32") || requested == "canvas" || requested == "web" {
+        return f(&WasmBackend);
+    }
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    {
+        let _ = requested;
+        return f(&MobileBackend);
+    }
+    #[cfg(windows)]
+    if requested == "win32" {
+        return f(&Win32Backend);
+    }
+    #[cfg(all(
+        unix,
+        not(target_os = "macos"),
+        not(target_os = "ios"),
+        not(target_os = "android"),
+        not(target_arch = "wasm32")
+    ))]
+    if requested == "x11" {
+        return f(&X11Backend);
+    }
+    #[cfg(target_os = "macos")]
+    if requested == "cocoa" {
+        return f(&CocoaBackend);
+    }
+    f(&HeadlessBackend)
+}
+
 pub(super) fn forced_headless() -> bool {
     match std::env::var("RG_UI_HEADLESS") {
         Ok(value) if !value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false") => {
@@ -68,150 +419,90 @@ pub(super) fn forced_headless() -> bool {
     }
 }
 
+pub(super) fn backend_name() -> String {
+    if cfg!(target_arch = "wasm32") {
+        return "canvas".to_string();
+    }
+    with_backend(|backend| {
+        if backend.available() {
+            backend.name().to_string()
+        } else if backend.name() == "canvas" {
+            "canvas".to_string()
+        } else {
+            "none".to_string()
+        }
+    })
+}
+
+pub(super) fn supports(feature: &str) -> bool {
+    with_backend(|backend| backend.supports(feature))
+}
+
+pub(super) fn use_backend(name: &str) -> Result<(), String> {
+    let normalized = normalize_name(name);
+    if normalized.is_empty() || !known_backend(&normalized) {
+        return Err(format!("unknown ui backend {name}"));
+    }
+    if !compiled_backend(&normalized) {
+        return Err(format!("ui backend {normalized} is not available"));
+    }
+    if let Ok(mut guard) = OVERRIDE.lock() {
+        *guard = Some(normalized);
+        Ok(())
+    } else {
+        Err("ui backend lock failed".to_string())
+    }
+}
+
+pub(super) fn reset_backend_override() {
+    if let Ok(mut guard) = OVERRIDE.lock() {
+        *guard = None;
+    }
+}
+
+pub(super) fn visible_open_error() -> &'static str {
+    if cfg!(target_arch = "wasm32") {
+        "std.ui web backend is not available"
+    } else if cfg!(any(target_os = "ios", target_os = "android")) {
+        "std.ui mobile backend is not available"
+    } else {
+        "cannot create window"
+    }
+}
+
 pub(super) fn open(id: i64, title: &str, w: i32, h: i32, visible: bool) -> Option<isize> {
     if forced_headless() {
         return None;
     }
-    #[cfg(windows)]
-    {
-        return win32::open(id, title, w, h, visible);
-    }
-    #[cfg(all(
-        unix,
-        not(target_os = "macos"),
-        not(target_os = "ios"),
-        not(target_os = "android")
-    ))]
-    {
-        return x11::open(id, title, w, h, visible);
-    }
-    #[cfg(target_os = "macos")]
-    {
-        return cocoa::open(id, title, w, h, visible);
-    }
-    #[cfg(any(target_os = "ios", target_os = "android", not(any(windows, unix))))]
-    {
-        let _ = (id, title, w, h, visible);
-        None
-    }
+    with_backend(|backend| backend.open(id, title, w, h, visible))
 }
 
 pub(super) fn destroy(hwnd: isize) {
-    #[cfg(windows)]
-    win32::destroy(hwnd);
-    #[cfg(all(
-        unix,
-        not(target_os = "macos"),
-        not(target_os = "ios"),
-        not(target_os = "android")
-    ))]
-    x11::destroy(hwnd);
-    #[cfg(target_os = "macos")]
-    cocoa::destroy(hwnd);
-    #[cfg(any(target_os = "ios", target_os = "android", not(any(windows, unix))))]
-    let _ = hwnd;
+    with_backend(|backend| backend.destroy(hwnd));
 }
 
 pub(super) fn show(hwnd: isize, visible: bool) {
-    #[cfg(windows)]
-    win32::show(hwnd, visible);
-    #[cfg(all(
-        unix,
-        not(target_os = "macos"),
-        not(target_os = "ios"),
-        not(target_os = "android")
-    ))]
-    x11::show(hwnd, visible);
-    #[cfg(target_os = "macos")]
-    cocoa::show(hwnd, visible);
-    #[cfg(any(target_os = "ios", target_os = "android", not(any(windows, unix))))]
-    let _ = (hwnd, visible);
+    with_backend(|backend| backend.show(hwnd, visible));
 }
 
 pub(super) fn set_title(hwnd: isize, title: &str) {
-    #[cfg(windows)]
-    win32::set_title(hwnd, title);
-    #[cfg(all(
-        unix,
-        not(target_os = "macos"),
-        not(target_os = "ios"),
-        not(target_os = "android")
-    ))]
-    x11::set_title(hwnd, title);
-    #[cfg(target_os = "macos")]
-    cocoa::set_title(hwnd, title);
-    #[cfg(any(target_os = "ios", target_os = "android", not(any(windows, unix))))]
-    let _ = (hwnd, title);
+    with_backend(|backend| backend.set_title(hwnd, title));
 }
 
 pub(super) fn set_client_size(hwnd: isize, w: i32, h: i32) {
-    #[cfg(windows)]
-    win32::set_client_size(hwnd, w, h);
-    #[cfg(all(
-        unix,
-        not(target_os = "macos"),
-        not(target_os = "ios"),
-        not(target_os = "android")
-    ))]
-    x11::set_client_size(hwnd, w, h);
-    #[cfg(target_os = "macos")]
-    cocoa::set_client_size(hwnd, w, h);
-    #[cfg(any(target_os = "ios", target_os = "android", not(any(windows, unix))))]
-    let _ = (hwnd, w, h);
+    with_backend(|backend| backend.set_client_size(hwnd, w, h));
 }
 
 pub(super) fn present(hwnd: isize, fb: &[u32], w: i32, h: i32) {
-    #[cfg(windows)]
-    win32::present(hwnd, fb, w, h);
-    #[cfg(all(
-        unix,
-        not(target_os = "macos"),
-        not(target_os = "ios"),
-        not(target_os = "android")
-    ))]
-    x11::present(hwnd, fb, w, h);
-    #[cfg(target_os = "macos")]
-    cocoa::present(hwnd, fb, w, h);
-    #[cfg(any(target_os = "ios", target_os = "android", not(any(windows, unix))))]
-    let _ = (hwnd, fb, w, h);
+    with_backend(|backend| backend.present(hwnd, fb, w, h));
 }
 
 pub(super) fn set_cursor(hwnd: isize, kind: i32) {
-    #[cfg(windows)]
-    win32::set_cursor(hwnd, kind);
-    #[cfg(all(
-        unix,
-        not(target_os = "macos"),
-        not(target_os = "ios"),
-        not(target_os = "android")
-    ))]
-    x11::set_cursor(hwnd, kind);
-    #[cfg(target_os = "macos")]
-    cocoa::set_cursor(hwnd, kind);
-    #[cfg(any(target_os = "ios", target_os = "android", not(any(windows, unix))))]
-    let _ = (hwnd, kind);
+    with_backend(|backend| backend.set_cursor(hwnd, kind));
 }
 
 pub(super) fn pump() -> Vec<NativeEvent> {
-    #[cfg(windows)]
-    {
-        return win32::pump();
-    }
-    #[cfg(all(
-        unix,
-        not(target_os = "macos"),
-        not(target_os = "ios"),
-        not(target_os = "android")
-    ))]
-    {
-        return x11::pump();
-    }
-    #[cfg(target_os = "macos")]
-    {
-        return cocoa::pump();
-    }
-    #[cfg(any(target_os = "ios", target_os = "android", not(any(windows, unix))))]
-    Vec::new()
+    with_backend(|backend| backend.pump())
 }
 
 #[cfg(target_os = "macos")]
