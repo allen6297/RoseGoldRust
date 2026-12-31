@@ -883,6 +883,7 @@ pub fn test_source(source: &str, path: &str) -> Outcome {
 
 pub fn test_cases(path: &Path, filter: &str) -> Result<Vec<TestCase>, String> {
     let source = fs::read_to_string(path).map_err(|err| err.to_string())?;
+    rosegold_syntax::markdown::require_program(&path.display().to_string(), &source)?;
     on_interp_stack(|| test_cases_on_stack(&source, &path.display().to_string(), filter))
 }
 
@@ -1028,7 +1029,15 @@ pub fn test_file(path: &Path) -> Outcome {
         Ok(s) => s,
         Err(err) => return fail_code(&err.to_string()),
     };
+    if let Err(err) = rosegold_syntax::markdown::require_program(&path.display().to_string(), &source)
+    {
+        return fail_code(&err);
+    }
     test_source(&source, &path.display().to_string())
+}
+
+fn markdown_ready(path: &Path, source: &str) -> Result<(), Outcome> {
+    rosegold_syntax::markdown::require_program(&path.display().to_string(), source).map_err(|err| fail(&err))
 }
 
 pub fn run_file(path: &Path, argv: &[String]) -> Outcome {
@@ -1036,6 +1045,9 @@ pub fn run_file(path: &Path, argv: &[String]) -> Outcome {
         Ok(s) => s,
         Err(err) => return fail(&err.to_string()),
     };
+    if let Err(outcome) = markdown_ready(path, &source) {
+        return outcome;
+    }
     let display = path.display().to_string();
     let owned;
     let args: &[String] = if argv.is_empty() {
@@ -1054,6 +1066,9 @@ pub fn run_file_live(path: &Path, argv: &[String]) -> Outcome {
         Ok(s) => s,
         Err(err) => return fail(&err.to_string()),
     };
+    if let Err(outcome) = markdown_ready(path, &source) {
+        return outcome;
+    }
     let display = path.display().to_string();
     let owned;
     let args: &[String] = if argv.is_empty() {
@@ -1072,6 +1087,9 @@ pub fn run_file_fn(path: &Path, argv: &[String], name: &str) -> Outcome {
         Ok(s) => s,
         Err(err) => return fail(&err.to_string()),
     };
+    if let Err(outcome) = markdown_ready(path, &source) {
+        return outcome;
+    }
     let display = path.display().to_string();
     let owned;
     let args: &[String] = if argv.is_empty() {
@@ -1093,6 +1111,9 @@ pub fn run_file_fn_live(path: &Path, argv: &[String], name: &str) -> Outcome {
         Ok(s) => s,
         Err(err) => return fail(&err.to_string()),
     };
+    if let Err(outcome) = markdown_ready(path, &source) {
+        return outcome;
+    }
     let display = path.display().to_string();
     let owned;
     let args: &[String] = if argv.is_empty() {
@@ -1115,6 +1136,9 @@ pub fn run_file_debug(
         Ok(s) => s,
         Err(err) => return fail(&err.to_string()),
     };
+    if let Err(outcome) = markdown_ready(path, &source) {
+        return outcome;
+    }
     let display = path.display().to_string();
     let owned;
     let args: &[String] = if argv.is_empty() {

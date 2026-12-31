@@ -35,6 +35,8 @@ pub use vfs::{
 };
 
 pub fn check_source(source: &str, path: &str) -> Vec<rosegold_syntax::Diagnostic> {
+    let prepared = rosegold_syntax::analysis_source(path, source);
+    let source = prepared.as_str();
     let (program, mut diags) = rosegold_syntax::parse_source(source, path);
     let godot = checker::godot_project(path);
     checker::check(program, source, path, &mut diags, godot);

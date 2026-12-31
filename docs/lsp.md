@@ -51,4 +51,8 @@ Opening, changing, or saving a file publishes `textDocument/publishDiagnostics` 
 
 ## Windows paths
 
+## Markdown
+
+An open `.md` file is analyzed as the RoseGold blocks tagged `rg` or `rosegold`. Hover, definition, references, rename, completion, symbols, and diagnostics use the Markdown buffer's line and column. `rosegold/markdownBlocks` returns the same block objects as `rg md-blocks --json`. See [`markdown.md`](markdown.md).
+
 `file:` URIs are decoded to paths and encoded back with `path_to_uri`. Percent-encoding is decoded, including `%3A` in a drive letter. Drive-letter case is preserved. A Windows verbatim prefix (`\\?\`, `//?/`, or `/?/`) is stripped, and a drive path such as `file:///C:/src/main.rg` becomes `C:\src\main.rg`. `path_to_uri` of that path returns a `file:` URI that `uri_to_path` maps back to the same path.

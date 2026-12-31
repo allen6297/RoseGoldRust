@@ -63,6 +63,41 @@ pub fn list_rg_files(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// `.rg` files and Markdown files that contain a RoseGold fence.
+pub fn list_program_files(dir: &Path) -> Vec<PathBuf> {
+    let mut files = list_rg_files(dir);
+    if dir.is_dir() {
+        walk_md(dir, dir, &mut files);
+    }
+    files.sort_by(|a, b| a.to_string_lossy().cmp(&b.to_string_lossy()));
+    files.dedup();
+    files
+}
+
+fn walk_md(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<_> = rd.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for ent in entries {
+        let path = ent.path();
+        let name = ent.file_name().to_string_lossy().to_string();
+        if skipped_part(root, &path, &name) {
+            continue;
+        }
+        if path.is_dir() {
+            walk_md(root, &path, out);
+        } else if path.is_file() && name.to_ascii_lowercase().ends_with(".md") {
+            if let Ok(text) = fs::read_to_string(&path) {
+                if !crate::markdown::blocks(&text).is_empty() {
+                    out.push(path);
+                }
+            }
+        }
+    }
+}
+
 fn walk_rg(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = fs::read_dir(dir) else {
         return;

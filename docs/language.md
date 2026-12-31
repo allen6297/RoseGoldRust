@@ -919,9 +919,10 @@ Async is cooperative. `await` parks a `Future`. Time hosts schedule a timer or b
 The `rg` binary is built from `crates/rosegold-cli`. After `cargo build -p rosegold-cli`, the debug binary is `target/debug/rg` (`rg.exe` on Windows).
 
 ```text
-rg run [--fn name] [file] [args...]
+rg run [--fn name] [--block n] [file] [args...]
 rg repl
-rg check [--json] [--stdin] [file|dir]
+rg check [--json] [--stdin] [--block n] [file|dir]
+rg md-blocks [--json] <file.md>
 rg test [--native] [--json] [--filter name] [file|dir]
 rg fmt [--write|-w] [--check] [--compact] [--no-comments] [file|dir]
 rg new [dir]
@@ -930,7 +931,7 @@ rg ide
 rg lsp
 rg dap
 rg ir [file]
-rg llvm --run [file] [args...]
+rg llvm --run [--block n] [file] [args...]
 rg godot [file] [-o out]
 rg web [file] [-o out.html]
 rg version

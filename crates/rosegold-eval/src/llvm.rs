@@ -4422,6 +4422,9 @@ pub fn exec_native_file(
     };
     let source = fs::read_to_string(&file).map_err(|err| err.to_string())?;
     let file_name = file.display().to_string();
+    if let Err(err) = rosegold_syntax::markdown::require_program(&file_name, &source) {
+        return Err(err);
+    }
     let (program, diags) = rosegold_syntax::parse_source(&source, &file_name);
     if let Some(diag) = first_problem(&diags) {
         return Ok(native_diag(&diag.to_human()));

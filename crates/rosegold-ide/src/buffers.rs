@@ -27,11 +27,12 @@ pub fn read_text(path: &str) -> Option<String> {
             .find(|(saved, _)| same_path(saved, path))
             .map(|(_, source)| source.clone())
     });
-    if buffered.is_some() {
-        return buffered;
+    if let Some(text) = buffered {
+        return Some(rosegold_syntax::analysis_source(path, &text));
     }
     let file = Path::new(path);
-    std::fs::read_to_string(file).ok()
+    let text = std::fs::read_to_string(file).ok()?;
+    Some(rosegold_syntax::analysis_source(path, &text))
 }
 
 fn same_path(a: &str, b: &str) -> bool {
