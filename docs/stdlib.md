@@ -285,6 +285,12 @@ These calls are not limited to the `io` working-directory sandbox. The child can
 
 `rg web` throws `process.run is not available in the browser`.
 
+## `os` and `sys`
+
+`import os` and `import sys` load `builtin/std/os` and `builtin/std/sys`. The full surface is in [`os.md`](os.md).
+
+`os.get_env`, `os.has_env`, and `os.args` delegate to `process`. `os.exists`, `os.remove`, `os.rename`, `os.list_dir`, and `os.mkdir_p` delegate to `std.io` and keep that sandbox. Path text stays in `std.path`. `std.sys` reports the runtime version and backend.
+
 ## `path`
 
 `join` uses the platform path rules and returns `/` separators.

@@ -164,6 +164,7 @@ def stage_layout(stage_root: Path, binary: Path, target: str, alias: Path | None
         stage_root / "native" / "host_cocoa.m",
         stage_root / "native" / "host_cocoa.h",
         stage_root / "native" / "host_img.c",
+        stage_root / "native" / "host_os.c",
         stage_root / "native" / "rg_value.h",
     ]
     for path in required:

@@ -286,6 +286,7 @@ jobs:
           test -f site/dist/docs/getting-started/index.html
           test -f site/dist/docs/language/index.html
           test -f site/dist/docs/stdlib/index.html
+          test -f site/dist/docs/os/index.html
           test -f site/dist/docs/cli/index.html
           test -f site/dist/playground/index.html
           test -f site/dist/wasm/rosegold_wasm.wasm
