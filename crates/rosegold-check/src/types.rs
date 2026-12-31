@@ -163,6 +163,8 @@ pub fn is_host_module(name: &str) -> bool {
             | "__uuid"
             | "__time"
             | "__path"
+            | "__os"
+            | "__sys"
             | "__json"
             | "__compress"
             | "__toml"

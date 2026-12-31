@@ -5461,6 +5461,7 @@ static void rg_path_call(RGValue *dest, const char *name, RGValue *args, int32_t
 
 #include "host_http.h"
 #include "host_rest.c"
+#include "host_os.c"
 #include "host_derive.c"
 #define RG_AUDIO_RUNTIME 1
 #include "host_audio.c"
@@ -5623,6 +5624,14 @@ void rg_host_call(RGValue *dest, const char *module, const char *name, RGValue *
     }
     if (strcmp(module, "__regex") == 0) {
         rg_regex_call(dest, name, args, argc);
+        return;
+    }
+    if (strcmp(module, "__os") == 0) {
+        rg_os_call(dest, name, args, argc);
+        return;
+    }
+    if (strcmp(module, "__sys") == 0) {
+        rg_sys_call(dest, name, args, argc);
         return;
     }
     {

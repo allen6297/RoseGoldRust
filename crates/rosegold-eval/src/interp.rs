@@ -1599,6 +1599,8 @@ fn is_host(name: &str) -> bool {
             | "__uuid"
             | "__time"
             | "__path"
+            | "__os"
+            | "__sys"
             | "__json"
             | "__compress"
             | "__toml"
@@ -4523,6 +4525,12 @@ impl Interp {
         if module == "__path" {
             return self.call_path(name, &args, line, col);
         }
+        if module == "__os" {
+            return self.call_os(name, &args, line, col);
+        }
+        if module == "__sys" {
+            return self.call_sys(name, &args, line, col);
+        }
         if module == "__json" {
             return self.call_json(name, &args, line, col);
         }
@@ -6605,6 +6613,161 @@ impl Interp {
         match crate::http::request(&method, &url, &headers, &body, timeout_ms) {
             Ok(resp) => Ok(crate::http::response_value(resp)),
             Err(msg) => Err(self.io_throw(&msg, line, col)),
+        }
+    }
+
+    fn call_os(&mut self, name: &str, args: &[Value], line: u32, col: u32) -> Result<Value, Halt> {
+        let arity = |n: usize| -> Result<(), Halt> {
+            if args.len() != n {
+                Err(self.runtime(&format!("__os.{name} takes {n} arguments"), line, col))
+            } else {
+                Ok(())
+            }
+        };
+        match name {
+            "platform" | "arch" | "family" | "line_sep" | "path_sep" | "exe_suffix" | "hostname"
+            | "username" | "home_dir" | "temp_dir" => {
+                arity(0)?;
+                let text = match name {
+                    "platform" => crate::os::platform().to_string(),
+                    "arch" => crate::os::arch().to_string(),
+                    "family" => crate::os::family().to_string(),
+                    "line_sep" => crate::os::line_sep().to_string(),
+                    "path_sep" => crate::os::path_sep().to_string(),
+                    "exe_suffix" => crate::os::exe_suffix().to_string(),
+                    "hostname" => crate::os::hostname(),
+                    "username" => crate::os::username(),
+                    "home_dir" => crate::os::home_dir(),
+                    _ => crate::os::temp_dir(),
+                };
+                Ok(Value::String(text))
+            }
+            "cpu_count" => {
+                arity(0)?;
+                Ok(Value::Int(crate::os::cpu_count()))
+            }
+            "pid" => {
+                arity(0)?;
+                Ok(Value::Int(crate::os::pid()))
+            }
+            "env" => {
+                arity(0)?;
+                Ok(crate::os::env_map())
+            }
+            "cwd" => {
+                arity(0)?;
+                crate::os::cwd()
+                    .map(Value::String)
+                    .map_err(|msg| self.io_throw(&msg, line, col))
+            }
+            "chdir" => {
+                arity(1)?;
+                let path = need_string(self, args, 0, "__os.chdir", line, col)?;
+                crate::os::chdir(&path).map_err(|msg| self.io_throw(&msg, line, col))?;
+                Ok(Value::Void)
+            }
+            "set_env" => {
+                arity(2)?;
+                let key = need_string(self, args, 0, "__os.set_env", line, col)?;
+                let value = need_string(self, args, 1, "__os.set_env", line, col)?;
+                crate::os::set_env(&key, &value).map_err(|msg| self.io_throw(&msg, line, col))?;
+                Ok(Value::Void)
+            }
+            "remove_env" => {
+                arity(1)?;
+                let key = need_string(self, args, 0, "__os.remove_env", line, col)?;
+                crate::os::remove_env(&key).map_err(|msg| self.io_throw(&msg, line, col))?;
+                Ok(Value::Void)
+            }
+            "exit" => {
+                arity(1)?;
+                let code = match args.first() {
+                    Some(Value::Int(n)) => *n as i32,
+                    _ => return Err(self.runtime("__os.exit code must be Int", line, col)),
+                };
+                if cfg!(target_arch = "wasm32") {
+                    return Err(self.io_throw("os.exit is not available in the browser", line, col));
+                }
+                std::process::exit(code);
+            }
+            "is_file" | "is_dir" | "mkdir" | "metadata" => {
+                arity(1)?;
+                let raw = need_string(self, args, 0, &format!("__os.{name}"), line, col)?;
+                let path = self.sandbox_path(&raw, line, col)?;
+                match name {
+                    "is_file" => Ok(Value::Bool(if rosegold_check::vfs_active() {
+                        rosegold_check::vfs_is_file(&path)
+                    } else {
+                        path.is_file()
+                    })),
+                    "is_dir" => Ok(Value::Bool(if rosegold_check::vfs_active() {
+                        rosegold_check::vfs_is_dir(&path)
+                    } else {
+                        path.is_dir()
+                    })),
+                    "mkdir" => {
+                        let made = if rosegold_check::vfs_active() {
+                            let parent_ok = path.parent().map(|parent| {
+                                rosegold_check::vfs_is_dir(parent) || parent.as_os_str().is_empty()
+                            }).unwrap_or(true);
+                            if !parent_ok {
+                                Err(std::io::Error::new(
+                                    std::io::ErrorKind::NotFound,
+                                    "parent directory is missing",
+                                ))
+                            } else {
+                                rosegold_check::vfs_mkdir(&path)
+                            }
+                        } else {
+                            std::fs::create_dir(&path)
+                        };
+                        made.map_err(|err| {
+                            self.io_throw(&format!("os.mkdir failed: {err}"), line, col)
+                        })?;
+                        Ok(Value::Void)
+                    }
+                    _ if rosegold_check::vfs_active() => {
+                        let bytes = rosegold_check::vfs_read_bytes(&path).map_err(|err| {
+                            self.io_throw(&format!("os.metadata failed: {err}"), line, col)
+                        })?;
+                        let mut data = crate::value::MapData {
+                            order: vec!["size".to_string(), "modified_ms".to_string()],
+                            fields: std::collections::HashMap::new(),
+                        };
+                        data.fields
+                            .insert("size".to_string(), Value::Int(bytes.len() as i64));
+                        data.fields
+                            .insert("modified_ms".to_string(), Value::Int(0));
+                        Ok(Value::map(data))
+                    }
+                    _ => crate::os::metadata(&path).map_err(|msg| self.io_throw(&msg, line, col)),
+                }
+            }
+            _ => Err(self.runtime(&format!("unknown function __os.{name}"), line, col)),
+        }
+    }
+
+    fn call_sys(&mut self, name: &str, args: &[Value], line: u32, col: u32) -> Result<Value, Halt> {
+        if !args.is_empty() {
+            return Err(self.runtime(&format!("__sys.{name} takes 0 arguments"), line, col));
+        }
+        match name {
+            "version" => Ok(Value::String(env!("CARGO_PKG_VERSION").to_string())),
+            "backend" => {
+                let backend = if cfg!(target_arch = "wasm32") {
+                    "wasm"
+                } else if self.force_tree_walk {
+                    "interpreter"
+                } else {
+                    "vm"
+                };
+                Ok(Value::String(backend.to_string()))
+            }
+            "flush" | "flush_err" => {
+                crate::os::flush();
+                Ok(Value::Void)
+            }
+            _ => Err(self.runtime(&format!("unknown function __sys.{name}"), line, col)),
         }
     }
 

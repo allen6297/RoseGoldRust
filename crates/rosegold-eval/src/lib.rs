@@ -9,6 +9,7 @@ mod ffi;
 mod http;
 pub(crate) mod interp;
 mod json;
+mod os;
 mod process;
 mod repl;
 mod toml_host;
