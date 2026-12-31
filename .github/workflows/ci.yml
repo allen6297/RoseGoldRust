@@ -263,3 +263,34 @@ jobs:
             test -f page.html
             grep -q "RoseGold page" page.html
           )
+
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: build documentation site
+        run: python3 site/build.py
+
+      - name: site output
+        run: |
+          set -euo pipefail
+          test -f site/dist/index.html
+          test -f site/dist/docs/getting-started/index.html
+          test -f site/dist/docs/language/index.html
+          test -f site/dist/docs/stdlib/index.html
+          test -f site/dist/docs/cli/index.html
+          test -f site/dist/playground/index.html
+          test -f site/dist/wasm/rosegold_wasm.wasm
+          test -f site/dist/js/playground.js
+          grep -q "hello" site/dist/index.html
+          grep -q "rg_run" site/dist/js/host.js
+          grep -q "Getting started" site/dist/docs/getting-started/index.html
+          node site/smoke.mjs

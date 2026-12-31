@@ -15,6 +15,10 @@
 /from_browser.html
 /rosegold-web.html
 
+# Documentation site build
+/site/dist/
+/site/.cache/
+
 # Godot editor cache (keep the demo extension list)
 godot/demo/.godot/*
 !godot/demo/.godot/extension_list.cfg

@@ -5,7 +5,26 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
+
+/// `Instant::now` panics on `wasm32-unknown-unknown`. The browser catalog is
+/// embedded and does not change, so a dummy clock that never expires is enough.
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone, Copy)]
+struct Instant;
+
+#[cfg(target_arch = "wasm32")]
+impl Instant {
+    fn now() -> Self {
+        Instant
+    }
+
+    fn elapsed(self) -> Duration {
+        Duration::from_secs(0)
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct StdlibExport {

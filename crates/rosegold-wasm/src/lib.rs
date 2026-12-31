@@ -81,6 +81,30 @@ pub extern "C" fn rg_add_file(
     FILES.with(|slot| slot.borrow_mut().push((path, source)));
 }
 
+/// Parse and typecheck `/app/<entry>` or the given absolute path. Returns a JSON pointer.
+#[no_mangle]
+pub extern "C" fn rg_check(path_ptr: *const u8, path_len: usize) -> *const u8 {
+    mount_all();
+    let path = utf8(path_ptr, path_len);
+    let source = match rosegold_check::vfs_read(&path) {
+        Ok(text) => text,
+        Err(_) => {
+            return store_result(format!(
+                "{{\"ok\":false,\"diagnostics\":[{{\"file\":\"{}\",\"line\":1,\"col\":1,\"severity\":\"error\",\"message\":\"cannot read {}\",\"kind\":\"error\"}}]}}",
+                json_escape(&path),
+                json_escape(&path)
+            ));
+        }
+    };
+    let diags = rosegold_check::check_source(&source, &path);
+    let ok = !diags.iter().any(|d| d.severity == "error");
+    store_result(format!(
+        "{{\"ok\":{},\"diagnostics\":{}}}",
+        if ok { "true" } else { "false" },
+        diagnostics_json(&diags)
+    ))
+}
+
 /// Run `/app/<entry>` or the given absolute path. Returns a JSON pointer.
 #[no_mangle]
 pub extern "C" fn rg_run(path_ptr: *const u8, path_len: usize) -> *const u8 {
@@ -110,6 +134,26 @@ pub extern "C" fn rg_run(path_ptr: *const u8, path_len: usize) -> *const u8 {
 #[no_mangle]
 pub extern "C" fn rg_result_len() -> usize {
     RESULT.with(|slot| slot.borrow().len())
+}
+
+fn diagnostics_json(diags: &[rosegold_syntax::Diagnostic]) -> String {
+    let mut out = String::from("[");
+    for (i, d) in diags.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(
+            "{{\"file\":\"{}\",\"line\":{},\"col\":{},\"severity\":\"{}\",\"message\":\"{}\",\"kind\":\"{}\"}}",
+            json_escape(&d.file),
+            d.line,
+            d.col,
+            json_escape(&d.severity),
+            json_escape(&d.message),
+            json_escape(&d.kind)
+        ));
+    }
+    out.push(']');
+    out
 }
 
 fn written_files_json() -> String {
@@ -148,7 +192,9 @@ mod tests {
     #[test]
     fn embedded_stdlib_includes_html_and_math() {
         assert!(STDLIB.iter().any(|(p, _)| *p == "/builtin/std/html/lib.rg"));
-        assert!(STDLIB.iter().any(|(p, _)| *p == "/builtin/std/audio/lib.rg"));
+        assert!(STDLIB
+            .iter()
+            .any(|(p, _)| *p == "/builtin/std/audio/lib.rg"));
         assert!(STDLIB.iter().any(|(p, _)| *p == "/builtin/std/math/lib.rg"));
         assert!(STDLIB.iter().any(|(p, _)| *p == "/builtin/std/parsing.rg"));
         assert!(STDLIB.iter().any(|(p, _)| *p == "/builtin/std/url/lib.rg"));

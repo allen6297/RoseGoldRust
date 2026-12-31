@@ -305,6 +305,18 @@ If that directory is absent, the matching test skips. The Windows sibling path `
 
 `rg llvm --run` and `rg godot` need `clang` on `PATH`.
 
+## Documentation site
+
+The static site in [`site/`](site/) publishes the language guide, standard library, CLI notes, and an in-browser playground. Pages are generated from `docs/` and this README. The playground runs the WebAssembly build of the parser, checker, and bytecode VM.
+
+```bash
+rustup target add wasm32-unknown-unknown
+python3 site/build.py
+python3 site/serve.py
+```
+
+Open `http://127.0.0.1:8000/`. Details: [`site/README.md`](site/README.md).
+
 ## Docs
 
 | Document | Contents |
