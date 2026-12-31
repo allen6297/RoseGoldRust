@@ -31,10 +31,18 @@ where
             }
         }
         std::thread::scope(|scope| {
+            let mounted = rosegold_check::vfs_export();
             std::thread::Builder::new()
                 .name("rosegold-interp".into())
                 .stack_size(INTERP_STACK)
-                .spawn_scoped(scope, f)
+                .spawn_scoped(scope, move || {
+                    if let Some((cwd, files)) = mounted {
+                        rosegold_check::vfs_mount_bytes(&cwd, files);
+                    }
+                    let result = f();
+                    rosegold_check::unmount_vfs();
+                    result
+                })
                 .expect("spawn interpreter thread")
                 .join()
                 .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
@@ -6703,8 +6711,13 @@ impl Interp {
                     Some(Value::Int(n)) => *n as i32,
                     _ => return Err(self.runtime("__os.exit code must be Int", line, col)),
                 };
-                if cfg!(target_arch = "wasm32") {
-                    return Err(self.io_throw("os.exit is not available in the browser", line, col));
+                if crate::process_apis_blocked() {
+                    let msg = if cfg!(target_arch = "wasm32") {
+                        "os.exit is not available in the browser"
+                    } else {
+                        "os.exit is not available when embedded"
+                    };
+                    return Err(self.io_throw(msg, line, col));
                 }
                 std::process::exit(code);
             }

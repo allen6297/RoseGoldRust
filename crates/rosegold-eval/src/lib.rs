@@ -61,6 +61,30 @@ pub fn host_is_mobile() -> bool {
     cfg!(any(target_os = "ios", target_os = "android"))
 }
 
+static EMBEDDED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Mark the current process as running guest code through the embed C ABI.
+/// Process-lifetime `std.os` calls are rejected while this is set.
+pub fn set_embedded(on: bool) {
+    if on {
+        EMBEDDED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    } else {
+        let _ = EMBEDDED.try_update(
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+            |n| Some(n.saturating_sub(1)),
+        );
+    }
+}
+
+pub fn is_embedded() -> bool {
+    EMBEDDED.load(std::sync::atomic::Ordering::SeqCst) > 0
+}
+
+pub fn process_apis_blocked() -> bool {
+    cfg!(target_arch = "wasm32") || is_embedded()
+}
+
 #[cfg(test)]
 mod macro_tests {
     use crate::interp::run_source;

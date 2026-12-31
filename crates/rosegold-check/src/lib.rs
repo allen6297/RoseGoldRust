@@ -31,7 +31,7 @@ pub use vfs::{
     list_dir as vfs_list_dir, mkdir as vfs_mkdir, mount as mount_vfs, read_bytes as vfs_read_bytes,
     read_to_string as vfs_read, remove_file as vfs_remove, rename_path as vfs_rename,
     snapshot as vfs_snapshot, unmount as unmount_vfs, write as vfs_write,
-    write_bytes as vfs_write_bytes,
+    write_bytes as vfs_write_bytes, export_mount as vfs_export, mount_bytes as vfs_mount_bytes,
 };
 
 pub fn check_source(source: &str, path: &str) -> Vec<rosegold_syntax::Diagnostic> {

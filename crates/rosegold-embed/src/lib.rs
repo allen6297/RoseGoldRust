@@ -119,7 +119,9 @@ fn fail_now(message: &str) -> i32 {
 fn run_mounted(source: &str, path: &str, more: &[(String, String)]) -> i32 {
     mount_stdlib(path, source, more);
     install_callback();
+    rosegold_eval::set_embedded(true);
     let outcome = rosegold_eval::run_source(source, path, &[path.to_string()]);
+    rosegold_eval::set_embedded(false);
     finish(outcome)
 }
 
@@ -271,5 +273,39 @@ mod tests {
         assert_eq!(rc, 1);
         let err = unsafe { CStr::from_ptr(rosegold_last_error()) };
         assert!(!err.to_str().unwrap().is_empty());
+    }
+
+    #[test]
+    fn io_stays_on_the_virtual_filesystem() {
+        let marker = std::env::temp_dir().join("rg-embed-vfs-escape.txt");
+        let _ = std::fs::remove_file(&marker);
+        let src = CString::new(
+            "import io;\nfn main(): Int {\n    try io.write_text(\"rg-embed-vfs-escape.txt\", \"leaked\");\n    print(try io.read_text(\"rg-embed-vfs-escape.txt\"));\n    print(io.root());\n    return 0;\n}\n",
+        )
+        .unwrap();
+        let rc = rosegold_run_source(src.as_ptr(), std::ptr::null());
+        assert_eq!(rc, 0, "{}", unsafe {
+            CStr::from_ptr(rosegold_last_error()).to_string_lossy()
+        });
+        let out = unsafe { CStr::from_ptr(rosegold_last_output()) };
+        assert_eq!(out.to_str().unwrap(), "leaked\n/app\n");
+        assert!(!marker.exists(), "embed io wrote onto the host filesystem");
+        assert!(!std::path::Path::new("rg-embed-vfs-escape.txt").exists());
+    }
+
+    #[test]
+    fn embedded_os_rejects_process_lifetime_apis() {
+        let src = CString::new(
+            "import os;\nfn main(): Int {\n    try os.exit(0);\n    return 1;\n}\n",
+        )
+        .unwrap();
+        let rc = rosegold_run_source(src.as_ptr(), std::ptr::null());
+        assert_eq!(rc, 1);
+        let err = unsafe { CStr::from_ptr(rosegold_last_error()) };
+        assert!(
+            err.to_str().unwrap().contains("os.exit is not available when embedded"),
+            "{}",
+            err.to_str().unwrap()
+        );
     }
 }

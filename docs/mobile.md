@@ -9,7 +9,7 @@ This page is step 1 of mobile support: the interpreter, bytecode VM, and stdlib 
 | Parser, checker, tree-walk interpreter, bytecode VM | yes | yes |
 | Embeddable C ABI (`librosegold.a` / `.so`) | yes | yes |
 | Embedded `builtin/std` and TerraLite | yes | yes |
-| `print`, `std.io` on the host filesystem / sandbox | yes | yes |
+| `print`, `std.io` on the embed virtual filesystem | yes | yes |
 | `ui.platform()` / `os.platform()` | `ios` | `android` |
 | `os.family()` | `unix` | `unix` |
 | `os.arch()` | `aarch64` or `x86_64` | `aarch64`, `x86_64`, or `arm` |
@@ -98,7 +98,7 @@ int main(void) {
 | `rosegold_platform()` | `ios`, `android`, `linux`, `macos`, `windows`, or `web` |
 | `rosegold_version()` | Crate version |
 
-The runtime embeds the standard library, so a mobile app does not need to ship `builtin/` next to the binary.
+The runtime embeds the standard library, so a mobile app does not need to ship `builtin/` next to the binary. Guest `std.io` stays on the virtual `/app` tree. `os.exit`, `os.chdir`, `os.set_env`, `os.remove_env`, and `os.env` are rejected or empty while the C ABI is running a program, so guest code cannot terminate the host process or read the host environment.
 
 ### Swift
 
