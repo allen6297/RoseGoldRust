@@ -98,7 +98,7 @@ int main(void) {
 | `rosegold_platform()` | `ios`, `android`, `linux`, `macos`, `windows`, or `web` |
 | `rosegold_version()` | Crate version |
 
-The runtime embeds the standard library, so a mobile app does not need to ship `builtin/` next to the binary. Guest `std.io` stays on the virtual `/app` tree. `os.exit`, `os.chdir`, `os.set_env`, `os.remove_env`, and `os.env` are rejected or empty while the C ABI is running a program, so guest code cannot terminate the host process or read the host environment.
+The runtime embeds the standard library, so a mobile app does not need to ship `builtin/` next to the binary. Guest `std.io` stays on the virtual `/app` tree. `os.exit`, `os.chdir`, `os.set_env`, and `os.remove_env` throw while the C ABI is running a program. `os.env` is empty, and `os.get_env` / `os.has_env` (and `process.env` / `process.has_env`) do not read the host environment.
 
 ### Swift
 

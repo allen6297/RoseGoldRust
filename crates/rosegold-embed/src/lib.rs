@@ -317,4 +317,20 @@ mod tests {
             err.to_str().unwrap()
         );
     }
+
+    #[test]
+    fn embedded_os_hides_host_environment() {
+        unsafe { std::env::set_var("RG_EMBED_ENV_SECRET", "hidden") };
+        let src = CString::new(
+            "import os;\nfn main(): Int {\n    print(os.has_env(\"RG_EMBED_ENV_SECRET\"));\n    print(os.get_env(\"RG_EMBED_ENV_SECRET\") == null);\n    print(process.has_env(\"RG_EMBED_ENV_SECRET\"));\n    print(process.env(\"RG_EMBED_ENV_SECRET\") == null);\n    return 0;\n}\n",
+        )
+        .unwrap();
+        let rc = rosegold_run_source(src.as_ptr(), std::ptr::null());
+        unsafe { std::env::remove_var("RG_EMBED_ENV_SECRET") };
+        assert_eq!(rc, 0, "{}", unsafe {
+            CStr::from_ptr(rosegold_last_error()).to_string_lossy()
+        });
+        let out = unsafe { CStr::from_ptr(rosegold_last_output()) };
+        assert_eq!(out.to_str().unwrap(), "false\ntrue\nfalse\ntrue\n");
+    }
 }

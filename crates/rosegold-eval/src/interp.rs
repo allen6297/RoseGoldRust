@@ -73,9 +73,12 @@ fn host_unix_ms() -> i64 {
 }
 
 fn host_has_env(name: &str) -> bool {
+    if crate::process_apis_blocked() {
+        let _ = name;
+        return false;
+    }
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = name;
         false
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -85,9 +88,12 @@ fn host_has_env(name: &str) -> bool {
 }
 
 fn host_env(name: &str) -> Option<String> {
+    if crate::process_apis_blocked() {
+        let _ = name;
+        return None;
+    }
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = name;
         None
     }
     #[cfg(not(target_arch = "wasm32"))]
