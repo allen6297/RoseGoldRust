@@ -1,7 +1,8 @@
 /* Host calls for __os and __sys. Included from runtime.c after the sandbox helpers. */
 
 #if defined(__APPLE__)
-#include <sys/sysctl.h>
+/* Declared here so sys/sysctl.h does not pull in token_t and clash with tomlc99. */
+extern int sysctlbyname(const char *, void *, size_t *, void *, size_t);
 #endif
 
 #ifndef RG_VERSION
