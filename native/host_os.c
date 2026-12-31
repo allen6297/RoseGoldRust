@@ -1,5 +1,9 @@
 /* Host calls for __os and __sys. Included from runtime.c after the sandbox helpers. */
 
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#endif
+
 #ifndef RG_VERSION
 #define RG_VERSION "0.1.0"
 #endif
@@ -171,9 +175,21 @@ static void rg_os_call(RGValue *dest, const char *name, RGValue *args, int32_t a
             GetSystemInfo(&info);
             rg_set_int(dest, info.dwNumberOfProcessors > 0 ? (int64_t) info.dwNumberOfProcessors : 1);
         }
+#elif defined(__APPLE__)
+        {
+            int n = 1;
+            size_t len = sizeof(n);
+            if (sysctlbyname("hw.logicalcpu", &n, &len, NULL, 0) != 0 || n < 1) {
+                n = 1;
+            }
+            rg_set_int(dest, (int64_t) n);
+        }
 #else
         {
-            long n = sysconf(_SC_NPROCESSORS_ONLN);
+            long n = 1;
+#ifdef _SC_NPROCESSORS_ONLN
+            n = sysconf(_SC_NPROCESSORS_ONLN);
+#endif
             rg_set_int(dest, n > 0 ? (int64_t) n : 1);
         }
 #endif
