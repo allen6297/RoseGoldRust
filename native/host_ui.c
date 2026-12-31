@@ -1950,7 +1950,10 @@ static int32_t rg_ui_software_supports(const char *feature) {
     }
     return strcmp(feature, "hidden") == 0 || strcmp(feature, "widgets") == 0
             || strcmp(feature, "canvas") == 0 || strcmp(feature, "images") == 0
-            || strcmp(feature, "layout") == 0 || strcmp(feature, "clipboard") == 0;
+            || strcmp(feature, "layout") == 0 || strcmp(feature, "clipboard") == 0
+            || strcmp(feature, "events") == 0 || strcmp(feature, "keys") == 0
+            || strcmp(feature, "mouse") == 0 || strcmp(feature, "resize") == 0
+            || strcmp(feature, "close") == 0 || strcmp(feature, "list") == 0;
 }
 
 static int32_t rg_ui_headless_available(void) {

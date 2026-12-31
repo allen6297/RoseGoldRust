@@ -1905,6 +1905,42 @@ class Window {
     /// Throws: none
     /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
     var fill: Bool = false;
+    /// Last width that emitted `resized`. `-1` before the first tick.
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    var last_w: Int = -1;
+    /// Last height that emitted `resized`. `-1` before the first tick.
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    var last_h: Int = -1;
+    /// Last pointer x that emitted `mouse`. `-1` before the first tick.
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    var last_mx: Int = -1;
+    /// Last pointer y that emitted `mouse`. `-1` before the first tick.
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    var last_my: Int = -1;
+    /// Window click, after widget dispatch starts.
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    signal clicked(x: Int, y: Int);
+    /// Window key, after the host delivers it.
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    signal keyed(code: Int, text: String);
+    /// Pointer moved.
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    signal mouse(x: Int, y: Int);
+    /// Client size changed.
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    signal resized(w: Int, h: Int);
+    /// Window closed by the program or the host.
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    signal closed();
 
     /// Mark the window as having unsaved changes.
     /// Parameters:
@@ -2225,6 +2261,7 @@ class Window {
         }
         __ui.close(id);
         id = 0;
+        closed.emit();
     }
 
     /// Poll events and tick. False when closed.
@@ -2242,6 +2279,10 @@ class Window {
         width = __ui.width(id);
         height = __ui.height(id);
         tick();
+        if (!ok && id != 0) {
+            id = 0;
+            closed.emit();
+        }
         return ok;
     }
 
@@ -2260,6 +2301,10 @@ class Window {
         width = __ui.width(id);
         height = __ui.height(id);
         tick();
+        if (!ok && id != 0) {
+            id = 0;
+            closed.emit();
+        }
         return ok;
     }
 
@@ -2377,20 +2422,39 @@ class Window {
         }
         width = __ui.width(id);
         height = __ui.height(id);
-        clear_tip();
-        if (len(children) == 0 && len(menus) == 0 && len(dialogs) == 0) {
-            return;
+        if (last_w != width || last_h != height) {
+            last_w = width;
+            last_h = height;
+            resized.emit(width, height);
         }
+        clear_tip();
         /// `Window` field `mx`.
         /// Platform: same as this crate.
         var mx = __ui.mouse_x(id);
         /// `Window` field `my`.
         /// Platform: same as this crate.
         var my = __ui.mouse_y(id);
+        if (last_mx != mx || last_my != my) {
+            last_mx = mx;
+            last_my = my;
+            mouse.emit(mx, my);
+        }
+        if (len(children) == 0 && len(menus) == 0 && len(dialogs) == 0) {
+            if (__ui.take_click(id)) {
+                last_click_x = mx;
+                last_click_y = my;
+                clicked.emit(mx, my);
+            }
+            while (__ui.take_key(id)) {
+                keyed.emit(__ui.key_code(id), __ui.key_text(id));
+            }
+            return;
+        }
         if (len(children) == 0) {
             if (__ui.take_click(id)) {
                 last_click_x = mx;
                 last_click_y = my;
+                clicked.emit(mx, my);
                 if (len(dialogs) > 0) {
                     /// `Window` field `dlg`.
                     /// Platform: same as this crate.
@@ -2426,6 +2490,7 @@ class Window {
                 /// `Window` field `text`.
                 /// Platform: same as this crate.
                 var text = __ui.key_text(id);
+                keyed.emit(code, text);
                 if (len(dialogs) > 0) {
                     /// `Window` field `dlg`.
                     /// Platform: same as this crate.
@@ -2489,6 +2554,7 @@ class Window {
         if (__ui.take_click(id)) {
             last_click_x = mx;
             last_click_y = my;
+            clicked.emit(mx, my);
             if (len(dialogs) > 0) {
                 /// `Window` field `dlg`.
                 /// Platform: same as this crate.
@@ -2528,6 +2594,7 @@ class Window {
             /// `Window` field `text`.
             /// Platform: same as this crate.
             var text = __ui.key_text(id);
+            keyed.emit(code, text);
             if (len(dialogs) > 0) {
                 /// `Window` field `dlg`.
                 /// Platform: same as this crate.
@@ -3046,4 +3113,63 @@ fn row(spacing: Int): HStack {
 /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
 fn stack(): Stack {
     return Stack {};
+}
+
+/// Fill a rectangle on a window framebuffer.
+/// Parameters:
+/// - `win_id`: window id from `Canvas.redraw`.
+/// - `x`: left.
+/// - `y`: top.
+/// - `w`: width.
+/// - `h`: height.
+/// - `color`: packed color.
+/// Returns: nothing
+/// Throws: none
+/// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+fn fill(win_id: Int, x: Int, y: Int, w: Int, h: Int, color: Int) {
+    __ui.fill(win_id, x, y, w, h, color);
+}
+
+/// Stroke a rectangle on a window framebuffer.
+/// Parameters:
+/// - `win_id`: window id.
+/// - `x`: left.
+/// - `y`: top.
+/// - `w`: width.
+/// - `h`: height.
+/// - `color`: packed color.
+/// Returns: nothing
+/// Throws: none
+/// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+fn stroke_rect(win_id: Int, x: Int, y: Int, w: Int, h: Int, color: Int) {
+    __ui.stroke_rect(win_id, x, y, w, h, color);
+}
+
+/// Draw a line on a window framebuffer.
+/// Parameters:
+/// - `win_id`: window id.
+/// - `x0`: start x.
+/// - `y0`: start y.
+/// - `x1`: end x.
+/// - `y1`: end y.
+/// - `color`: packed color.
+/// Returns: nothing
+/// Throws: none
+/// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+fn line(win_id: Int, x0: Int, y0: Int, x1: Int, y1: Int, color: Int) {
+    __ui.line(win_id, x0, y0, x1, y1, color);
+}
+
+/// Draw text on a window framebuffer.
+/// Parameters:
+/// - `win_id`: window id.
+/// - `x`: left.
+/// - `y`: top.
+/// - `s`: text.
+/// - `color`: packed color.
+/// Returns: nothing
+/// Throws: none
+/// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+fn draw_text(win_id: Int, x: Int, y: Int, s: String, color: Int) {
+    __ui.text(win_id, x, y, s, color);
 }

@@ -87,7 +87,18 @@ static OVERRIDE: Mutex<Option<String>> = Mutex::new(None);
 fn software_supports(feature: &str) -> bool {
     matches!(
         feature,
-        "hidden" | "widgets" | "canvas" | "images" | "layout" | "clipboard"
+        "hidden"
+            | "widgets"
+            | "canvas"
+            | "images"
+            | "layout"
+            | "clipboard"
+            | "events"
+            | "keys"
+            | "mouse"
+            | "resize"
+            | "close"
+            | "list"
     )
 }
 
