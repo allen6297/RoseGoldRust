@@ -7,6 +7,7 @@ include!(concat!(env!("OUT_DIR"), "/stdlib_embed.rs"));
 thread_local! {
     static FILES: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
     static RESULT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static LIVE: RefCell<Option<rosegold_eval::Interp>> = const { RefCell::new(None) };
 }
 
 fn mount_all() {
@@ -65,6 +66,7 @@ pub extern "C" fn rg_dealloc(ptr: *mut u8, len: usize) {
 #[no_mangle]
 pub extern "C" fn rg_reset() {
     FILES.with(|slot| slot.borrow_mut().clear());
+    LIVE.with(|slot| *slot.borrow_mut() = None);
     rosegold_check::unmount_vfs();
 }
 
@@ -119,16 +121,52 @@ pub extern "C" fn rg_run(path_ptr: *const u8, path_len: usize) -> *const u8 {
             ));
         }
     };
-    let outcome = rosegold_eval::run_source(&source, &path, &[path.clone()]);
+    LIVE.with(|slot| *slot.borrow_mut() = None);
+    let (outcome, live) = rosegold_eval::run_source_keep(&source, &path, &[path.clone()]);
+    let ui_live = live.is_some();
+    LIVE.with(|slot| *slot.borrow_mut() = live);
     let files = written_files_json();
     store_result(format!(
-        "{{\"ok\":{},\"out\":\"{}\",\"message\":\"{}\",\"exit\":{},\"files\":{}}}",
+        "{{\"ok\":{},\"out\":\"{}\",\"message\":\"{}\",\"exit\":{},\"files\":{},\"ui\":{}}}",
         if outcome.ok { "true" } else { "false" },
         json_escape(&outcome.out),
         json_escape(&outcome.message),
         outcome.exit_code,
-        files
+        files,
+        if ui_live { "true" } else { "false" }
     ))
+}
+
+/// Tick a live web UI session. Returns JSON with new stdout and whether panels remain.
+#[no_mangle]
+pub extern "C" fn rg_ui_tick() -> *const u8 {
+    let mut out = String::new();
+    let mut alive = false;
+    LIVE.with(|slot| {
+        let mut live = slot.borrow_mut();
+        if let Some(interp) = live.as_mut() {
+            interp.ui_tick();
+            out = interp.take_ui_out();
+            alive = interp.ui_has_mapped();
+        }
+        if !alive {
+            *live = None;
+        }
+    });
+    store_result(format!(
+        "{{\"ok\":true,\"out\":\"{}\",\"ui\":{}}}",
+        json_escape(&out),
+        if alive { "true" } else { "false" }
+    ))
+}
+
+#[no_mangle]
+pub extern "C" fn rg_ui_alive() -> i32 {
+    LIVE.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .is_some_and(|interp| interp.ui_has_mapped()) as i32
+    })
 }
 
 #[no_mangle]

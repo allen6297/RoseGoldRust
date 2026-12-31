@@ -2,8 +2,8 @@
 //! Windows uses Win32, Linux uses X11 through a dynamically loaded `libX11`
 //! (including XWayland when `DISPLAY` is set), and macOS uses AppKit through
 //! the Objective-C host in `native/host_cocoa.m`. Headless sessions keep
-//! software windows and refuse a visible open. The browser/wasm build uses a
-//! stub backend: hidden windows work, visible windows throw.
+//! software windows and refuse a visible open. The browser/wasm build uses the
+//! web backend: a window is a panel in the page.
 
 use std::sync::Mutex;
 
@@ -73,7 +73,7 @@ pub(super) trait UiBackend {
 }
 
 struct HeadlessBackend;
-struct WasmBackend;
+struct WebBackend;
 
 #[cfg(windows)]
 struct Win32Backend;
@@ -134,27 +134,149 @@ impl UiBackend for HeadlessBackend {
     }
 }
 
-impl UiBackend for WasmBackend {
+impl UiBackend for WebBackend {
     fn name(&self) -> &'static str {
-        "canvas"
+        "web"
     }
     fn available(&self) -> bool {
-        false
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wasm_host::ui_available()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            false
+        }
     }
     fn supports(&self, feature: &str) -> bool {
-        software_supports(feature) || feature == "web"
+        if software_supports(feature) || feature == "web" {
+            return true;
+        }
+        self.available() && matches!(feature, "visible" | "windows" | "cursor")
     }
-    fn open(&self, _id: i64, _title: &str, _w: i32, _h: i32, _visible: bool) -> Option<isize> {
+    fn open(&self, id: i64, title: &str, w: i32, h: i32, visible: bool) -> Option<isize> {
+        if !visible || !self.available() {
+            return None;
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            if crate::wasm_host::ui_open(id, title, w, h) {
+                return Some(id as isize);
+            }
+        }
+        let _ = (id, title, w, h);
         None
     }
-    fn destroy(&self, _hwnd: isize) {}
-    fn show(&self, _hwnd: isize, _visible: bool) {}
-    fn set_title(&self, _hwnd: isize, _title: &str) {}
-    fn set_client_size(&self, _hwnd: isize, _w: i32, _h: i32) {}
-    fn present(&self, _hwnd: isize, _fb: &[u32], _w: i32, _h: i32) {}
-    fn set_cursor(&self, _hwnd: isize, _kind: i32) {}
+    fn destroy(&self, hwnd: isize) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            if hwnd != 0 {
+                crate::wasm_host::ui_destroy(hwnd as i64);
+            }
+        }
+        let _ = hwnd;
+    }
+    fn show(&self, hwnd: isize, visible: bool) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            if hwnd != 0 {
+                crate::wasm_host::ui_show(hwnd as i64, visible);
+            }
+        }
+        let _ = (hwnd, visible);
+    }
+    fn set_title(&self, hwnd: isize, title: &str) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            if hwnd != 0 {
+                crate::wasm_host::ui_set_title(hwnd as i64, title);
+            }
+        }
+        let _ = (hwnd, title);
+    }
+    fn set_client_size(&self, hwnd: isize, w: i32, h: i32) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            if hwnd != 0 {
+                crate::wasm_host::ui_set_size(hwnd as i64, w, h);
+            }
+        }
+        let _ = (hwnd, w, h);
+    }
+    fn present(&self, hwnd: isize, fb: &[u32], w: i32, h: i32) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            if hwnd != 0 {
+                crate::wasm_host::ui_present(hwnd as i64, fb, w, h);
+            }
+        }
+        let _ = (hwnd, fb, w, h);
+    }
+    fn set_cursor(&self, hwnd: isize, kind: i32) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            if hwnd != 0 {
+                crate::wasm_host::ui_set_cursor(hwnd as i64, kind);
+            }
+        }
+        let _ = (hwnd, kind);
+    }
     fn pump(&self) -> Vec<NativeEvent> {
-        Vec::new()
+        #[cfg(target_arch = "wasm32")]
+        {
+            let mut events = Vec::new();
+            while let Some(event) = crate::wasm_host::ui_next_event() {
+                match event.kind {
+                    1 => events.push(NativeEvent::Mouse {
+                        id: event.id,
+                        x: event.a,
+                        y: event.b,
+                        kind: MouseKind::Move,
+                    }),
+                    2 => events.push(NativeEvent::Mouse {
+                        id: event.id,
+                        x: event.a,
+                        y: event.b,
+                        kind: MouseKind::LeftDown,
+                    }),
+                    3 => events.push(NativeEvent::Mouse {
+                        id: event.id,
+                        x: event.a,
+                        y: event.b,
+                        kind: MouseKind::LeftUp,
+                    }),
+                    4 => events.push(NativeEvent::Mouse {
+                        id: event.id,
+                        x: event.a,
+                        y: event.b,
+                        kind: MouseKind::RightUp,
+                    }),
+                    5 => events.push(NativeEvent::Key {
+                        id: event.id,
+                        code: event.a,
+                        text: event.text,
+                    }),
+                    6 => events.push(NativeEvent::Wheel {
+                        id: event.id,
+                        x: event.a,
+                        y: 0,
+                        delta: event.b,
+                    }),
+                    7 => events.push(NativeEvent::Resize {
+                        id: event.id,
+                        w: event.a,
+                        h: event.b,
+                    }),
+                    8 => events.push(NativeEvent::Close { id: event.id }),
+                    _ => {}
+                }
+            }
+            return events;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Vec::new()
+        }
     }
 }
 
@@ -284,13 +406,14 @@ fn normalize_name(name: &str) -> String {
         "headless" | "software" => "none".to_string(),
         "appkit" | "macos" => "cocoa".to_string(),
         "windows" | "gdi" => "win32".to_string(),
+        "canvas" => "web".to_string(),
         other => other.to_string(),
     }
 }
 
 fn platform_default_name() -> &'static str {
     if cfg!(target_arch = "wasm32") {
-        "canvas"
+        "web"
     } else if cfg!(windows) {
         "win32"
     } else if cfg!(target_os = "macos") {
@@ -342,7 +465,7 @@ fn with_backend<T>(f: impl FnOnce(&dyn UiBackend) -> T) -> T {
         return f(&HeadlessBackend);
     }
     if cfg!(target_arch = "wasm32") || requested == "canvas" || requested == "web" {
-        return f(&WasmBackend);
+        return f(&WebBackend);
     }
     #[cfg(windows)]
     if requested == "win32" {
@@ -369,14 +492,11 @@ pub(super) fn forced_headless() -> bool {
 }
 
 pub(super) fn backend_name() -> String {
-    if cfg!(target_arch = "wasm32") {
-        return "canvas".to_string();
-    }
     with_backend(|backend| {
         if backend.available() {
             backend.name().to_string()
-        } else if backend.name() == "canvas" {
-            "canvas".to_string()
+        } else if cfg!(target_arch = "wasm32") && backend.name() == "web" {
+            "web".to_string()
         } else {
             "none".to_string()
         }
@@ -410,11 +530,7 @@ pub(super) fn reset_backend_override() {
 }
 
 pub(super) fn visible_open_error() -> &'static str {
-    if cfg!(target_arch = "wasm32") {
-        "std.ui web backend is not available"
-    } else {
-        "cannot create window"
-    }
+    "cannot create window"
 }
 
 pub(super) fn open(id: i64, title: &str, w: i32, h: i32, visible: bool) -> Option<isize> {

@@ -2517,6 +2517,9 @@ class Window {
                     dismiss_menus();
                 }
             }
+            if (web_panel(id)) {
+                __ui.dom_begin(id);
+            }
             __ui.clear(id, theme.window_bg.value());
             /// `Window` field `mi`.
             /// Platform: same as this crate.
@@ -2542,6 +2545,9 @@ class Window {
                 cur = menus[len(menus) - 1].hover_cursor(mx, my);
             }
             __ui.cursor(id, cur);
+            if (web_panel(id)) {
+                __ui.dom_end(id);
+            }
             __ui.present(id);
             return;
         }
@@ -2631,6 +2637,9 @@ class Window {
                 root.handle_scroll(__ui.scroll_dx(id), __ui.scroll_dy(id), mx, my, width, rh);
             }
         }
+        if (web_panel(id)) {
+            __ui.dom_begin(id);
+        }
         __ui.clear(id, theme.window_bg.value());
         root.paint(id, 0, 0, width);
         /// `Window` field `mi`.
@@ -2660,6 +2669,9 @@ class Window {
             cur = root.hover_cursor(mx, my, width, rh);
         }
         __ui.cursor(id, cur);
+        if (web_panel(id)) {
+            __ui.dom_end(id);
+        }
         __ui.present(id);
     }
 
@@ -2764,6 +2776,10 @@ class Window {
     /// Throws: none
     /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
     fn run(self) {
+        if (__ui.platform() == "web") {
+            poll();
+            return;
+        }
         while (alive()) {
             __ui.wait();
             poll();
@@ -2927,6 +2943,15 @@ fn pointer_over(win_id: Int, x: Int, y: Int, w: Int, h: Int): Bool {
     return hit_test(mx - x, my - y, w, h);
 }
 
+/// True when this window is a visible web panel.
+/// Parameters:
+/// - `win_id`: window id.
+/// Returns: Bool
+/// Throws: none
+fn web_panel(win_id: Int): Bool {
+    return __ui.backend() == "web" && __ui.mapped(win_id);
+}
+
 /// Hit testing with 2px slop so borders keep hover.
 /// Parameters:
 /// - `lx`: local x.
@@ -2994,7 +3019,7 @@ fn count(): Int {
 }
 
 /// Window backend name.
-/// Returns: `win32`, `x11`, `cocoa`, `canvas`, or `none`. This is not `sys.backend()`, which reports the language runtime (`vm`, `interpreter`, `llvm`, or `wasm`).
+/// Returns: `win32`, `x11`, `cocoa`, `web`, or `none`. This is not `sys.backend()`, which reports the language runtime (`vm`, `interpreter`, `llvm`, or `wasm`).
 /// Throws: none
 /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
 fn backend(): String {
@@ -3052,7 +3077,7 @@ fn backends(): Array[String] {
         out.push("cocoa");
     }
     if (p == "web") {
-        out.push("canvas");
+        out.push("web");
     }
     return out;
 }

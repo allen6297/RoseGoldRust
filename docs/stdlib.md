@@ -698,7 +698,7 @@ fn main(): Int {
 | `confirm` / `alert` / `menu` / `request_close` | UFCS wrappers on `Window` |
 | `run()` | Host event loop |
 | `count()` | Open window count |
-| `backend()` / `platform()` / `kind()` | Window host names. `ui.backend()` is not `sys.backend()`. `ui.platform()` follows `os.platform()`, and reports `web` when the OS is `wasm`. `kind` is `desktop`, `mobile`, or `web` |
+| `backend()` / `platform()` / `kind()` | Window host names. `ui.backend()` is `win32`, `x11`, `cocoa`, `web`, or `none`, and is not `sys.backend()`. `ui.platform()` follows `os.platform()`, and reports `web` when the OS is `wasm`. `kind` is `desktop`, `mobile`, or `web` |
 | `supports(feature)` | True when the active backend can do `feature`, including `events`, `keys`, `mouse`, `resize`, `close`, and `list` |
 | `use(name)` / `use_backend(name)` | Select a backend before opening windows |
 | `backends()` | Backend names this host can select |

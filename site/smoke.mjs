@@ -35,6 +35,23 @@ const imports = {
     rg_audio_web_stop: () => {},
     rg_audio_web_playing: () => 0,
     rg_audio_web_set_volume: () => {},
+    rg_ui_web_available: () => 1,
+    rg_ui_web_open: () => 1,
+    rg_ui_web_destroy: () => {},
+    rg_ui_web_show: () => {},
+    rg_ui_web_set_title: () => {},
+    rg_ui_web_set_size: () => {},
+    rg_ui_web_present: () => {},
+    rg_ui_web_set_cursor: () => {},
+    rg_ui_web_next_event: () => 0,
+    rg_ui_web_event_id: () => 0,
+    rg_ui_web_event_a: () => 0,
+    rg_ui_web_event_b: () => 0,
+    rg_ui_web_event_text_len: () => 0,
+    rg_ui_web_event_copy_text: () => {},
+    rg_ui_web_dom_begin: () => {},
+    rg_ui_web_dom_widget: () => {},
+    rg_ui_web_dom_end: () => {},
   },
 };
 
@@ -74,6 +91,8 @@ const expectOk = new Set([
   "async",
   "stdlib",
   "html",
+  "ui",
+  "native-ui",
 ]);
 
 let failed = 0;
@@ -89,7 +108,7 @@ for (const item of examples) {
     }
     continue;
   }
-  if (item.id.startsWith("native-")) {
+  if (item.id.startsWith("native-") && item.id !== "native-ui") {
     console.log("skip native", item.id);
     continue;
   }
