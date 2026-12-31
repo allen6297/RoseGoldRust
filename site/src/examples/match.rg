@@ -1,0 +1,36 @@
+enum Color {
+    Red,
+    Green,
+    Blue
+}
+
+enum Shape {
+    Circle(Int),
+    Rect(width: Int, height: Int)
+}
+
+fn main(): Int {
+    var c = Color.Green;
+    match c {
+        Red {
+            print("red");
+        }
+        Green {
+            print("green");
+        }
+        Blue {
+            print("blue");
+        }
+    }
+    var s = Shape.Rect(2, 3);
+    match s {
+        Circle(r) {
+            print(r);
+        }
+        Rect(w, h) {
+            print(w);
+            print(h);
+        }
+    }
+    return 0;
+}
