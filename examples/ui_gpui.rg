@@ -6,9 +6,14 @@ from ui import Slider;
 from ui import Canvas;
 
 fn main(): Int {
-    try ui.use("gpui");
+    do {
+        try ui.use("gpui");
+    } catch e {
+        print(e);
+    }
     print(ui.backend());
-    print(ui.supports("visible"));
+    print(ui.supports("widgets"));
+    print(ui.supports("canvas"));
     var title = Label { text: "RoseGold GPUI" };
     var agree = Checkbox { label: "Ready", checked: true };
     var amount = Slider { value: 40, min_v: 0, max_v: 100 };
@@ -28,7 +33,7 @@ fn main(): Int {
     form.add(amount);
     form.add(go);
     form.add(canvas);
-    var w = try ui.open("GPUI demo", 280, 250);
+    var w = try ui.open_hidden("GPUI demo", 280, 250);
     w.add(form);
     w.poll();
     w.close();
