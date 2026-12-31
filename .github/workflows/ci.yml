@@ -53,6 +53,16 @@ jobs:
       - name: cargo test
         run: cargo test --workspace
 
+      - name: site preview server smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          if command -v python3 >/dev/null 2>&1; then
+            python3 site/test_serve.py
+          else
+            python site/test_serve.py
+          fi
+
       - name: build rg
         run: cargo build -p rosegold-cli
 
@@ -294,3 +304,4 @@ jobs:
           grep -q "rg_run" site/dist/js/host.js
           grep -q "Getting started" site/dist/docs/getting-started/index.html
           node site/smoke.mjs
+          python3 site/test_serve.py

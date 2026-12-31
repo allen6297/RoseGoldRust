@@ -31,5 +31,6 @@ The playground needs HTTP (not `file://`) so the browser can fetch the `.wasm` r
 | --- | --- |
 | `site/build.py` | Static site generator |
 | `site/serve.py` | Local preview server |
+| `site/test_serve.py` | Preview-server smoke test, including aborted browser requests |
 | `site/src/` | CSS, JavaScript, playground examples |
 | `site/dist/` | Generated output (gitignored) |
