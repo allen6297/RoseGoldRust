@@ -35,7 +35,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -68,7 +68,7 @@ jobs:
             --smoke
 
       - name: upload archive
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: rg-${{ matrix.target }}
           path: dist
@@ -81,7 +81,7 @@ jobs:
       contents: write
     steps:
       - name: download archives
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -104,19 +104,34 @@ jobs:
       - name: upload archives to the release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
           RELEASE_TARGET: ${{ github.event.release.target_commitish || github.sha }}
         shell: bash
         run: |
           set -euo pipefail
-          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+          # Drafts have no git tag yet, so look up the release by tag name,
+          # including drafts. gh release view only sees published tags.
+          mapfile -t release_ids < <(
+            gh api "repos/${GH_REPO}/releases" --paginate \
+              --jq ".[] | select(.tag_name == \"${RELEASE_TAG}\") | .id"
+          )
+          if [ "${#release_ids[@]}" -gt 1 ]; then
+            echo "multiple releases use tag ${RELEASE_TAG}: ${release_ids[*]}" >&2
+            exit 1
+          fi
+          if [ "${#release_ids[@]}" -eq 1 ]; then
+            echo "uploading to existing release ${release_ids[0]} (${RELEASE_TAG})"
             gh release upload "${RELEASE_TAG}" \
+              --repo "${GH_REPO}" \
               dist/*.tar.gz \
               dist/*.zip \
               dist/SHA256SUMS.txt \
               --clobber
           else
+            echo "creating draft release ${RELEASE_TAG}"
             gh release create "${RELEASE_TAG}" \
+              --repo "${GH_REPO}" \
               --draft \
               --target "${RELEASE_TARGET}" \
               --title "${RELEASE_TAG}" \
