@@ -35,6 +35,18 @@ pub fn execute(args: &[String], cwd: &Path, stdin: &str) -> i32 {
             return 2;
         }
     };
+    let ui_stripped;
+    let args = match take_ui_flag(args) {
+        Ok(None) => args,
+        Ok(Some(next)) => {
+            ui_stripped = next;
+            &ui_stripped
+        }
+        Err(message) => {
+            eprintln!("{message}");
+            return 2;
+        }
+    };
     let cmd = args[0].as_str();
     let rest = &args[1..];
     if is_command(cmd, "help") {
@@ -132,7 +144,8 @@ fn ir_program(args: &[String], cwd: &Path) -> i32 {
             return 1;
         }
     };
-    if let Err(err) = rosegold_syntax::markdown::require_program(&file.display().to_string(), &source)
+    if let Err(err) =
+        rosegold_syntax::markdown::require_program(&file.display().to_string(), &source)
     {
         eprintln!("{err}");
         return 1;
@@ -873,7 +886,10 @@ fn test_program_report(cwd: &Path, path_arg: &str, native: bool, json: bool, fil
             if case.ok {
                 println!("ok {}", case.name);
             } else {
-                println!("FAIL {}:{}:{}: {}", case.file, case.line, case.name, case.message);
+                println!(
+                    "FAIL {}:{}:{}: {}",
+                    case.file, case.line, case.name, case.message
+                );
             }
         }
         println!("{passed}/{} tests passed", cases.len());
@@ -921,7 +937,10 @@ fn test_files(cwd: &Path, path_arg: &str) -> Result<Vec<PathBuf>, String> {
 
 fn test_cases_json(passed: usize, failed: usize, cases: &[rosegold_eval::TestCase]) -> String {
     let mut ss = String::from("{\n");
-    ss.push_str(&format!("  \"ok\": {},\n", if failed == 0 { "true" } else { "false" }));
+    ss.push_str(&format!(
+        "  \"ok\": {},\n",
+        if failed == 0 { "true" } else { "false" }
+    ));
     ss.push_str(&format!("  \"passed\": {passed},\n"));
     ss.push_str(&format!("  \"failed\": {failed},\n"));
     ss.push_str("  \"tests\": [\n");
@@ -930,8 +949,14 @@ fn test_cases_json(passed: usize, failed: usize, cases: &[rosegold_eval::TestCas
             ss.push_str(",\n");
         }
         ss.push_str("    {\n");
-        ss.push_str(&format!("      \"name\": \"{}\",\n", json_escape(&case.name)));
-        ss.push_str(&format!("      \"file\": \"{}\",\n", json_escape(&case.file)));
+        ss.push_str(&format!(
+            "      \"name\": \"{}\",\n",
+            json_escape(&case.name)
+        ));
+        ss.push_str(&format!(
+            "      \"file\": \"{}\",\n",
+            json_escape(&case.file)
+        ));
         ss.push_str(&format!("      \"line\": {},\n", case.line));
         ss.push_str(&format!(
             "      \"ok\": {},\n",
@@ -1012,6 +1037,49 @@ fn missing_entry(project: &Project) -> Diagnostic {
         format!("entry '{}' not found", project.entry),
         "error",
     )
+}
+
+fn take_ui_flag(args: &[String]) -> Result<Option<Vec<String>>, String> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    let mut seen = false;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--" {
+            out.extend(args[i..].iter().cloned());
+            break;
+        }
+        if arg == "--ui" {
+            if i + 1 >= args.len() {
+                return Err("Usage: --ui name".to_string());
+            }
+            let name = args[i + 1].trim();
+            if name.is_empty() {
+                return Err("Usage: --ui name".to_string());
+            }
+            std::env::set_var("RG_UI_BACKEND", name);
+            seen = true;
+            i += 2;
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--ui=") {
+            let name = value.trim();
+            if name.is_empty() {
+                return Err("Usage: --ui name".to_string());
+            }
+            std::env::set_var("RG_UI_BACKEND", name);
+            seen = true;
+            i += 1;
+            continue;
+        }
+        out.push(args[i].clone());
+        i += 1;
+    }
+    if seen {
+        Ok(Some(out))
+    } else {
+        Ok(None)
+    }
 }
 
 fn take_block_flag(args: &[String]) -> Result<Option<Vec<String>>, String> {
@@ -1205,7 +1273,7 @@ fn print_help() {
     println!("Commands:");
     print_aliases("help");
     print_aliases("run");
-    println!("      run [--fn name] [--block n] [file] [args...]");
+    println!("      run [--fn name] [--block n] [--ui name] [file] [args...]");
     println!("      run --fn name   call one zero-argument function instead of main");
     println!("  repl");
     println!("      repl    interactive session; :help lists meta-commands");

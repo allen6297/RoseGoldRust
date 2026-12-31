@@ -6,7 +6,7 @@ const NATIVE = [
   {
     test: /\bimport\s+(std\.)?ui\b|\bfrom\s+(std\.)?ui\b|\bui\.open\b/,
     message:
-      "std.ui windows need a desktop host. The playground cannot open native windows. Run this program with rg on your machine.",
+      "std.ui web backend is not available. The playground cannot open native windows. Hidden windows still run. Use rg on a desktop host for a visible window.",
   },
   {
     test: /\bimport\s+(std\.)?process\b|\bprocess\.(run|env|has_env)\b/,

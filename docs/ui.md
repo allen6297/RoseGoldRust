@@ -1,0 +1,67 @@
+# `std.ui`
+
+`std.ui` is the shared desktop UI crate. Programs keep using the same widgets, windows, and callbacks on every host. A backend layer under that API opens native windows. The default backend is Win32 on Windows, X11 on Linux, and AppKit (`cocoa`) on macOS. Hidden windows always use the software framebuffer.
+
+The existing `std.ui` surface stays in place: `open`, `open_hidden`, `Window`, `Label`, `Button`, `TextField`, `Checkbox`, `Slider`, `Canvas`, `ImageView`, `VStack`, `HStack`, `ScrollView`, `LazyColumn`, signals, and the test helpers (`click_at`, `key_at`, and the rest).
+
+## Backend selection
+
+The active backend is chosen in this order:
+
+1. `ui.use(name)` or `ui.use_backend(name)` in the program, before any window is open
+2. CLI `--ui name` on `rg run`, `rg test`, and `rg llvm --run`
+3. Environment variable `RG_UI_BACKEND`
+4. The platform default
+
+`none` and `headless` select the software backend. `RG_UI_HEADLESS=1` still refuses a visible window.
+
+```rg
+import ui;
+
+fn main(): Int {
+    print(ui.backend());
+    print(ui.supports("visible"));
+    var w = try ui.open_hidden("demo", 240, 160);
+    w.close();
+    return 0;
+}
+```
+
+| Call | Role |
+| --- | --- |
+| `ui.backend()` | Window backend: `win32`, `x11`, `cocoa`, `canvas`, or `none`. This is not `sys.backend()` |
+| `ui.platform()` | `windows`, `linux`, `macos`, or `web`. Same OS as `os.platform()`, except the browser reports `web` while `os.platform()` reports `wasm` |
+| `ui.kind()` | `desktop`, `mobile`, or `web` |
+| `ui.supports(feature)` | Capability query for the active window backend |
+| `ui.use(name)` | Select a backend. Throws when the name is unknown, the backend is not on this host, or a window is still open |
+| `ui.backends()` | Names this host can select |
+
+`ui.supports` accepts `hidden`, `visible`, `windows`, `widgets`, `canvas`, `images`, `layout`, `clipboard`, `cursor`, and `web`.
+
+`sys.backend()` reports the language runtime: `vm`, `interpreter`, `llvm`, or `wasm`. `os.platform()` reports the operating system: `windows`, `linux`, `macos`, or `wasm`. `ui.backend()` and `ui.supports` describe the window host. A program can print all three without mixing those names.
+
+Later optional backends (web DOM/canvas, GPUI, UIKit, Android views) plug into the same selection path. They are not in this release.
+
+## Layout
+
+| Constructor | Type | Notes |
+| --- | --- | --- |
+| `ui.column(spacing)` | `VStack` | Top to bottom |
+| `ui.row(spacing)` | `HStack` | Left to right |
+| `ui.stack()` | `Stack` | Overlay. Later children paint on top |
+
+`VStack`, `HStack`, and `Stack` have `spacing` (where it applies), `pad`, and `align`. `align` is `fill`, `leading`, `center`, or `trailing`. `padding(n)` still wraps any widget.
+
+## Widgets and events
+
+`Label`, `Button`, `TextField`, `Checkbox`, `Toggle`, `Slider`, `ImageView`, `Canvas`, `ScrollView`, and `LazyColumn` keep their current constructors and signals. `Button.clicked`, `TextField.changed` / `submitted`, `Checkbox.changed`, `Slider.changed`, and `Canvas.redraw` are the event hooks.
+
+`Canvas.redraw` receives the window id and the canvas box so a program can draw with the window framebuffer helpers.
+
+## Browser
+
+The wasm build keeps hidden windows for headless layout and tests. A visible `ui.open` throws `std.ui web backend is not available`. The playground shows that error and does not crash. A web backend is a later step.
+
+## Internals
+
+The runtime backend trait creates a native window, presents the software framebuffer, and pumps events. The interpreter, bytecode VM, and LLVM-native builds all call that trait. Widget layout and drawing stay in `builtin/std/ui`.

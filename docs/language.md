@@ -919,7 +919,7 @@ Async is cooperative. `await` parks a `Future`. Time hosts schedule a timer or b
 The `rg` binary is built from `crates/rosegold-cli`. After `cargo build -p rosegold-cli`, the debug binary is `target/debug/rg` (`rg.exe` on Windows).
 
 ```text
-rg run [--fn name] [--block n] [file] [args...]
+rg run [--fn name] [--block n] [--ui name] [file] [args...]
 rg repl
 rg check [--json] [--stdin] [--block n] [file|dir]
 rg md-blocks [--json] <file.md>
@@ -944,6 +944,8 @@ Most commands accept a one-letter alias (`r`, `-r`, `--r` for `run`).
 Typechecks and executes a file, or the `project.json` entry when the file is omitted. Extra arguments are available through `argv` / `argv_len`. The default path compiles each function to register bytecode and runs the VM. A function that cannot be lowered is a runtime error. `print` writes to stdout immediately and flushes before `io.read_line`, so a prompt is visible before the program waits for input.
 
 `--fn name` calls one function instead of `main`. The function must take no required arguments; parameters with defaults are filled in. Nested module functions use a dotted name such as `util.ping`. `--fn main` keeps the usual `main` exit-code rules. Any other function prints a non-`Void` return value and exits 0 on success.
+
+`--ui name` selects the `std.ui` backend for this process (`win32`, `x11`, `cocoa`, or `none`). The same choice can come from `RG_UI_BACKEND` or `ui.use(name)`.
 
 ### `rg repl`
 
