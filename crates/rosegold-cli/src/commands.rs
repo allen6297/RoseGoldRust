@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use rosegold_check::{check_owned, check_source};
 use rosegold_eval::{
     dump_ir, emit_llvm, godot_project_dir, install_godot_host, launch_godot_project, link_godot,
-    link_native, link_native_live, open_godot, run_file_fn_live, run_file_live, Outcome,
+    link_native, link_native_live, link_native_target, open_godot, run_file_fn_live, run_file_live,
+    Outcome,
 };
 use rosegold_syntax::Diagnostic;
 
@@ -309,12 +310,13 @@ fn resolve_godot_entry(path: &str, cwd: &Path) -> Result<Option<PathBuf>, Diagno
 }
 
 fn llvm_program(args: &[String], cwd: &Path) -> i32 {
-    let usage = "Usage: llvm [file] | llvm --link [file] [-o out] | llvm --run [file] [args...] | llvm --test [file] | llvm --test --run [file] | llvm --godot [file] [-o out]";
+    let usage = "Usage: llvm [file] | llvm --link [file] [-o out] | llvm --run [file] [args...] | llvm --test [file] | llvm --test --run [file] | llvm --godot [file] [-o out] | llvm --target <triple> --link [file] [-o out]";
     let mut link = false;
     let mut run = false;
     let mut test = false;
     let mut godot = false;
     let mut out_arg = String::new();
+    let mut target = String::new();
     let mut path = String::new();
     let mut extra = Vec::new();
     let mut i = 0;
@@ -330,6 +332,14 @@ fn llvm_program(args: &[String], cwd: &Path) -> i32 {
             link = true;
         } else if a == "--test" {
             test = true;
+        } else if a == "--target" {
+            if i + 1 >= args.len() {
+                eprintln!("{usage}");
+                return 2;
+            }
+            i += 1;
+            target = args[i].clone();
+            link = true;
         } else if a == "-o" {
             if i + 1 >= args.len() {
                 eprintln!("{usage}");
@@ -411,8 +421,24 @@ fn llvm_program(args: &[String], cwd: &Path) -> i32 {
     let mut argv = Vec::new();
     argv.push(file_name);
     argv.extend(extra.iter().cloned());
+    let target_opt = if target.is_empty() {
+        None
+    } else {
+        Some(target.as_str())
+    };
     let result = if godot {
         link_godot(&checker, output.as_deref(), cwd)
+    } else if target_opt.is_some() {
+        link_native_target(
+            &checker,
+            test,
+            output.as_deref(),
+            run,
+            &argv,
+            cwd,
+            false,
+            target_opt,
+        )
     } else if run && !test {
         link_native_live(&checker, test, output.as_deref(), run, &argv, cwd, false)
     } else {
@@ -1237,6 +1263,7 @@ fn print_help() {
     println!("      llvm --test --run [file]");
     println!("      llvm --godot [file] [-o out]");
     println!("      llvm --godot --run [file] [-o out]");
+    println!("      llvm --target <triple> --link [file] [-o out]");
     print_aliases("godot");
     println!("      godot [file] [-o out]");
     println!("      godot --run [file]");

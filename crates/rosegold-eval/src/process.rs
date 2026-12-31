@@ -1,8 +1,29 @@
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "ios"),
+    not(target_os = "android")
+))]
 use std::collections::HashMap;
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "ios"),
+    not(target_os = "android")
+))]
 use std::io::{Read, Write};
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "ios"),
+    not(target_os = "android")
+))]
 use std::process::{Command, Stdio};
 
-use crate::value::{MapData, Value};
+use crate::value::Value;
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "ios"),
+    not(target_os = "android")
+))]
+use crate::value::MapData;
 
 pub fn run(program: &str, args: &[String], opts: Option<&Value>) -> Result<Value, String> {
     #[cfg(target_arch = "wasm32")]
@@ -10,13 +31,31 @@ pub fn run(program: &str, args: &[String], opts: Option<&Value>) -> Result<Value
         let _ = (program, args, opts);
         return Err("process.run is not available in the browser".to_string());
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(target_os = "ios")]
+    {
+        let _ = (program, args, opts);
+        return Err("process.run is not available on iOS".to_string());
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = (program, args, opts);
+        return Err("process.run is not available on Android".to_string());
+    }
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(target_os = "ios"),
+        not(target_os = "android")
+    ))]
     {
         run_native(program, args, opts)
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "ios"),
+    not(target_os = "android")
+))]
 fn run_native(program: &str, args: &[String], opts: Option<&Value>) -> Result<Value, String> {
     if program.is_empty() {
         return Err("process.run program is empty".to_string());

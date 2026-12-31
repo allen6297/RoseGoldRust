@@ -165,6 +165,23 @@ fn utf16_cmp(a: &str, b: &str) -> i64 {
     }
 }
 
+static PRINT_HOOK: std::sync::Mutex<Option<Box<dyn FnMut(&str) + Send>>> =
+    std::sync::Mutex::new(None);
+
+/// Install a print hook used by the embed C ABI. Pass `None` to clear it.
+/// The interpreter may run on a worker thread, so the hook is process-wide.
+pub fn set_print_hook(hook: Option<Box<dyn FnMut(&str) + Send>>) {
+    *PRINT_HOOK.lock().unwrap_or_else(|e| e.into_inner()) = hook;
+}
+
+fn emit_print_hook(text: &str) {
+    if let Ok(mut slot) = PRINT_HOOK.lock() {
+        if let Some(hook) = slot.as_mut() {
+            hook(text);
+        }
+    }
+}
+
 fn host_sleep_ms(ms: u64) {
     #[cfg(target_arch = "wasm32")]
     {
@@ -1975,6 +1992,7 @@ impl Interp {
             return;
         }
         self.out.push_str(text);
+        emit_print_hook(text);
         if self.live_stdout {
             use std::io::Write;
             let mut stdout = std::io::stdout();
@@ -8586,6 +8604,7 @@ impl Interp {
 pub use llvm::{
     build_godot_host, emit as emit_llvm, exec_native_file, godot_project_dir, install_godot_host,
     launch_godot_project, link_and_run as link_native, link_and_run_live as link_native_live,
+    link_and_run_target as link_native_target,
     link_godot, open_godot, Native, NativeFile,
 };
 

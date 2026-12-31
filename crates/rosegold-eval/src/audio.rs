@@ -490,6 +490,9 @@ impl Interp {
         match name {
             "backend" => {
                 self.audio_arity(name, args, 0, line, col)?;
+                if crate::host_is_mobile() {
+                    return Ok(Value::String("none".to_string()));
+                }
                 Ok(Value::String(native::backend()))
             }
             "load" => {
@@ -529,6 +532,13 @@ impl Interp {
             }
             "play" => {
                 self.audio_arity(name, args, 1, line, col)?;
+                if crate::host_is_mobile() {
+                    return Err(self.io_throw(
+                        &format!("std.audio is not available on {}", crate::host_platform()),
+                        line,
+                        col,
+                    ));
+                }
                 let sound = self.audio_int(name, args, 0, line, col)?;
                 match native::play(sound) {
                     Ok(id) => Ok(Value::Int(id)),
@@ -568,6 +578,13 @@ impl Interp {
             }
             "tone" => {
                 self.audio_arity(name, args, 3, line, col)?;
+                if crate::host_is_mobile() {
+                    return Err(self.io_throw(
+                        &format!("std.audio is not available on {}", crate::host_platform()),
+                        line,
+                        col,
+                    ));
+                }
                 if !args[0].is_numeric() {
                     return Err(self.runtime("__audio.tone expects Float", line, col));
                 }

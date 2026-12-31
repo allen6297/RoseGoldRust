@@ -1,6 +1,8 @@
 //! Platform window backends for `__ui`. Windows uses Win32. Linux uses X11
 //! through a dynamically loaded `libX11`, including XWayland when `DISPLAY` is
 //! set. macOS uses AppKit through the Objective-C host in `native/host_cocoa.m`.
+//! iOS and Android have no desktop window backend yet: hidden software windows
+//! still work, and a visible `open` throws `cannot create window`.
 //! Headless sessions keep software windows and refuse a visible open.
 
 #[cfg(target_os = "macos")]
@@ -9,7 +11,12 @@ mod cocoa;
 #[cfg(windows)]
 #[path = "win32.rs"]
 mod win32;
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(
+    unix,
+    not(target_os = "macos"),
+    not(target_os = "ios"),
+    not(target_os = "android")
+))]
 #[path = "x11.rs"]
 mod x11;
 
@@ -69,7 +76,12 @@ pub(super) fn open(id: i64, title: &str, w: i32, h: i32, visible: bool) -> Optio
     {
         return win32::open(id, title, w, h, visible);
     }
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(
+        unix,
+        not(target_os = "macos"),
+        not(target_os = "ios"),
+        not(target_os = "android")
+    ))]
     {
         return x11::open(id, title, w, h, visible);
     }
@@ -77,7 +89,7 @@ pub(super) fn open(id: i64, title: &str, w: i32, h: i32, visible: bool) -> Optio
     {
         return cocoa::open(id, title, w, h, visible);
     }
-    #[cfg(not(any(windows, unix)))]
+    #[cfg(any(target_os = "ios", target_os = "android", not(any(windows, unix))))]
     {
         let _ = (id, title, w, h, visible);
         None
@@ -87,66 +99,96 @@ pub(super) fn open(id: i64, title: &str, w: i32, h: i32, visible: bool) -> Optio
 pub(super) fn destroy(hwnd: isize) {
     #[cfg(windows)]
     win32::destroy(hwnd);
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(
+        unix,
+        not(target_os = "macos"),
+        not(target_os = "ios"),
+        not(target_os = "android")
+    ))]
     x11::destroy(hwnd);
     #[cfg(target_os = "macos")]
     cocoa::destroy(hwnd);
-    #[cfg(not(any(windows, unix)))]
+    #[cfg(any(target_os = "ios", target_os = "android", not(any(windows, unix))))]
     let _ = hwnd;
 }
 
 pub(super) fn show(hwnd: isize, visible: bool) {
     #[cfg(windows)]
     win32::show(hwnd, visible);
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(
+        unix,
+        not(target_os = "macos"),
+        not(target_os = "ios"),
+        not(target_os = "android")
+    ))]
     x11::show(hwnd, visible);
     #[cfg(target_os = "macos")]
     cocoa::show(hwnd, visible);
-    #[cfg(not(any(windows, unix)))]
+    #[cfg(any(target_os = "ios", target_os = "android", not(any(windows, unix))))]
     let _ = (hwnd, visible);
 }
 
 pub(super) fn set_title(hwnd: isize, title: &str) {
     #[cfg(windows)]
     win32::set_title(hwnd, title);
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(
+        unix,
+        not(target_os = "macos"),
+        not(target_os = "ios"),
+        not(target_os = "android")
+    ))]
     x11::set_title(hwnd, title);
     #[cfg(target_os = "macos")]
     cocoa::set_title(hwnd, title);
-    #[cfg(not(any(windows, unix)))]
+    #[cfg(any(target_os = "ios", target_os = "android", not(any(windows, unix))))]
     let _ = (hwnd, title);
 }
 
 pub(super) fn set_client_size(hwnd: isize, w: i32, h: i32) {
     #[cfg(windows)]
     win32::set_client_size(hwnd, w, h);
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(
+        unix,
+        not(target_os = "macos"),
+        not(target_os = "ios"),
+        not(target_os = "android")
+    ))]
     x11::set_client_size(hwnd, w, h);
     #[cfg(target_os = "macos")]
     cocoa::set_client_size(hwnd, w, h);
-    #[cfg(not(any(windows, unix)))]
+    #[cfg(any(target_os = "ios", target_os = "android", not(any(windows, unix))))]
     let _ = (hwnd, w, h);
 }
 
 pub(super) fn present(hwnd: isize, fb: &[u32], w: i32, h: i32) {
     #[cfg(windows)]
     win32::present(hwnd, fb, w, h);
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(
+        unix,
+        not(target_os = "macos"),
+        not(target_os = "ios"),
+        not(target_os = "android")
+    ))]
     x11::present(hwnd, fb, w, h);
     #[cfg(target_os = "macos")]
     cocoa::present(hwnd, fb, w, h);
-    #[cfg(not(any(windows, unix)))]
+    #[cfg(any(target_os = "ios", target_os = "android", not(any(windows, unix))))]
     let _ = (hwnd, fb, w, h);
 }
 
 pub(super) fn set_cursor(hwnd: isize, kind: i32) {
     #[cfg(windows)]
     win32::set_cursor(hwnd, kind);
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(
+        unix,
+        not(target_os = "macos"),
+        not(target_os = "ios"),
+        not(target_os = "android")
+    ))]
     x11::set_cursor(hwnd, kind);
     #[cfg(target_os = "macos")]
     cocoa::set_cursor(hwnd, kind);
-    #[cfg(not(any(windows, unix)))]
+    #[cfg(any(target_os = "ios", target_os = "android", not(any(windows, unix))))]
     let _ = (hwnd, kind);
 }
 
@@ -155,7 +197,12 @@ pub(super) fn pump() -> Vec<NativeEvent> {
     {
         return win32::pump();
     }
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(
+        unix,
+        not(target_os = "macos"),
+        not(target_os = "ios"),
+        not(target_os = "android")
+    ))]
     {
         return x11::pump();
     }
@@ -163,7 +210,7 @@ pub(super) fn pump() -> Vec<NativeEvent> {
     {
         return cocoa::pump();
     }
-    #[cfg(not(any(windows, unix)))]
+    #[cfg(any(target_os = "ios", target_os = "android", not(any(windows, unix))))]
     Vec::new()
 }
 

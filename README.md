@@ -150,6 +150,10 @@ The desktop editor in [`editor/`](editor/) is a RoseGold program on `std.ui`. Ru
 
 Open `page.html` to see the generated page. Open `hello.html` to run the program in the browser. Details: [`docs/web.md`](docs/web.md).
 
+## Mobile
+
+The interpreter and bytecode VM cross-compile as `rosegold-embed` for iOS and Android. A host app links the static library and calls the C ABI in `crates/rosegold-embed/include/rosegold.h`. Visible desktop windows, process spawn, and audio playback fail with a runtime error until those mobile backends exist. Details: [`docs/mobile.md`](docs/mobile.md).
+
 ## Execution backends
 
 | Path | What runs |

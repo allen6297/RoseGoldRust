@@ -995,6 +995,9 @@ fn backend_name() -> String {
     if cfg!(target_arch = "wasm32") {
         return "canvas".to_string();
     }
+    if cfg!(any(target_os = "ios", target_os = "android")) {
+        return "none".to_string();
+    }
     if native::forced_headless() {
         return "none".to_string();
     }
@@ -1008,25 +1011,19 @@ fn backend_name() -> String {
         }
         return "none".to_string();
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
     {
         if std::env::var("DISPLAY").ok().is_some_and(|v| !v.is_empty()) {
             return "x11".to_string();
         }
-        "none".to_string()
+        return "none".to_string();
     }
+    #[allow(unreachable_code)]
+    "none".to_string()
 }
 
 fn platform_name() -> String {
-    if cfg!(target_arch = "wasm32") {
-        "web".to_string()
-    } else if cfg!(windows) {
-        "windows".to_string()
-    } else if cfg!(target_os = "macos") {
-        "macos".to_string()
-    } else {
-        "linux".to_string()
-    }
+    crate::host_platform().to_string()
 }
 
 fn text_width(s: &str) -> i32 {

@@ -26,14 +26,42 @@ pub use debug::{
 pub use interp::{
     build_godot_host, bytecode_coverage, dump_ir, emit_llvm, exec_native_file, godot_project_dir,
     install_godot_host, launch_godot_project, link_godot, link_native, link_native_live,
+    link_native_target,
     open_godot, run_file, run_file_debug, run_file_fn, run_file_fn_live, run_file_live,
     run_file_tree_walk, run_source, run_source_debug, run_source_fn, run_source_tree_walk,
+    set_print_hook,
     test_cases, test_file, test_source, BytecodeFnStatus, DebugLaunch, GuiElement, GuiScreen,
     Native, TestCase,
     NativeFile, Outcome, Session, SettingOption,
 };
 pub use repl::{Repl, ReplOutcome};
 pub use value::Value;
+
+/// Host name reported by `ui.platform()` and, once `std.os` is on master,
+/// by `os.platform()`. Values: `windows`, `macos`, `linux`, `ios`, `android`, `web`.
+///
+/// TODO(std.os / PR #69): when `std.os` lands on master, make `os.platform()`
+/// return `"ios"` / `"android"` on those targets. Until then only `ui.platform()`
+/// reports the mobile host.
+pub fn host_platform() -> &'static str {
+    if cfg!(target_arch = "wasm32") {
+        "web"
+    } else if cfg!(windows) {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "ios") {
+        "ios"
+    } else if cfg!(target_os = "android") {
+        "android"
+    } else {
+        "linux"
+    }
+}
+
+pub fn host_is_mobile() -> bool {
+    cfg!(any(target_os = "ios", target_os = "android"))
+}
 
 #[cfg(test)]
 mod macro_tests {

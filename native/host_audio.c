@@ -7,6 +7,7 @@
 #define RG_HOST_AUDIO_C
 
 #include "host_audio.h"
+#include "rg_mobile.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -34,7 +35,7 @@ static const GUID rg_IID_IAudioRenderClient = {
 #include <unistd.h>
 #endif
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) && !RG_MOBILE
 #include <AudioToolbox/AudioToolbox.h>
 #endif
 
@@ -319,7 +320,7 @@ static void rg_audio_mix(int16_t *out, int frames) {
     rg_audio_unlock();
 }
 
-#if !defined(_WIN32) && !defined(__APPLE__)
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__ANDROID__)
 typedef struct _snd_pcm snd_pcm_t;
 typedef long snd_pcm_sframes_t;
 typedef unsigned long snd_pcm_uframes_t;
@@ -542,7 +543,7 @@ static void rg_audio_wasapi_close(void) {
 }
 #endif
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) && !RG_MOBILE
 #define RG_AQ_RING 8
 static AudioQueueRef g_queue;
 static int g_aq_live;
@@ -695,11 +696,13 @@ static int rg_audio_open_device(void) {
         return 1;
     }
     return 0;
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) && !RG_MOBILE
     if (rg_audio_aq_open_timed()) {
         snprintf(g_backend, sizeof(g_backend), "coreaudio");
         return 1;
     }
+    return 0;
+#elif RG_MOBILE
     return 0;
 #else
     if (rg_audio_alsa_open()) {
@@ -729,7 +732,7 @@ static DWORD WINAPI rg_audio_thread(LPVOID arg) {
 static void *rg_audio_thread(void *arg) {
     int16_t mix[RG_AUDIO_FRAMES * RG_AUDIO_CH];
     (void) arg;
-#if defined(__APPLE__)
+#if defined(__APPLE__) && !RG_MOBILE
     /* The mixer thread is the clock. AudioQueue only copies frames that are ready,
      * so a device that never drains cannot leave wait() blocked. */
     while (g_run) {
@@ -737,6 +740,11 @@ static void *rg_audio_thread(void *arg) {
         if (g_device_ok) {
             rg_audio_aq_push(mix);
         }
+        rg_audio_sleep_ms((RG_AUDIO_FRAMES * 1000) / RG_AUDIO_RATE);
+    }
+#elif RG_MOBILE
+    while (g_run) {
+        rg_audio_mix(mix, RG_AUDIO_FRAMES);
         rg_audio_sleep_ms((RG_AUDIO_FRAMES * 1000) / RG_AUDIO_RATE);
     }
 #else
@@ -828,6 +836,11 @@ void rg_audio_unload(int64_t sound) {
 
 int64_t rg_audio_play(int64_t sound, char *err, size_t errn) {
     int i;
+#if RG_MOBILE
+    (void) sound;
+    rg_audio_err(err, errn, "std.audio is not available on " RG_MOBILE_OS);
+    return 0;
+#endif
     rg_audio_ensure();
     rg_audio_lock();
     if (rg_audio_find_sound(sound) == NULL) {
@@ -937,6 +950,13 @@ int32_t rg_audio_playing(int64_t voice) {
 
 int64_t rg_audio_tone(double freq, int32_t duration_ms, const char *wave, char *err, size_t errn) {
     int frames;
+#if RG_MOBILE
+    (void) freq;
+    (void) duration_ms;
+    (void) wave;
+    rg_audio_err(err, errn, "std.audio is not available on " RG_MOBILE_OS);
+    return 0;
+#endif
     int i;
     int16_t *pcm;
     int64_t sound;

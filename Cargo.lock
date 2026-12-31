@@ -414,6 +414,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosegold-embed"
+version = "0.1.0"
+dependencies = [
+ "rosegold-check",
+ "rosegold-eval",
+ "rosegold-syntax",
+]
+
+[[package]]
 name = "rosegold-eval"
 version = "0.1.0"
 dependencies = [
