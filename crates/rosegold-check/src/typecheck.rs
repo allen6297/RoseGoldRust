@@ -2258,6 +2258,30 @@ impl<'a> TypeChecker<'a> {
                     miss(self);
                 }
             }
+            "__os" => match name {
+                "platform" | "arch" | "family" | "line_sep" | "path_sep" | "exe_suffix"
+                | "hostname" | "username" | "home_dir" | "temp_dir" | "cpu_count" | "pid"
+                | "env" => self.check_arity(&label, 0, n, line, col),
+                "cwd" => {
+                    self.check_arity(&label, 0, n, line, col);
+                    self.require_try(true, name, line, col);
+                }
+                "chdir" | "remove_env" | "exit" | "is_file" | "is_dir" | "mkdir" | "metadata" => {
+                    self.check_arity(&label, 1, n, line, col);
+                    self.require_try(true, name, line, col);
+                }
+                "set_env" => {
+                    self.check_arity(&label, 2, n, line, col);
+                    self.require_try(true, name, line, col);
+                }
+                _ => miss(self),
+            },
+            "__sys" => match name {
+                "version" | "backend" | "flush" | "flush_err" => {
+                    self.check_arity(&label, 0, n, line, col)
+                }
+                _ => miss(self),
+            },
             "__json" => {
                 if name == "parse" {
                     self.check_arity(&label, 1, n, line, col);
@@ -5065,6 +5089,20 @@ fn host_return(module: &str, name: &str) -> String {
             }
         }
         "__path" => "String".into(),
+        "__os" => match name {
+            "cpu_count" | "pid" => "Int".into(),
+            "is_file" | "is_dir" => "Bool".into(),
+            "env" | "metadata" => "Map".into(),
+            "set_env" | "remove_env" | "chdir" | "exit" | "mkdir" => "Void".into(),
+            _ => "String".into(),
+        },
+        "__sys" => {
+            if name == "version" || name == "backend" {
+                "String".into()
+            } else {
+                "Void".into()
+            }
+        }
         "__json" => {
             if name == "valid" {
                 "Bool".into()

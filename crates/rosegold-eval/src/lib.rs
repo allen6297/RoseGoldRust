@@ -9,6 +9,7 @@ mod ffi;
 mod http;
 pub(crate) mod interp;
 mod json;
+mod os;
 mod process;
 mod repl;
 mod toml_host;
@@ -37,12 +38,9 @@ pub use interp::{
 pub use repl::{Repl, ReplOutcome};
 pub use value::Value;
 
-/// Host name reported by `ui.platform()` and, once `std.os` is on master,
-/// by `os.platform()`. Values: `windows`, `macos`, `linux`, `ios`, `android`, `web`.
-///
-/// TODO(std.os / PR #69): when `std.os` lands on master, make `os.platform()`
-/// return `"ios"` / `"android"` on those targets. Until then only `ui.platform()`
-/// reports the mobile host.
+/// Host name reported by `ui.platform()`. Values: `windows`, `macos`, `linux`,
+/// `ios`, `android`, `web`. `os.platform()` uses the same mobile names, and
+/// reports `wasm` in the browser.
 pub fn host_platform() -> &'static str {
     if cfg!(target_arch = "wasm32") {
         "web"

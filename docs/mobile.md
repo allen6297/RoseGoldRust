@@ -10,7 +10,9 @@ This page is step 1 of mobile support: the interpreter, bytecode VM, and stdlib 
 | Embeddable C ABI (`librosegold.a` / `.so`) | yes | yes |
 | Embedded `builtin/std` and TerraLite | yes | yes |
 | `print`, `std.io` on the host filesystem / sandbox | yes | yes |
-| `ui.platform()` | `ios` | `android` |
+| `ui.platform()` / `os.platform()` | `ios` | `android` |
+| `os.family()` | `unix` | `unix` |
+| `os.arch()` | `aarch64` or `x86_64` | `aarch64`, `x86_64`, or `arm` |
 | `ui.kind()` | `mobile` | `mobile` |
 | Hidden `std.ui` software windows | yes | yes |
 | Visible desktop windows | throws `cannot create window` | throws `cannot create window` |
@@ -19,7 +21,7 @@ This page is step 1 of mobile support: the interpreter, bytecode VM, and stdlib 
 | `std.http` | Foundation | POSIX sockets |
 | LLVM `rg llvm --target … --link` | needs Xcode on macOS | needs the Android NDK |
 
-`std.os` is not on `master` yet (PR #69). When that module lands, `os.platform()` should return `"ios"` or `"android"` on those hosts. Until then, host apps and scripts can read `ui.platform()` or the C ABI `rosegold_platform()`.
+`os.platform()` and `ui.platform()` both return `"ios"` or `"android"` on those hosts. `os.family()` is `"unix"`. Host apps can also call the C ABI `rosegold_platform()`.
 
 ## Build the library
 

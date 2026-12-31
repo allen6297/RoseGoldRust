@@ -64,6 +64,16 @@ jobs:
           fi
           bash scripts/embed_smoke.sh
 
+      - name: site preview server smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          if command -v python3 >/dev/null 2>&1; then
+            python3 site/test_serve.py
+          else
+            python site/test_serve.py
+          fi
+
       - name: build rg
         run: cargo build -p rosegold-cli
 
@@ -276,7 +286,7 @@ jobs:
           )
 
   ios:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -375,6 +385,7 @@ jobs:
           test -f site/dist/docs/getting-started/index.html
           test -f site/dist/docs/language/index.html
           test -f site/dist/docs/stdlib/index.html
+          test -f site/dist/docs/os/index.html
           test -f site/dist/docs/cli/index.html
           test -f site/dist/docs/mobile/index.html
           test -f site/dist/playground/index.html
@@ -384,3 +395,4 @@ jobs:
           grep -q "rg_run" site/dist/js/host.js
           grep -q "Getting started" site/dist/docs/getting-started/index.html
           node site/smoke.mjs
+          python3 site/test_serve.py

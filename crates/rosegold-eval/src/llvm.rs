@@ -1716,6 +1716,32 @@ fn is_host_call(module: &str, name: &str) -> bool {
         ),
         "__uuid" => matches!(name, "v4" | "parse" | "valid"),
         "__path" => matches!(name, "join" | "parent" | "stem"),
+        "__os" => matches!(
+            name,
+            "platform"
+                | "arch"
+                | "family"
+                | "line_sep"
+                | "path_sep"
+                | "exe_suffix"
+                | "hostname"
+                | "username"
+                | "home_dir"
+                | "temp_dir"
+                | "cpu_count"
+                | "pid"
+                | "cwd"
+                | "chdir"
+                | "set_env"
+                | "remove_env"
+                | "env"
+                | "exit"
+                | "is_file"
+                | "is_dir"
+                | "mkdir"
+                | "metadata"
+        ),
+        "__sys" => matches!(name, "version" | "backend" | "flush" | "flush_err"),
         "__io" => matches!(
             name,
             "exists"
@@ -4241,6 +4267,7 @@ fn godot_stamp(ir: &str, native: &Path, clang: &Path, ffi: bool) -> String {
         "host_http.h",
         "host_http_mac.m",
         "host_extra.c",
+        "host_os.c",
         "vendor/miniz/miniz.c",
         "vendor/miniz/miniz.h",
         "vendor/tomlc99/toml.c",
@@ -4877,6 +4904,7 @@ fn link_stamp(ir: &str, test: bool, native: &Path, clang: &Path, ffi: bool, targ
         "host_http.h",
         "host_http_mac.m",
         "host_extra.c",
+        "host_os.c",
         "vendor/miniz/miniz.c",
         "vendor/miniz/miniz.h",
         "vendor/tomlc99/toml.c",
