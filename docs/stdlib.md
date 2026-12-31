@@ -660,7 +660,7 @@ When no audio device is available, or `RG_AUDIO_HEADLESS=1`, `backend()` is `non
 
 ## `ui`
 
-Desktop widgets. Visible windows use Win32 on Windows, X11 on Linux, and AppKit on macOS. Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`. Import the crate and the types you construct:
+Desktop widgets. Visible windows use Win32 on Windows, X11 on Linux, and AppKit on macOS. Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`. The shared API, backend selection, and capability queries are documented in [`ui.md`](ui.md). Import the crate and the types you construct:
 
 ```rg
 import ui;
@@ -699,6 +699,9 @@ fn main(): Int {
 | `run()` | Host event loop |
 | `count()` | Open window count |
 | `backend()` / `platform()` / `kind()` | Host names. `kind` is `desktop`, `mobile`, or `web` |
+| `supports(feature)` | True when the active backend can do `feature` |
+| `use(name)` / `use_backend(name)` | Select a backend before opening windows |
+| `backends()` | Backend names this host can select |
 | `clipboard_get` / `clipboard_set` | Clipboard. Ctrl+letter keys are delivered as key codes `65`..`90` with text `ctrl` or `ctrl+shift` |
 | `font_height()` / `text_width(s)` | Text metrics |
 | `cursor_arrow` / `cursor_hand` / `cursor_ibeam` | Pointer shape |
@@ -713,7 +716,7 @@ fn main(): Int {
 | `class Style` | Optional `fill` / `ink`, `pad` |
 | `Pad` / `Backdrop` | Padding and fill wrappers |
 | `padding` / `background` / `style` | UFCS wrappers |
-| `VStack` / `HStack` / `Spacer` / `Labeled` | Layout |
+| `VStack` / `HStack` / `Stack` / `Spacer` / `Labeled` | Layout. `column`, `row`, and `stack` construct them. Stacks take `spacing`, `pad`, and `align` |
 | `ScrollView` | Vertical scroll viewport |
 | `PopupMenu` / `Dialog` | Overlay menu and modal dialog |
 | `TipWrap` / `tip` | Tooltip wrapper |

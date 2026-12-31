@@ -9,6 +9,12 @@ class VStack impl Widget {
     /// `VStack` field `spacing`.
     /// Platform: same as this crate.
     var spacing: Int = 8;
+    /// `VStack` field `pad`.
+    /// Platform: same as this crate.
+    var pad: Int = 0;
+    /// `VStack` field `align`. `fill`, `leading`, `center`, or `trailing`.
+    /// Platform: same as this crate.
+    var align: String = "fill";
     /// Child widgets stacked top to bottom.
     /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless.
     @optional var children: Array[Widget];
@@ -23,6 +29,58 @@ class VStack impl Widget {
     fn add(self, child: Widget): VStack {
         children.push(child);
         return self;
+    }
+
+    /// Inner width after padding.
+    /// Parameters:
+    /// - `self`: stack.
+    /// - `w`: available width.
+    /// Returns: Int
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    fn inner_w(self, w: Int): Int {
+        var inner = w - pad * 2;
+        if (inner < 0) {
+            inner = 0;
+        }
+        return inner;
+    }
+
+    /// Child width for the current align.
+    /// Parameters:
+    /// - `self`: stack.
+    /// - `child`: widget.
+    /// - `inner`: inner width.
+    /// Returns: Int
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    fn child_w(self, child: Widget, inner: Int): Int {
+        if (align == "fill") {
+            return inner;
+        }
+        var cw = child.min_width();
+        if (cw > inner) {
+            cw = inner;
+        }
+        return cw;
+    }
+
+    /// Child left offset for the current align.
+    /// Parameters:
+    /// - `self`: stack.
+    /// - `cw`: child width.
+    /// - `inner`: inner width.
+    /// Returns: Int
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    fn child_x(self, cw: Int, inner: Int): Int {
+        if (align == "center") {
+            return (inner - cw) / 2;
+        }
+        if (align == "trailing") {
+            return inner - cw;
+        }
+        return 0;
     }
 
     /// Minimum width this widget needs, in pixels.
@@ -47,7 +105,7 @@ class VStack impl Widget {
             }
             i = i + 1;
         }
-        return mw;
+        return mw + pad * 2;
     }
 
     /// Height of this widget at width `w`.
@@ -60,7 +118,10 @@ class VStack impl Widget {
     fn height(self, w: Int): Int {
         /// `VStack` field `h`.
         /// Platform: same as this crate.
-        var h = 0;
+        var h = pad * 2;
+        /// `VStack` field `inner`.
+        /// Platform: same as this crate.
+        var inner = inner_w(w);
         /// `VStack` field `i`.
         /// Platform: same as this crate.
         var i = 0;
@@ -68,7 +129,10 @@ class VStack impl Widget {
             if (i > 0) {
                 h = h + spacing;
             }
-            h = h + children[i].height(w);
+            /// `VStack` field `cw`.
+            /// Platform: same as this crate.
+            var cw = child_w(children[i], inner);
+            h = h + children[i].height(cw);
             i = i + 1;
         }
         return h;
@@ -95,9 +159,12 @@ class VStack impl Widget {
     /// Throws: none
     /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
     fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
+        /// `VStack` field `inner`.
+        /// Platform: same as this crate.
+        var inner = inner_w(w);
         /// `VStack` field `cy`.
         /// Platform: same as this crate.
-        var cy = y;
+        var cy = y + pad;
         /// `VStack` field `i`.
         /// Platform: same as this crate.
         var i = 0;
@@ -108,8 +175,11 @@ class VStack impl Widget {
             /// `VStack` field `child`.
             /// Platform: same as this crate.
             var child = children[i];
-            child.paint(win_id, x, cy, w);
-            cy = cy + child.height(w);
+            /// `VStack` field `cw`.
+            /// Platform: same as this crate.
+            var cw = child_w(child, inner);
+            child.paint(win_id, x + pad + child_x(cw, inner), cy, cw);
+            cy = cy + child.height(cw);
             i = i + 1;
         }
     }
@@ -125,9 +195,12 @@ class VStack impl Widget {
     /// Throws: none
     /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
     fn handle_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
+        /// `VStack` field `inner`.
+        /// Platform: same as this crate.
+        var inner = inner_w(w);
         /// `VStack` field `cy`.
         /// Platform: same as this crate.
-        var cy = 0;
+        var cy = pad;
         /// `VStack` field `i`.
         /// Platform: same as this crate.
         var i = 0;
@@ -138,11 +211,17 @@ class VStack impl Widget {
             /// `VStack` field `child`.
             /// Platform: same as this crate.
             var child = children[i];
+            /// `VStack` field `cw`.
+            /// Platform: same as this crate.
+            var cw = child_w(child, inner);
             /// `VStack` field `ch`.
             /// Platform: same as this crate.
-            var ch = child.height(w);
-            if (lx >= 0 && lx < w && ly >= cy && ly < cy + ch) {
-                return child.handle_click(lx, ly - cy, w, ch);
+            var ch = child.height(cw);
+            /// `VStack` field `cx`.
+            /// Platform: same as this crate.
+            var cx = pad + child_x(cw, inner);
+            if (lx >= cx && lx < cx + cw && ly >= cy && ly < cy + ch) {
+                return child.handle_click(lx - cx, ly - cy, cw, ch);
             }
             cy = cy + ch;
             i = i + 1;
@@ -161,9 +240,12 @@ class VStack impl Widget {
     /// Throws: none
     /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
     fn handle_right_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
+        /// `VStack` field `inner`.
+        /// Platform: same as this crate.
+        var inner = inner_w(w);
         /// `VStack` field `cy`.
         /// Platform: same as this crate.
-        var cy = 0;
+        var cy = pad;
         /// `VStack` field `i`.
         /// Platform: same as this crate.
         var i = 0;
@@ -174,11 +256,17 @@ class VStack impl Widget {
             /// `VStack` field `child`.
             /// Platform: same as this crate.
             var child = children[i];
+            /// `VStack` field `cw`.
+            /// Platform: same as this crate.
+            var cw = child_w(child, inner);
             /// `VStack` field `ch`.
             /// Platform: same as this crate.
-            var ch = child.height(w);
-            if (lx >= 0 && lx < w && ly >= cy && ly < cy + ch) {
-                return child.handle_right_click(lx, ly - cy, w, ch);
+            var ch = child.height(cw);
+            /// `VStack` field `cx`.
+            /// Platform: same as this crate.
+            var cx = pad + child_x(cw, inner);
+            if (lx >= cx && lx < cx + cw && ly >= cy && ly < cy + ch) {
+                return child.handle_right_click(lx - cx, ly - cy, cw, ch);
             }
             cy = cy + ch;
             i = i + 1;
@@ -220,9 +308,12 @@ class VStack impl Widget {
     /// Throws: none
     /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
     fn handle_scroll(self, dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
+        /// `VStack` field `inner`.
+        /// Platform: same as this crate.
+        var inner = inner_w(w);
         /// `VStack` field `cy`.
         /// Platform: same as this crate.
-        var cy = 0;
+        var cy = pad;
         /// `VStack` field `i`.
         /// Platform: same as this crate.
         var i = 0;
@@ -233,11 +324,17 @@ class VStack impl Widget {
             /// `VStack` field `child`.
             /// Platform: same as this crate.
             var child = children[i];
+            /// `VStack` field `cw`.
+            /// Platform: same as this crate.
+            var cw = child_w(child, inner);
             /// `VStack` field `ch`.
             /// Platform: same as this crate.
-            var ch = child.height(w);
-            if (lx >= 0 && lx < w && ly >= cy && ly < cy + ch) {
-                return child.handle_scroll(dx, dy, lx, ly - cy, w, ch);
+            var ch = child.height(cw);
+            /// `VStack` field `cx`.
+            /// Platform: same as this crate.
+            var cx = pad + child_x(cw, inner);
+            if (lx >= cx && lx < cx + cw && ly >= cy && ly < cy + ch) {
+                return child.handle_scroll(dx, dy, lx - cx, ly - cy, cw, ch);
             }
             cy = cy + ch;
             i = i + 1;
@@ -317,9 +414,12 @@ class VStack impl Widget {
     /// Throws: none
     /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
     fn hover_cursor(self, lx: Int, ly: Int, w: Int, h: Int): Int {
+        /// `VStack` field `inner`.
+        /// Platform: same as this crate.
+        var inner = inner_w(w);
         /// `VStack` field `cy`.
         /// Platform: same as this crate.
-        var cy = 0;
+        var cy = pad;
         /// `VStack` field `i`.
         /// Platform: same as this crate.
         var i = 0;
@@ -330,13 +430,19 @@ class VStack impl Widget {
             /// `VStack` field `child`.
             /// Platform: same as this crate.
             var child = children[i];
+            /// `VStack` field `cw`.
+            /// Platform: same as this crate.
+            var cw = child_w(child, inner);
             /// `VStack` field `ch`.
             /// Platform: same as this crate.
-            var ch = child.height(w);
-            if (hit_test(lx, ly - cy, w, ch)) {
+            var ch = child.height(cw);
+            /// `VStack` field `cx`.
+            /// Platform: same as this crate.
+            var cx = pad + child_x(cw, inner);
+            if (hit_test(lx - cx, ly - cy, cw, ch)) {
                 /// `VStack` field `c`.
                 /// Platform: same as this crate.
-                var c = child.hover_cursor(lx, ly - cy, w, ch);
+                var c = child.hover_cursor(lx - cx, ly - cy, cw, ch);
                 if (c != 0) {
                     return c;
                 }
@@ -358,6 +464,9 @@ class HStack impl Widget {
     /// `HStack` field `align`.
     /// Platform: same as this crate.
     var align: String = "fill";
+    /// `HStack` field `pad`.
+    /// Platform: same as this crate.
+    var pad: Int = 0;
     /// Child widgets stacked left to right.
     /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless.
     @optional var children: Array[Widget];
@@ -372,6 +481,21 @@ class HStack impl Widget {
     fn add(self, child: Widget): HStack {
         children.push(child);
         return self;
+    }
+
+    /// Inner width after padding.
+    /// Parameters:
+    /// - `self`: stack.
+    /// - `w`: available width.
+    /// Returns: Int
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    fn inner_w(self, w: Int): Int {
+        var inner = w - pad * 2;
+        if (inner < 0) {
+            inner = 0;
+        }
+        return inner;
     }
 
     /// Minimum width this widget needs, in pixels.
@@ -397,7 +521,7 @@ class HStack impl Widget {
             total = total + children[i].min_width();
             i = i + 1;
         }
-        return total;
+        return total + pad * 2;
     }
 
     /// Height of this widget at width `w`.
@@ -410,7 +534,7 @@ class HStack impl Widget {
     fn height(self, w: Int): Int {
         /// `HStack` field `widths`.
         /// Platform: same as this crate.
-        var widths = child_widths(w);
+        var widths = child_widths(inner_w(w));
         /// `HStack` field `h`.
         /// Platform: same as this crate.
         var h = 0;
@@ -426,7 +550,7 @@ class HStack impl Widget {
             }
             i = i + 1;
         }
-        return h;
+        return h + pad * 2;
     }
 
     /// Flex share in an `HStack`. `0` means fixed width.
@@ -624,13 +748,19 @@ class HStack impl Widget {
         }
         /// `HStack` field `widths`.
         /// Platform: same as this crate.
-        var widths = child_widths(w);
+        var inner = inner_w(w);
+        /// `HStack` field `widths`.
+        /// Platform: same as this crate.
+        var widths = child_widths(inner);
         /// `HStack` field `stack_h`.
         /// Platform: same as this crate.
-        var stack_h = height(w);
+        var stack_h = height(w) - pad * 2;
+        if (stack_h < 0) {
+            stack_h = 0;
+        }
         /// `HStack` field `cx`.
         /// Platform: same as this crate.
-        var cx = x + origin_x(w, widths);
+        var cx = x + pad + origin_x(inner, widths);
         /// `HStack` field `i`.
         /// Platform: same as this crate.
         var i = 0;
@@ -647,7 +777,7 @@ class HStack impl Widget {
             if (oy < 0) {
                 oy = 0;
             }
-            children[i].paint(win_id, cx, y + oy, cw);
+            children[i].paint(win_id, cx, y + pad + oy, cw);
             cx = cx + cw + spacing;
             i = i + 1;
         }
@@ -672,10 +802,19 @@ class HStack impl Widget {
         }
         /// `HStack` field `widths`.
         /// Platform: same as this crate.
-        var widths = child_widths(w);
+        var inner = inner_w(w);
+        /// `HStack` field `widths`.
+        /// Platform: same as this crate.
+        var widths = child_widths(inner);
         /// `HStack` field `cx`.
         /// Platform: same as this crate.
-        var cx = origin_x(w, widths);
+        var cx = pad + origin_x(inner, widths);
+        /// `HStack` field `inner_h`.
+        /// Platform: same as this crate.
+        var inner_h = h - pad * 2;
+        if (inner_h < 0) {
+            inner_h = 0;
+        }
         /// `HStack` field `i`.
         /// Platform: same as this crate.
         var i = 0;
@@ -688,9 +827,9 @@ class HStack impl Widget {
             var ch = children[i].height(cw);
             /// `HStack` field `oy`.
             /// Platform: same as this crate.
-            var oy = (h - ch) / 2;
-            if (oy < 0) {
-                oy = 0;
+            var oy = pad + (inner_h - ch) / 2;
+            if (oy < pad) {
+                oy = pad;
             }
             if (hit_test(lx - cx, ly - oy, cw, ch)) {
                 return children[i].handle_click(lx - cx, ly - oy, cw, ch);
@@ -720,10 +859,19 @@ class HStack impl Widget {
         }
         /// `HStack` field `widths`.
         /// Platform: same as this crate.
-        var widths = child_widths(w);
+        var inner = inner_w(w);
+        /// `HStack` field `widths`.
+        /// Platform: same as this crate.
+        var widths = child_widths(inner);
         /// `HStack` field `cx`.
         /// Platform: same as this crate.
-        var cx = origin_x(w, widths);
+        var cx = pad + origin_x(inner, widths);
+        /// `HStack` field `inner_h`.
+        /// Platform: same as this crate.
+        var inner_h = h - pad * 2;
+        if (inner_h < 0) {
+            inner_h = 0;
+        }
         /// `HStack` field `i`.
         /// Platform: same as this crate.
         var i = 0;
@@ -736,9 +884,9 @@ class HStack impl Widget {
             var ch = children[i].height(cw);
             /// `HStack` field `oy`.
             /// Platform: same as this crate.
-            var oy = (h - ch) / 2;
-            if (oy < 0) {
-                oy = 0;
+            var oy = pad + (inner_h - ch) / 2;
+            if (oy < pad) {
+                oy = pad;
             }
             if (hit_test(lx - cx, ly - oy, cw, ch)) {
                 return children[i].handle_right_click(lx - cx, ly - oy, cw, ch);
@@ -791,10 +939,19 @@ class HStack impl Widget {
         }
         /// `HStack` field `widths`.
         /// Platform: same as this crate.
-        var widths = child_widths(w);
+        var inner = inner_w(w);
+        /// `HStack` field `widths`.
+        /// Platform: same as this crate.
+        var widths = child_widths(inner);
         /// `HStack` field `cx`.
         /// Platform: same as this crate.
-        var cx = origin_x(w, widths);
+        var cx = pad + origin_x(inner, widths);
+        /// `HStack` field `inner_h`.
+        /// Platform: same as this crate.
+        var inner_h = h - pad * 2;
+        if (inner_h < 0) {
+            inner_h = 0;
+        }
         /// `HStack` field `i`.
         /// Platform: same as this crate.
         var i = 0;
@@ -807,9 +964,9 @@ class HStack impl Widget {
             var ch = children[i].height(cw);
             /// `HStack` field `oy`.
             /// Platform: same as this crate.
-            var oy = (h - ch) / 2;
-            if (oy < 0) {
-                oy = 0;
+            var oy = pad + (inner_h - ch) / 2;
+            if (oy < pad) {
+                oy = pad;
             }
             if (hit_test(lx - cx, ly - oy, cw, ch)) {
                 return children[i].handle_scroll(dx, dy, lx - cx, ly - oy, cw, ch);
@@ -900,10 +1057,19 @@ class HStack impl Widget {
         }
         /// `HStack` field `widths`.
         /// Platform: same as this crate.
-        var widths = child_widths(w);
+        var inner = inner_w(w);
+        /// `HStack` field `widths`.
+        /// Platform: same as this crate.
+        var widths = child_widths(inner);
         /// `HStack` field `cx`.
         /// Platform: same as this crate.
-        var cx = origin_x(w, widths);
+        var cx = pad + origin_x(inner, widths);
+        /// `HStack` field `inner_h`.
+        /// Platform: same as this crate.
+        var inner_h = h - pad * 2;
+        if (inner_h < 0) {
+            inner_h = 0;
+        }
         /// `HStack` field `i`.
         /// Platform: same as this crate.
         var i = 0;
@@ -916,9 +1082,9 @@ class HStack impl Widget {
             var ch = children[i].height(cw);
             /// `HStack` field `oy`.
             /// Platform: same as this crate.
-            var oy = (h - ch) / 2;
-            if (oy < 0) {
-                oy = 0;
+            var oy = pad + (inner_h - ch) / 2;
+            if (oy < pad) {
+                oy = pad;
             }
             if (hit_test(lx - cx, ly - oy, cw, ch)) {
                 /// `HStack` field `c`.
@@ -930,6 +1096,346 @@ class HStack impl Widget {
             }
             cx = cx + cw + spacing;
             i = i + 1;
+        }
+        return 0;
+    }
+}
+
+/// Overlay stack. Children share the same box; later children paint on top.
+/// Throws: none
+/// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+class Stack impl Widget {
+    /// `Stack` field `pad`.
+    /// Platform: same as this crate.
+    var pad: Int = 0;
+    /// `Stack` field `align`. `fill`, `leading`, `center`, or `trailing`.
+    /// Platform: same as this crate.
+    var align: String = "fill";
+    /// Child widgets drawn in order.
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless.
+    @optional var children: Array[Widget];
+
+    /// Append a child.
+    /// Parameters:
+    /// - `self`: stack.
+    /// - `child`: widget.
+    /// Returns: this stack.
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    fn add(self, child: Widget): Stack {
+        children.push(child);
+        return self;
+    }
+
+    /// Inner width after padding.
+    /// Parameters:
+    /// - `self`: stack.
+    /// - `w`: available width.
+    /// Returns: Int
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    fn inner_w(self, w: Int): Int {
+        var inner = w - pad * 2;
+        if (inner < 0) {
+            inner = 0;
+        }
+        return inner;
+    }
+
+    /// Child width for the current align.
+    /// Parameters:
+    /// - `self`: stack.
+    /// - `child`: widget.
+    /// - `inner`: inner width.
+    /// Returns: Int
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    fn child_w(self, child: Widget, inner: Int): Int {
+        if (align == "fill") {
+            return inner;
+        }
+        var cw = child.min_width();
+        if (cw > inner) {
+            cw = inner;
+        }
+        return cw;
+    }
+
+    /// Child left offset for the current align.
+    /// Parameters:
+    /// - `self`: stack.
+    /// - `cw`: child width.
+    /// - `inner`: inner width.
+    /// Returns: Int
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    fn child_x(self, cw: Int, inner: Int): Int {
+        if (align == "center") {
+            return (inner - cw) / 2;
+        }
+        if (align == "trailing") {
+            return inner - cw;
+        }
+        return 0;
+    }
+
+    /// Minimum width this widget needs, in pixels.
+    /// Parameters:
+    /// - `self`: widget.
+    /// Returns: Int
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    fn min_width(self): Int {
+        var mw = 0;
+        var i = 0;
+        while (i < len(children)) {
+            var cw = children[i].min_width();
+            if (cw > mw) {
+                mw = cw;
+            }
+            i = i + 1;
+        }
+        return mw + pad * 2;
+    }
+
+    /// Height of this widget at width `w`.
+    /// Parameters:
+    /// - `self`: widget.
+    /// - `w`: available width.
+    /// Returns: Int
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    fn height(self, w: Int): Int {
+        var inner = inner_w(w);
+        var h = 0;
+        var i = 0;
+        while (i < len(children)) {
+            var cw = child_w(children[i], inner);
+            var ch = children[i].height(cw);
+            if (ch > h) {
+                h = ch;
+            }
+            i = i + 1;
+        }
+        return h + pad * 2;
+    }
+
+    /// Flex share in an `HStack`. `0` means fixed width.
+    /// Parameters:
+    /// - `self`: widget.
+    /// Returns: Int
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    fn flex(self): Int {
+        return 0;
+    }
+
+    /// Draw this widget.
+    /// Parameters:
+    /// - `self`: widget.
+    /// - `win_id`: window id.
+    /// - `x`: left.
+    /// - `y`: top.
+    /// - `w`: width.
+    /// Returns: nothing
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
+        var inner = inner_w(w);
+        var i = 0;
+        while (i < len(children)) {
+            var child = children[i];
+            var cw = child_w(child, inner);
+            child.paint(win_id, x + pad + child_x(cw, inner), y + pad, cw);
+            i = i + 1;
+        }
+    }
+
+    /// Handle a click in local coordinates. True when consumed.
+    /// Parameters:
+    /// - `self`: widget.
+    /// - `lx`: local x.
+    /// - `ly`: local y.
+    /// - `w`: width.
+    /// - `h`: height.
+    /// Returns: Bool
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    fn handle_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
+        var inner = inner_w(w);
+        var i = len(children) - 1;
+        while (i >= 0) {
+            var child = children[i];
+            var cw = child_w(child, inner);
+            var ch = child.height(cw);
+            var cx = pad + child_x(cw, inner);
+            if (lx >= cx && lx < cx + cw && ly >= pad && ly < pad + ch) {
+                if (child.handle_click(lx - cx, ly - pad, cw, ch)) {
+                    return true;
+                }
+            }
+            i = i - 1;
+        }
+        return false;
+    }
+
+    /// Handle a right click in local coordinates. True when consumed.
+    /// Parameters:
+    /// - `self`: widget.
+    /// - `lx`: local x.
+    /// - `ly`: local y.
+    /// - `w`: width.
+    /// - `h`: height.
+    /// Returns: Bool
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    fn handle_right_click(self, lx: Int, ly: Int, w: Int, h: Int): Bool {
+        var inner = inner_w(w);
+        var i = len(children) - 1;
+        while (i >= 0) {
+            var child = children[i];
+            var cw = child_w(child, inner);
+            var ch = child.height(cw);
+            var cx = pad + child_x(cw, inner);
+            if (lx >= cx && lx < cx + cw && ly >= pad && ly < pad + ch) {
+                if (child.handle_right_click(lx - cx, ly - pad, cw, ch)) {
+                    return true;
+                }
+            }
+            i = i - 1;
+        }
+        return false;
+    }
+
+    /// Handle a key. True when consumed.
+    /// Parameters:
+    /// - `self`: widget.
+    /// - `code`: key code.
+    /// - `text`: text or modifier tag.
+    /// Returns: Bool
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    fn handle_key(self, code: Int, text: String): Bool {
+        var i = 0;
+        while (i < len(children)) {
+            if (children[i].handle_key(code, text)) {
+                return true;
+            }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    /// Handle a scroll in local coordinates. True when consumed.
+    /// Parameters:
+    /// - `self`: widget.
+    /// - `dx`: horizontal delta.
+    /// - `dy`: vertical delta.
+    /// - `lx`: local x.
+    /// - `ly`: local y.
+    /// - `w`: width.
+    /// - `h`: height.
+    /// Returns: Bool
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    fn handle_scroll(self, dx: Int, dy: Int, lx: Int, ly: Int, w: Int, h: Int): Bool {
+        var inner = inner_w(w);
+        var i = len(children) - 1;
+        while (i >= 0) {
+            var child = children[i];
+            var cw = child_w(child, inner);
+            var ch = child.height(cw);
+            var cx = pad + child_x(cw, inner);
+            if (lx >= cx && lx < cx + cw && ly >= pad && ly < pad + ch) {
+                if (child.handle_scroll(dx, dy, lx - cx, ly - pad, cw, ch)) {
+                    return true;
+                }
+            }
+            i = i - 1;
+        }
+        return false;
+    }
+
+    /// Clear keyboard focus on this widget and its children.
+    /// Parameters:
+    /// - `self`: widget.
+    /// Returns: nothing
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    fn clear_focus(self) {
+        var i = 0;
+        while (i < len(children)) {
+            children[i].clear_focus();
+            i = i + 1;
+        }
+    }
+
+    /// Append focusable descendants to `out`.
+    /// Parameters:
+    /// - `self`: widget.
+    /// - `out`: destination array.
+    /// Returns: nothing
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    fn append_focusables(self, out: Array[Widget]) {
+        var i = 0;
+        while (i < len(children)) {
+            children[i].append_focusables(out);
+            i = i + 1;
+        }
+    }
+
+    /// Give this widget keyboard focus.
+    /// Parameters:
+    /// - `self`: widget.
+    /// Returns: nothing
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    fn focus_enter(self) {
+    }
+
+    /// True when this widget or a child has focus.
+    /// Parameters:
+    /// - `self`: widget.
+    /// Returns: Bool
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    fn has_focus(self): Bool {
+        var i = 0;
+        while (i < len(children)) {
+            if (children[i].has_focus()) {
+                return true;
+            }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    /// Cursor shape under the pointer: `0` arrow, `1` hand, `2` ibeam.
+    /// Parameters:
+    /// - `self`: widget.
+    /// - `lx`: local x.
+    /// - `ly`: local y.
+    /// - `w`: width.
+    /// - `h`: height.
+    /// Returns: Int
+    /// Throws: none
+    /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+    fn hover_cursor(self, lx: Int, ly: Int, w: Int, h: Int): Int {
+        var inner = inner_w(w);
+        var i = len(children) - 1;
+        while (i >= 0) {
+            var child = children[i];
+            var cw = child_w(child, inner);
+            var ch = child.height(cw);
+            var cx = pad + child_x(cw, inner);
+            if (hit_test(lx - cx, ly - pad, cw, ch)) {
+                var c = child.hover_cursor(lx - cx, ly - pad, cw, ch);
+                if (c != 0) {
+                    return c;
+                }
+            }
+            i = i - 1;
         }
         return 0;
     }

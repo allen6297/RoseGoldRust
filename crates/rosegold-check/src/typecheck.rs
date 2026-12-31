@@ -2490,7 +2490,13 @@ impl<'a> TypeChecker<'a> {
             | "hide" | "poll" | "next_frame" | "alive" | "title" | "width" | "height"
             | "present" | "mouse_x" | "mouse_y" | "mouse_down" | "take_click"
             | "take_right_click" | "take_key" | "key_code" | "key_text" | "take_scroll"
-            | "scroll_dx" | "scroll_dy" | "clip_pop" => self.check_arity(label, 1, n, line, col),
+            | "scroll_dx" | "scroll_dy" | "clip_pop" | "supports" => {
+                self.check_arity(label, 1, n, line, col)
+            }
+            "use" => {
+                self.check_arity(label, 1, n, line, col);
+                self.require_try(true, name, line, col);
+            }
             "set_size" | "feed_click" | "feed_right_click" | "feed_key" | "feed_scroll"
             | "feed_mouse" => self.check_arity(label, 3, n, line, col),
             "set_title" | "clear" | "set_frame" | "feed_down" | "cursor" => {
@@ -5141,7 +5147,7 @@ fn host_return(module: &str, name: &str) -> String {
             "open" => "Int".into(),
             "title" | "backend" | "platform" | "key_text" | "clipboard_get" => "String".into(),
             "alive" | "poll" | "mouse_down" | "take_click" | "take_right_click" | "take_key"
-            | "take_scroll" => "Bool".into(),
+            | "take_scroll" | "supports" => "Bool".into(),
             "next_frame" => "Future[Bool]".into(),
             "width" | "height" | "count" | "mouse_x" | "mouse_y" | "key_code" | "scroll_dx"
             | "scroll_dy" | "text_width" | "font_height" | "image_width" | "image_height" => {
@@ -5153,9 +5159,8 @@ fn host_return(module: &str, name: &str) -> String {
             "backend" => "String".into(),
             "playing" => "Bool".into(),
             "volume" => "Float".into(),
-            "load" | "load_bytes" | "play" | "tone" | "duration_ms" | "sample_rate" | "channels" => {
-                "Int".into()
-            }
+            "load" | "load_bytes" | "play" | "tone" | "duration_ms" | "sample_rate"
+            | "channels" => "Int".into(),
             _ => "Void".into(),
         },
         "world" => match name {

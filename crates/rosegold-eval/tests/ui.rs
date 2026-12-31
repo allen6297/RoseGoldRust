@@ -135,3 +135,48 @@ fn main(): Int {
     assert!(hidden.ok && hidden.exit_code == 0, "{}", hidden.message);
     assert!(hidden.out.contains("none"), "{}", hidden.out);
 }
+
+#[test]
+fn supports_and_use_headless_backend() {
+    let _guard = env_lock();
+    let result = run_source(
+        r#"
+import ui;
+fn main(): Int {
+    checks.that(ui.supports("hidden"));
+    checks.that(ui.supports("widgets"));
+    try ui.use("headless");
+    checks.eq_string(ui.backend(), "none");
+    checks.that(!ui.supports("visible"));
+    var w = try ui.open_hidden("rg-use-none", 64, 48);
+    checks.that(w.alive());
+    w.close();
+    return 0;
+}
+"#,
+        "use_backend.rg",
+        &["use_backend.rg".to_string()],
+    );
+    assert!(result.ok && result.exit_code == 0, "{}", result.message);
+}
+
+#[test]
+fn use_unknown_backend_throws() {
+    let _guard = env_lock();
+    let result = run_source(
+        r#"
+import ui;
+fn main(): Int {
+    try ui.use("not-a-backend");
+    return 0;
+}
+"#,
+        "bad_backend.rg",
+        &["bad_backend.rg".to_string()],
+    );
+    assert!(
+        result.message.contains("unknown ui backend"),
+        "{}",
+        result.message
+    );
+}

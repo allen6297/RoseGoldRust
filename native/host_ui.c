@@ -15,6 +15,92 @@ static int32_t rg_ui_forced_headless(void) {
     return 1;
 }
 
+static char g_ui_backend_override[32];
+
+static int32_t rg_ui_streq_ci(const char *a, const char *b) {
+    if (a == NULL || b == NULL) {
+        return 0;
+    }
+    while (*a != '\0' && *b != '\0') {
+        char ca = *a;
+        char cb = *b;
+        if (ca >= 'A' && ca <= 'Z') {
+            ca = (char) (ca - 'A' + 'a');
+        }
+        if (cb >= 'A' && cb <= 'Z') {
+            cb = (char) (cb - 'A' + 'a');
+        }
+        if (ca != cb) {
+            return 0;
+        }
+        a++;
+        b++;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+static const char *rg_ui_normalize_backend(const char *name) {
+    if (name == NULL || name[0] == '\0') {
+        return "";
+    }
+    if (rg_ui_streq_ci(name, "headless") || rg_ui_streq_ci(name, "software") || rg_ui_streq_ci(name, "none")) {
+        return "none";
+    }
+    if (rg_ui_streq_ci(name, "appkit") || rg_ui_streq_ci(name, "macos") || rg_ui_streq_ci(name, "cocoa")) {
+        return "cocoa";
+    }
+    if (rg_ui_streq_ci(name, "windows") || rg_ui_streq_ci(name, "gdi") || rg_ui_streq_ci(name, "win32")) {
+        return "win32";
+    }
+    if (rg_ui_streq_ci(name, "x11")) {
+        return "x11";
+    }
+    if (rg_ui_streq_ci(name, "canvas") || rg_ui_streq_ci(name, "web")) {
+        return "canvas";
+    }
+    return name;
+}
+
+static const char *rg_ui_requested_backend(void) {
+    const char *env;
+    if (g_ui_backend_override[0] != '\0') {
+        return g_ui_backend_override;
+    }
+    env = getenv("RG_UI_BACKEND");
+    if (env != NULL && env[0] != '\0') {
+        return rg_ui_normalize_backend(env);
+    }
+#if defined(_WIN32)
+    return "win32";
+#elif defined(__APPLE__)
+    return "cocoa";
+#else
+    return "x11";
+#endif
+}
+
+static const char *rg_ui_platform_backend(void) {
+#if defined(_WIN32)
+    return "win32";
+#elif defined(__APPLE__)
+    return "cocoa";
+#else
+    return "x11";
+#endif
+}
+
+static int32_t rg_ui_backend_allows_native(void) {
+    const char *req;
+    if (rg_ui_forced_headless()) {
+        return 0;
+    }
+    req = rg_ui_requested_backend();
+    if (strcmp(req, "none") == 0 || strcmp(req, "canvas") == 0) {
+        return 0;
+    }
+    return strcmp(req, rg_ui_platform_backend()) == 0;
+}
+
 static uint32_t rg_ui_pack(int64_t color) {
     uint32_t r = (uint32_t) ((color >> 16) & 255);
     uint32_t g = (uint32_t) ((color >> 8) & 255);
@@ -819,7 +905,7 @@ static void rg_ui_create_hwnd(RGWin *win) {
     int32_t cw;
     int32_t ch;
     int32_t dpi;
-    if (win == NULL || win->hwnd != NULL || rg_ui_forced_headless()) {
+    if (win == NULL || win->hwnd != NULL || !rg_ui_backend_allows_native()) {
         return;
     }
     if (rg_ui_register() == 0) {
@@ -1131,7 +1217,7 @@ static void rg_ui_destroy_hwnd(RGWin *win) {
 }
 
 static void rg_ui_create_hwnd(RGWin *win) {
-    if (win == NULL || win->hwnd != NULL || rg_ui_forced_headless()) {
+    if (win == NULL || win->hwnd != NULL || !rg_ui_backend_allows_native()) {
         return;
     }
     win->hwnd = rg_cocoa_open(win->id, win->title != NULL ? win->title : "RoseGold", win->w, win->h,
@@ -1554,7 +1640,7 @@ static void rg_ui_create_hwnd(RGWin *win) {
     int32_t (*map)(RGDisplay, RGXWindow);
     int32_t (*flush)(RGDisplay);
     RGAtom atom;
-    if (win == NULL || win->hwnd != 0 || rg_ui_forced_headless()) {
+    if (win == NULL || win->hwnd != 0 || !rg_ui_backend_allows_native()) {
         return;
     }
     if (!rg_ui_x11_connect()) {
@@ -1847,6 +1933,112 @@ static void rg_ui_clipboard_set_os(const char *s) {
 
 #endif
 
+/* Native window backends implement this table. Software drawing stays shared. */
+typedef struct RgUiBackend {
+    const char *name;
+    int32_t (*available)(void);
+    int32_t (*supports)(const char *feature);
+    void (*create_hwnd)(RGWin *win);
+    void (*destroy_hwnd)(RGWin *win);
+    void (*present)(RGWin *win);
+    void (*pump)(void);
+} RgUiBackend;
+
+static int32_t rg_ui_software_supports(const char *feature) {
+    if (feature == NULL) {
+        return 0;
+    }
+    return strcmp(feature, "hidden") == 0 || strcmp(feature, "widgets") == 0
+            || strcmp(feature, "canvas") == 0 || strcmp(feature, "images") == 0
+            || strcmp(feature, "layout") == 0 || strcmp(feature, "clipboard") == 0;
+}
+
+static int32_t rg_ui_headless_available(void) {
+    return 0;
+}
+
+static int32_t rg_ui_headless_supports(const char *feature) {
+    return rg_ui_software_supports(feature);
+}
+
+static void rg_ui_headless_create(RGWin *win) {
+    (void) win;
+}
+
+static void rg_ui_headless_destroy(RGWin *win) {
+    if (win != NULL) {
+        win->hwnd = 0;
+    }
+}
+
+static void rg_ui_headless_present(RGWin *win) {
+    (void) win;
+}
+
+static void rg_ui_headless_pump(void) {
+}
+
+static int32_t rg_ui_native_available(void) {
+    if (!rg_ui_backend_allows_native()) {
+        return 0;
+    }
+#if defined(__APPLE__)
+    return rg_cocoa_available();
+#elif defined(_WIN32)
+    return 1;
+#else
+    {
+        const char *display_name = getenv("DISPLAY");
+        return display_name != NULL && display_name[0] != '\0';
+    }
+#endif
+}
+
+static int32_t rg_ui_native_supports(const char *feature) {
+    if (rg_ui_software_supports(feature)) {
+        return 1;
+    }
+    if (!rg_ui_native_available()) {
+        return 0;
+    }
+    return feature != NULL
+            && (strcmp(feature, "visible") == 0 || strcmp(feature, "windows") == 0
+                    || strcmp(feature, "cursor") == 0);
+}
+
+static RgUiBackend rg_ui_headless_backend = {
+    "none",
+    rg_ui_headless_available,
+    rg_ui_headless_supports,
+    rg_ui_headless_create,
+    rg_ui_headless_destroy,
+    rg_ui_headless_present,
+    rg_ui_headless_pump,
+};
+
+static RgUiBackend rg_ui_native_backend = {
+#if defined(_WIN32)
+    "win32",
+#elif defined(__APPLE__)
+    "cocoa",
+#else
+    "x11",
+#endif
+    rg_ui_native_available,
+    rg_ui_native_supports,
+    rg_ui_create_hwnd,
+    rg_ui_destroy_hwnd,
+    rg_ui_present,
+    rg_ui_pump,
+};
+
+static const RgUiBackend *rg_ui_active_backend(void) {
+    if (!rg_ui_backend_allows_native()) {
+        return &rg_ui_headless_backend;
+    }
+    return &rg_ui_native_backend;
+}
+
 #include "host_img.c"
 
 static int32_t g_ui_in_frame;
@@ -1897,24 +2089,46 @@ static void rg_ui_call(RGValue *dest, const char *name, RGValue *args, int32_t a
         name = "";
     }
     if (strcmp(name, "backend") == 0) {
-#if defined(_WIN32)
-        rg_set_string(dest, "win32");
-#elif defined(__APPLE__)
-        if (rg_ui_forced_headless() || !rg_cocoa_available()) {
-            rg_set_string(dest, "none");
+        const RgUiBackend *backend = rg_ui_active_backend();
+        if (backend->available()) {
+            rg_set_string(dest, backend->name);
         } else {
-            rg_set_string(dest, "cocoa");
+            rg_set_string(dest, "none");
         }
-#else
-        {
-            const char *display_name = getenv("DISPLAY");
-            if (rg_ui_forced_headless() || display_name == NULL || display_name[0] == '\0') {
-                rg_set_string(dest, "none");
-            } else {
-                rg_set_string(dest, "x11");
+        return;
+    }
+    if (strcmp(name, "supports") == 0) {
+        const char *feature = rg_ui_str(args, 0, argc);
+        rg_set_bool(dest, rg_ui_active_backend()->supports(feature));
+        return;
+    }
+    if (strcmp(name, "use") == 0) {
+        const char *want = rg_ui_normalize_backend(rg_ui_str(args, 0, argc));
+        RGValue err;
+        RGWin *alive;
+        memset(&err, 0, sizeof(err));
+        for (alive = g_wins; alive != NULL; alive = alive->next) {
+            if (alive->alive) {
+                rg_set_string(&err, "close windows before changing ui backend");
+                rg_throw(&err);
+                return;
             }
         }
-#endif
+        if (want[0] == '\0'
+                || !(strcmp(want, "none") == 0 || strcmp(want, "win32") == 0 || strcmp(want, "x11") == 0
+                        || strcmp(want, "cocoa") == 0 || strcmp(want, "canvas") == 0)) {
+            rg_set_string(&err, "unknown ui backend");
+            rg_throw(&err);
+            return;
+        }
+        if (strcmp(want, "none") != 0 && strcmp(want, rg_ui_platform_backend()) != 0) {
+            rg_set_string(&err, "ui backend is not available");
+            rg_throw(&err);
+            return;
+        }
+        memset(g_ui_backend_override, 0, sizeof(g_ui_backend_override));
+        strncpy(g_ui_backend_override, want, sizeof(g_ui_backend_override) - 1);
+        rg_set_void(dest);
         return;
     }
     if (strcmp(name, "platform") == 0) {
@@ -2023,9 +2237,14 @@ static void rg_ui_call(RGValue *dest, const char *name, RGValue *args, int32_t a
         g_wins = win;
         rg_ui_ensure_fb(win);
         if (win->mapped) {
-            rg_ui_create_hwnd(win);
-#if defined(__APPLE__)
-            if (win->hwnd == NULL) {
+            int32_t missing = 0;
+            rg_ui_active_backend()->create_hwnd(win);
+#if defined(_WIN32) || defined(__APPLE__)
+            missing = win->hwnd == NULL;
+#else
+            missing = win->hwnd == 0;
+#endif
+            if (missing) {
                 g_wins = win->next;
                 free(win->title);
                 free(win->fb);
@@ -2034,7 +2253,6 @@ static void rg_ui_call(RGValue *dest, const char *name, RGValue *args, int32_t a
                 rg_throw(&err);
                 return;
             }
-#endif
         }
         rg_set_int(dest, win->id);
         return;

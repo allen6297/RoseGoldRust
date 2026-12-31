@@ -2932,6 +2932,62 @@ fn backend(): String {
     return __ui.backend();
 }
 
+/// True when the active backend can do `feature`.
+/// Features: `hidden`, `visible`, `windows`, `widgets`, `canvas`, `images`, `layout`, `clipboard`, `cursor`, `web`.
+/// Parameters:
+/// - `feature`: capability name.
+/// Returns: Bool
+/// Throws: none
+/// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+fn supports(feature: String): Bool {
+    return __ui.supports(feature);
+}
+
+/// Select a backend by name. Call before opening windows.
+/// Names: `win32`, `x11`, `cocoa`, `none` (`headless`), and later optional backends.
+/// CLI `--ui name` and `RG_UI_BACKEND` set the same choice. `ui.use` wins over both.
+/// Parameters:
+/// - `name`: backend name.
+/// Returns: nothing
+/// Throws: `unknown ui backend`, `ui backend … is not available`, or `close windows before changing ui backend`
+/// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+fn use_backend(name: String) throws {
+    try __ui.use(name);
+}
+
+/// Alias for `use_backend`.
+/// Parameters:
+/// - `name`: backend name.
+/// Returns: nothing
+/// Throws: same as `use_backend`
+/// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+fn use(name: String) throws {
+    try use_backend(name);
+}
+
+/// Backend names this host can select.
+/// Returns: `Array[String]`
+/// Throws: none
+/// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+fn backends(): Array[String] {
+    var out: Array[String] = [];
+    out.push("none");
+    var p = platform();
+    if (p == "windows") {
+        out.push("win32");
+    }
+    if (p == "linux") {
+        out.push("x11");
+    }
+    if (p == "macos") {
+        out.push("cocoa");
+    }
+    if (p == "web") {
+        out.push("canvas");
+    }
+    return out;
+}
+
 /// Host platform name.
 /// Returns: String
 /// Throws: none
@@ -2953,4 +3009,32 @@ fn kind(): String {
         return "web";
     }
     return "desktop";
+}
+
+/// Vertical stack with spacing. Same as `VStack`.
+/// Parameters:
+/// - `spacing`: gap between children.
+/// Returns: VStack
+/// Throws: none
+/// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+fn column(spacing: Int): VStack {
+    return VStack { spacing: spacing };
+}
+
+/// Horizontal stack with spacing. Same as `HStack`.
+/// Parameters:
+/// - `spacing`: gap between children.
+/// Returns: HStack
+/// Throws: none
+/// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+fn row(spacing: Int): HStack {
+    return HStack { spacing: spacing };
+}
+
+/// Overlay stack. Children share the same box.
+/// Returns: Stack
+/// Throws: none
+/// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
+fn stack(): Stack {
+    return Stack {};
 }
