@@ -14,7 +14,7 @@ use std::sync::Mutex;
 mod cocoa;
 #[cfg(all(feature = "ui-gpui", not(target_arch = "wasm32")))]
 #[path = "gpui_backend.rs"]
-mod gpui_backend;
+pub(super) mod gpui_backend;
 #[cfg(windows)]
 #[path = "win32.rs"]
 mod win32;

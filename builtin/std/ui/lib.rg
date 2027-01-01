@@ -2517,7 +2517,7 @@ class Window {
                     dismiss_menus();
                 }
             }
-            if (web_panel(id)) {
+            if (panel_ui(id)) {
                 __ui.dom_begin(id);
             }
             __ui.clear(id, theme.window_bg.value());
@@ -2545,7 +2545,7 @@ class Window {
                 cur = menus[len(menus) - 1].hover_cursor(mx, my);
             }
             __ui.cursor(id, cur);
-            if (web_panel(id)) {
+            if (panel_ui(id)) {
                 __ui.dom_end(id);
             }
             __ui.present(id);
@@ -2637,7 +2637,7 @@ class Window {
                 root.handle_scroll(__ui.scroll_dx(id), __ui.scroll_dy(id), mx, my, width, rh);
             }
         }
-        if (web_panel(id)) {
+        if (panel_ui(id)) {
             __ui.dom_begin(id);
         }
         __ui.clear(id, theme.window_bg.value());
@@ -2669,7 +2669,7 @@ class Window {
             cur = root.hover_cursor(mx, my, width, rh);
         }
         __ui.cursor(id, cur);
-        if (web_panel(id)) {
+        if (panel_ui(id)) {
             __ui.dom_end(id);
         }
         __ui.present(id);
@@ -2950,6 +2950,17 @@ fn pointer_over(win_id: Int, x: Int, y: Int, w: Int, h: Int): Bool {
 /// Throws: none
 fn web_panel(win_id: Int): Bool {
     return __ui.backend() == "web" && __ui.mapped(win_id);
+}
+
+/// True when this window is drawn by the web panel or the GPUI widget host.
+fn panel_ui(win_id: Int): Bool {
+    var backend = __ui.backend();
+    return (backend == "web" || backend == "gpui") && __ui.mapped(win_id);
+}
+
+/// True when this window is drawn by the GPUI widget host.
+fn gpui_panel(win_id: Int): Bool {
+    return __ui.backend() == "gpui" && __ui.mapped(win_id);
 }
 
 /// Hit testing with 2px slop so borders keep hover.

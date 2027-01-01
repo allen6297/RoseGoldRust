@@ -185,6 +185,12 @@ impl Interp {
                 {
                     crate::wasm_host::ui_dom_begin(id);
                 }
+                #[cfg(all(feature = "ui-gpui", not(target_arch = "wasm32")))]
+                {
+                    if native::backend_name() == "gpui" {
+                        native::gpui_backend::scene_begin(id, 0x00f4f6f8);
+                    }
+                }
                 let _ = id;
                 Ok(Value::Void)
             }
@@ -201,6 +207,12 @@ impl Interp {
                 #[cfg(target_arch = "wasm32")]
                 {
                     crate::wasm_host::ui_dom_widget(id, &kind, x, y, w, h, &text, value);
+                }
+                #[cfg(all(feature = "ui-gpui", not(target_arch = "wasm32")))]
+                {
+                    if native::backend_name() == "gpui" {
+                        native::gpui_backend::scene_widget(id, &kind, x, y, w, h, &text, value);
+                    }
                 }
                 let _ = (id, kind, x, y, w, h, text, value);
                 Ok(Value::Void)
@@ -305,6 +317,12 @@ impl Interp {
                 if let Some(win) = self.ui.alive_mut(id) {
                     fb_clear(win, color);
                 }
+                #[cfg(all(feature = "ui-gpui", not(target_arch = "wasm32")))]
+                {
+                    if native::gpui_backend::recording(id) {
+                        native::gpui_backend::scene_begin(id, color as u32);
+                    }
+                }
                 Ok(Value::Void)
             }
             "fill" => {
@@ -317,6 +335,12 @@ impl Interp {
                 let color = self.ui_int(name, args, 5, line, col)?;
                 if let Some(win) = self.ui.alive_mut(id) {
                     fb_fill(win, x, y, w, h, color);
+                }
+                #[cfg(all(feature = "ui-gpui", not(target_arch = "wasm32")))]
+                {
+                    if native::gpui_backend::recording(id) {
+                        native::gpui_backend::scene_fill(id, x, y, w, h, color as u32, 0);
+                    }
                 }
                 Ok(Value::Void)
             }
@@ -331,6 +355,12 @@ impl Interp {
                 if let Some(win) = self.ui.alive_mut(id) {
                     fb_line(win, x0, y0, x1, y1, color);
                 }
+                #[cfg(all(feature = "ui-gpui", not(target_arch = "wasm32")))]
+                {
+                    if native::gpui_backend::recording(id) {
+                        native::gpui_backend::scene_line(id, x0, y0, x1, y1, color as u32);
+                    }
+                }
                 Ok(Value::Void)
             }
             "stroke_rect" => {
@@ -343,6 +373,12 @@ impl Interp {
                 let color = self.ui_int(name, args, 5, line, col)?;
                 if let Some(win) = self.ui.alive_mut(id) {
                     fb_stroke_rect(win, x, y, w, h, color);
+                }
+                #[cfg(all(feature = "ui-gpui", not(target_arch = "wasm32")))]
+                {
+                    if native::gpui_backend::recording(id) {
+                        native::gpui_backend::scene_stroke(id, x, y, w, h, color as u32);
+                    }
                 }
                 Ok(Value::Void)
             }
@@ -435,6 +471,12 @@ impl Interp {
                 let color = self.ui_int(name, args, 4, line, col)?;
                 if let Some(win) = self.ui.alive_mut(id) {
                     fb_text(win, x, y, &s, color);
+                }
+                #[cfg(all(feature = "ui-gpui", not(target_arch = "wasm32")))]
+                {
+                    if native::gpui_backend::recording(id) {
+                        native::gpui_backend::scene_text(id, x, y, &s, color as u32);
+                    }
                 }
                 Ok(Value::Void)
             }
