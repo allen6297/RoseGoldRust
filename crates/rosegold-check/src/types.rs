@@ -173,6 +173,7 @@ pub fn is_host_module(name: &str) -> bool {
             | "__log"
             | "__http"
             | "__ui"
+            | "__view"
             | "__audio"
             | "hooks"
             | "events"

@@ -1514,20 +1514,15 @@ impl<'a> Compiler<'a> {
             _ => false,
         };
         let mut use_ufcs = ufcs.is_some() && !builtin_method && !type_method;
-        if use_ufcs && recv.kind == ExprKind::Var {
+        if use_ufcs && recv.kind == ExprKind::Var && recv_ty.is_none() {
             use_ufcs = !self.is_type_method_name(&e.text);
         }
         if use_ufcs {
             let ufcs = ufcs.unwrap();
             let provided: Vec<Expr> = e.kids.iter().skip(1).cloned().collect();
             let recv_reg = self.compile_expr(recv)?;
-            let packed = self.compile_call_args(
-                Some(&ufcs),
-                &provided,
-                true,
-                Some(recv_reg),
-                None,
-            )?;
+            let packed =
+                self.compile_call_args(Some(&ufcs), &provided, true, Some(recv_reg), None)?;
             let base = self.pack(&packed, line, col);
             let dest = self.alloc_temp();
             let idx = self.emit(
@@ -1550,11 +1545,9 @@ impl<'a> Compiler<'a> {
                 .and_then(|ty| self.checker.lookup_method(ty, &e.text).1)
         });
         let recv_reg = self.compile_expr(recv)?;
-        let method_self = recv_ty.clone().or_else(|| {
-            method
-                .as_ref()
-                .and_then(|func| self.method_owner(func))
-        });
+        let method_self = recv_ty
+            .clone()
+            .or_else(|| method.as_ref().and_then(|func| self.method_owner(func)));
         let packed = self.compile_call_args(
             method.as_deref(),
             &provided,
@@ -2014,7 +2007,9 @@ impl<'a> Compiler<'a> {
             } else {
                 lit.export_mods.get(&e.text).cloned()
             };
-            return Ok(Some(hit.unwrap_or_else(|| missing_export_key(&parent, &e.text))));
+            return Ok(Some(
+                hit.unwrap_or_else(|| missing_export_key(&parent, &e.text)),
+            ));
         }
         Ok(None)
     }
@@ -2037,6 +2032,14 @@ impl<'a> Compiler<'a> {
         }
         if recv.kind == ExprKind::StructLit {
             return Some(recv.text.clone());
+        }
+        if recv.kind == ExprKind::MethodCall {
+            return self.method_return_hint(recv);
+        }
+        if recv.kind == ExprKind::Call && !recv.text.is_empty() {
+            if let Some(func) = self.checker.find_local_fn(&recv.text) {
+                return Some(type_head(&func.return_type));
+            }
         }
         if recv.kind == ExprKind::Var {
             if recv.text == "self" {
@@ -2096,7 +2099,27 @@ impl<'a> Compiler<'a> {
                 }
             });
         }
-        None
+        self.recv_type_hint(expr)
+    }
+
+    fn method_return_hint(&self, recv: &Expr) -> Option<String> {
+        let target = recv.kids.first()?;
+        if target.kind == ExprKind::Var {
+            if let Some(bound) = self.checker.find_module_bind(&target.text) {
+                if let Some(func) = self.module_fn(&bound, &recv.text) {
+                    return Some(type_head(&func.return_type));
+                }
+            }
+        }
+        let recv_ty = self.recv_type_hint(target)?;
+        if let Some((_, func)) = {
+            let found = self.checker.lookup_method(&recv_ty, &recv.text);
+            found.1.map(|func| (found.0, func))
+        } {
+            return Some(type_head(&func.return_type));
+        }
+        let ufcs = self.checker.find_ufcs(&recv.text, &recv_ty)?;
+        Some(type_head(&ufcs.return_type))
     }
 
     fn self_type(&self) -> Option<String> {

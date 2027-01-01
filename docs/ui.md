@@ -2,6 +2,8 @@
 
 `std.ui` is the shared desktop UI crate. Programs keep using the same widgets, windows, and callbacks on every host. A backend layer under that API opens native windows. The default backend is Win32 on Windows, X11 on Linux, AppKit (`cocoa`) on macOS, and `web` in the browser. Hidden windows always use the software framebuffer.
 
+`std.view` is the declarative layer on top of these widgets. See `docs/ui-framework.md`. Phase 1 is `examples/view_counter.rg`.
+
 The existing `std.ui` surface stays in place: `open`, `open_hidden`, `Window`, `Label`, `Button`, `TextField`, `Checkbox`, `Slider`, `Canvas`, `ImageView`, `VStack`, `HStack`, `ScrollView`, `LazyColumn`, signals, and the test helpers (`click_at`, `key_at`, and the rest).
 
 ## Backend selection

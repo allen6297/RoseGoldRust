@@ -518,7 +518,7 @@ fn examples_with_main_exit_zero() {
         ran += 1;
         // These call `Window.run` and block until the window closes.
         // The automated suite does not sit on that loop.
-        if text.contains(".run()") {
+        if text.contains(".run()") || text.contains("view.run(") {
             continue;
         }
         // FFI examples need the compiled native libraries from the ffi tests.
