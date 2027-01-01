@@ -5426,7 +5426,7 @@ class Slider impl Widget {
             var span = max_v - min_v;
             var pct = 0;
             if (span > 0) {
-                pct = ((value - min_v) * 100) / span;
+                pct = (value - min_v) * 100 / span;
             }
             __ui.dom_widget(win_id, "slider", x, y, w, h, "", pct);
             return;
