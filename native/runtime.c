@@ -134,6 +134,8 @@ typedef struct RGSignal {
     int64_t object_id;
 } RGSignal;
 
+static RGValue g_view_redraw;
+
 typedef struct RGTypeSigReg {
     const char *type;
     const char *name;
@@ -5479,6 +5481,47 @@ static void rg_path_call(RGValue *dest, const char *name, RGValue *args, int32_t
 #undef strdup
 #include "host_http.c"
 
+static void rg_view_call(RGValue *dest, const char *name, RGValue *args, int32_t argc) {
+    if (name == NULL) {
+        name = "";
+    }
+    if (strcmp(name, "call_body") == 0 && argc == 1 && args != NULL) {
+        rg_call_method(dest, args, 1, "body");
+        return;
+    }
+    if ((strcmp(name, "write_int") == 0 || strcmp(name, "write_string") == 0 || strcmp(name, "write_bool") == 0)
+            && argc == 3 && args != NULL && args[1].kind == RG_STRING && args[1].p != NULL) {
+        rg_field_set(&args[0], args[1].p, &args[2]);
+        rg_set_void(dest);
+        return;
+    }
+    if (strcmp(name, "watch") == 0 && argc == 1 && args != NULL) {
+        RGStruct *s = rg_as_struct(&args[0]);
+        RGSignal *sig;
+        if (s == NULL) {
+            rg_fail("observable state must be a class");
+            return;
+        }
+        sig = rg_struct_signal(s, "changed");
+        if (sig == NULL) {
+            rg_fail("observable state has no signal 'changed'");
+            return;
+        }
+        if (g_view_redraw.kind == RG_FN) {
+            rg_signal_listen_add(sig, &g_view_redraw, 0);
+        }
+        rg_set_void(dest);
+        return;
+    }
+    if (strcmp(name, "set_redraw") == 0 && argc == 1 && args != NULL) {
+        rg_drop(&g_view_redraw);
+        rg_copy(&g_view_redraw, &args[0]);
+        rg_set_void(dest);
+        return;
+    }
+    rg_fail("unknown function __view");
+}
+
 void rg_host_call(RGValue *dest, const char *module, const char *name, RGValue *args, int32_t argc) {
     if (dest == NULL) {
         return;
@@ -5542,11 +5585,7 @@ void rg_host_call(RGValue *dest, const char *module, const char *name, RGValue *
         return;
     }
     if (strcmp(module, "__view") == 0) {
-        if (strcmp(name, "call_body") != 0 || argc != 1 || args == NULL) {
-            rg_fail("unknown function __view");
-            return;
-        }
-        rg_call_method(dest, args, 1, "body");
+        rg_view_call(dest, name, args, argc);
         return;
     }
     if (strcmp(module, "__audio") == 0) {

@@ -1,8 +1,8 @@
 # Declarative UI framework
 
-This document is the design for `std.view`, and Phase 1 of that design is implemented. The goal is a SwiftUI-style layer on top of the unified `std.ui` backends: Win32, AppKit, X11, web, and optional GPUI. The same view tree will later target the iOS UIKit and Android View backends from Unified UI step 5.
+This document is the design for `std.view`. Phase 1 and Phase 2 are implemented. The goal is a SwiftUI-style layer on top of the unified `std.ui` backends: Win32, AppKit, X11, web, and optional GPUI. The same view tree will later target the iOS UIKit and Android View backends from Unified UI step 5.
 
-Phase 1 ships `Node`, `Text`, `view.vstack`, `view.hstack`, `view.zstack`, `view.button`, `view.spacer`, the modifiers `padding`, `font`, `foreground`, `background`, and `frame`, and `view.run`. A view is a struct with `body(self): Node`. Fields on that struct are the state. A button action assigns those fields. `view.run` calls `body` again and rebuilds the `std.ui` widgets when the tree shape or text changes. `import ui` already defines `Button`, `VStack`, `HStack`, and `Spacer`, so Phase 1 builds those nodes with module functions. `Text { text: "Hi" }` is a class literal. No new language syntax was required.
+Phase 1 ships `Node`, `Text`, `view.vstack`, `view.hstack`, `view.zstack`, `view.button`, `view.spacer`, the modifiers `padding`, `font`, `foreground`, `background`, and `frame`, and `view.run`. Phase 2 adds `view.text_field`, `view.toggle`, `view.slider`, `Image`, `List`, `ForEach`, `BindingString`, `BindingBool`, `BindingInt`, `view.bind_text`, `view.bind_toggle`, `view.bind_slider`, `view.set_int`, `view.set_string`, `view.set_bool`, and `view.observe`. A view is a struct with `body(self): Node`. Fields on that struct are the state. A button action assigns those fields. `view.run` calls `body` again. When the tree shape matches, it patches the existing `std.ui` widgets in place. When the shape changes, it rebuilds them. `import ui` already defines `Button`, `VStack`, `HStack`, `Spacer`, `TextField`, `Toggle`, and `Slider`, so those views are built with module functions. `Text { text: "Hi" }`, `Image { kind: "image", path: "dot.png" }`, `List {}`, and `ForEach { kind: "foreach", items: items, row: ... }` are class literals. No new language syntax was required.
 
 Existing `std.ui` programs stay valid. `std.view` builds those widgets. It does not replace `ui.open`, `Window`, `Label`, `Button`, or the current signals.
 
@@ -143,6 +143,8 @@ fn main(): Int {
 | `Toggle` | On or off | `Toggle`, `changed` |
 | `Slider` | Numeric range | `Slider`, `changed` |
 | `Image` | Image from a path | `ImageView` |
+
+The shipped spellings are `view.text_field`, `view.toggle`, `view.slider`, and `Image { kind: "image", path: "..." }`. The class-literal names `TextField`, `Toggle`, and `Slider` stay reserved by `std.ui`.
 
 ```rg
 from view import Node;
@@ -659,7 +661,7 @@ fn main(): Int {
 5. **Language sugar.** Add trailing closures, then `@State` / `@Binding` / `$name`, then result-builder blocks. Each step keeps the method-and-`add` spelling working.
 6. **Native mobile views.** Implement the host trait with UIKit and Android Views. The view source stays the same. Until that lands, mobile keeps the current hidden-window behavior.
 
-Phase 1 is in `builtin/std/view/lib.rg`. The counter in `examples/view_counter.rg` is the runnable form:
+Phase 1 and Phase 2 are in `builtin/std/view/lib.rg`. The counter in `examples/view_counter.rg` is the Phase 1 runnable form. The settings form in `examples/view_settings.rg` is the Phase 2 runnable form: text field, toggle, slider, image, list, `ForEach`, bindings, and an observable model. Navigation stays in Phase 3.
 
 ```rg
 import ui;

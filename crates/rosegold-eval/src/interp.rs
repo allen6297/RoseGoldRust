@@ -619,6 +619,8 @@ pub struct Interp {
     /// Pairs already assumed equal so a cycle does not loop.
     eq_seen: HashSet<(usize, usize)>,
     eq_depth: u32,
+    /// Redraw callback registered by `std.view` for observable models.
+    view_redraw: Option<Value>,
 }
 
 pub fn run_source(source: &str, path: &str, argv: &[String]) -> Outcome {
@@ -1907,6 +1909,7 @@ impl Interp {
             clone_depth: 0,
             eq_seen: HashSet::new(),
             eq_depth: 0,
+            view_redraw: None,
         }
     }
 
@@ -3494,6 +3497,54 @@ impl Interp {
         }
     }
 
+    fn call_view(
+        &mut self,
+        name: &str,
+        args: &[Value],
+        line: u32,
+        col: u32,
+    ) -> Result<Value, Halt> {
+        match name {
+            "call_body" if args.len() == 1 => {
+                self.call_method(args[0].clone(), "body", Vec::new(), line, col)
+            }
+            "set_redraw" if args.len() == 1 => {
+                self.view_redraw = Some(args[0].clone());
+                Ok(Value::Void)
+            }
+            "write_int" | "write_string" | "write_bool" if args.len() == 3 => {
+                let Value::String(field) = &args[1] else {
+                    return Err(self.runtime("view field name must be a string", line, col));
+                };
+                let Value::Struct(rec) = &args[0] else {
+                    return Err(self.runtime("view state must be a struct or class", line, col));
+                };
+                if !rec.borrow().fields.contains_key(field) {
+                    return Err(self.runtime(&format!("no field '{field}'"), line, col));
+                }
+                rec.borrow_mut()
+                    .fields
+                    .insert(field.clone(), args[2].clone());
+                Ok(Value::Void)
+            }
+            "watch" if args.len() == 1 => {
+                let Some(redraw) = self.view_redraw.clone() else {
+                    return Ok(Value::Void);
+                };
+                let Value::Struct(rec) = &args[0] else {
+                    return Err(self.runtime("observable state must be a class", line, col));
+                };
+                let signal = Value::SignalRef {
+                    name: "changed".to_string(),
+                    owner: Some(rec.clone()),
+                };
+                self.dispatch_signal(signal, "connect", vec![redraw], line, col)?;
+                Ok(Value::Void)
+            }
+            _ => Err(self.runtime("unknown view host call", line, col)),
+        }
+    }
+
     fn call_method(
         &mut self,
         obj: Value,
@@ -4685,10 +4736,7 @@ impl Interp {
             return self.call_ui(name, &args, line, col);
         }
         if module == "__view" {
-            if name != "call_body" || args.len() != 1 {
-                return Err(self.runtime("unknown view host call", line, col));
-            }
-            return self.call_method(args[0].clone(), "body", Vec::new(), line, col);
+            return self.call_view(name, &args, line, col);
         }
         if module == "__audio" {
             return self.call_audio(name, &args, line, col);
