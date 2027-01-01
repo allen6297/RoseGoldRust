@@ -6,11 +6,11 @@ from view import BindingBool;
 from view import BindingInt;
 
 class SettingsModel {
-    signal changed();
     var name: String = "Ada";
     var notify: Bool = true;
     var volume: Int = 40;
     var items: Array[String] = ["Inbox", "Drafts"];
+    signal changed();
 
     fn set_name(self, value: String) {
         name = value;
@@ -48,32 +48,23 @@ struct SettingsView {
             p = p + 1;
         }
         form.add(view.image_pixels(16, 16, pixels).frame(16, 16));
-        form.add(view.bind_text(view.text_field(model.name, "Name"), BindingString {
-            get: fn (): String {
-                return model.name;
-            },
-            set: fn (value: String) {
-                model.set_name(value);
-            }
-        }));
+        form.add(view.bind_text(view.text_field(model.name, "Name"), BindingString { get: fn (): String {
+            return model.name;
+        }, set: fn (value: String) {
+            model.set_name(value);
+        } }));
         form.add(view.bind_toggle(view.toggle(model.notify, "Notify", fn () {
-        }), BindingBool {
-            get: fn (): Bool {
-                return model.notify;
-            },
-            set: fn (value: Bool) {
-                model.set_notify(value);
-            }
-        }));
+        }), BindingBool { get: fn (): Bool {
+            return model.notify;
+        }, set: fn (value: Bool) {
+            model.set_notify(value);
+        } }));
         form.add(view.bind_slider(view.slider(model.volume, 0, 100, fn (value: Int) {
-        }), BindingInt {
-            get: fn (): Int {
-                return model.volume;
-            },
-            set: fn (value: Int) {
-                model.set_volume(value);
-            }
-        }));
+        }), BindingInt { get: fn (): Int {
+            return model.volume;
+        }, set: fn (value: Int) {
+            model.set_volume(value);
+        } }));
         form.add(Text { text: f"Volume {model.volume}" });
         var rows = view.list().frame(180, 72);
         rows.add(view.foreach(model.items, fn (item: String): Node {

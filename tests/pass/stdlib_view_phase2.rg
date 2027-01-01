@@ -58,8 +58,12 @@ fn main(): Int {
     checks.that(model.volume == 55);
     checks.that(tree.children[0].text == "Volume 55");
     var y = 8;
-    while (y < 220 && len(model.items) == 1) {
-        win.click_at(36, y);
+    while (y < 400 && len(model.items) == 1) {
+        var x = 16;
+        while (x < 200 && len(model.items) == 1) {
+            win.click_at(x, y);
+            x = x + 24;
+        }
         y = y + 4;
     }
     checks.that(len(model.items) == 2);
