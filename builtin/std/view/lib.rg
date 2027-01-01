@@ -504,10 +504,10 @@ fn refresh[T](win: Window, root: T, previous: Node, ready: Bool): Node {
 /// Open a window and keep redrawing while it stays open.
 /// Headless and web hosts mount once and return.
 fn run[T](title: String, root: T) throws {
-    var win = try ui.open_hidden(title, 320, 220);
+    var win = try ui.open_hidden(title, 360, 420);
     if (ui.supports("visible")) {
         win.close();
-        win = try ui.open(title, 320, 220);
+        win = try ui.open(title, 360, 420);
     }
     var tree = Node {};
     tree = refresh(win, root, tree, false);
@@ -523,7 +523,7 @@ fn run[T](title: String, root: T) throws {
 
 /// Mount `root` in a hidden window. Used by tests and headless examples.
 fn mount_hidden[T](title: String, root: T) throws: Window {
-    var win = try ui.open_hidden(title, 320, 220);
+    var win = try ui.open_hidden(title, 360, 420);
     var tree = Node {};
     refresh(win, root, tree, false);
     return win;
