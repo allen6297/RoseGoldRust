@@ -451,6 +451,9 @@ fn mobile_new_scaffolds_ios_and_android_hosts() {
     assert!(root.join("android/app/src/main/assets/rg/main.rg").is_file());
     let jni = fs::read_to_string(root.join("android/app/src/main/cpp/rosegold_jni.c")).unwrap();
     assert!(jni.contains("Java_com_rosegold_sampleapp_MainActivity_nativeRun"), "{jni}");
+    let cmake = fs::read_to_string(root.join("android/app/src/main/cpp/CMakeLists.txt")).unwrap();
+    assert!(cmake.contains("target_link_libraries(rosegold_jni rosegold"), "{cmake}");
+    assert!(!cmake.contains("IMPORTED_LOCATION"), "{cmake}");
     let (code, _, stderr) = rg(&dir, &["mobile", "new", "SampleApp"]);
     assert_ne!(code, 0, "{stderr}");
     let _ = fs::remove_dir_all(&dir);

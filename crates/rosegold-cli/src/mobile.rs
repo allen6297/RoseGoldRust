@@ -899,13 +899,11 @@ class MainActivity : Activity() {
 const ANDROID_CMAKE: &str = r#"cmake_minimum_required(VERSION 3.22)
 project(rosegold_jni C)
 
-add_library(rosegold SHARED IMPORTED)
-set_target_properties(rosegold PROPERTIES
-    IMPORTED_LOCATION ${CMAKE_SOURCE_DIR}/../jniLibs/${ANDROID_ABI}/librosegold.so)
-
 add_library(rosegold_jni SHARED rosegold_jni.c)
 target_include_directories(rosegold_jni PRIVATE ${CMAKE_SOURCE_DIR})
 find_library(log-lib log)
+# Link by soname. A full IMPORTED path is recorded in DT_NEEDED and fails on device.
+target_link_options(rosegold_jni PRIVATE "-L${CMAKE_SOURCE_DIR}/../jniLibs/${ANDROID_ABI}")
 target_link_libraries(rosegold_jni rosegold ${log-lib})
 "#;
 

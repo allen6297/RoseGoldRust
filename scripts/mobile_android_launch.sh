@@ -28,7 +28,11 @@ if [[ -z "$OUT" ]]; then
 fi
 
 echo "$OUT"
-echo "$OUT" | grep -q "hello from RoseGold"
+if ! echo "$OUT" | grep -q "hello from RoseGold"; then
+  echo "sample output did not contain the expected line" >&2
+  adb logcat -d -t 200 || true
+  exit 1
+fi
 SHOT="${RG_MOBILE_SHOT:-$WORK/android-sample.png}"
 adb exec-out screencap -p > "$SHOT"
 test -s "$SHOT"
