@@ -192,6 +192,11 @@ fn examples_run_on_vm_with_interpreter_parity() {
         if ffi {
             prepare_ffi_example();
         }
+        let text = fs::read_to_string(&path).unwrap_or_default();
+        // `view.run` stays open on a desktop, same as `Window.run`.
+        if text.contains("view.run(") || text.contains(".run()") {
+            continue;
+        }
         assert_file_parity(&path, false);
         if ffi {
             let shown = path.display().to_string();
