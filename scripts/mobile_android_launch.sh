@@ -7,10 +7,26 @@ test -f "$APK"
 
 adb wait-for-device
 adb shell input keyevent 82 >/dev/null 2>&1 || true
+adb logcat -c || true
 adb install -r "$APK"
 adb shell am start -W -n com.rosegold.sampleapp/.MainActivity
-sleep 4
-OUT="$(adb shell run-as com.rosegold.sampleapp cat files/rosegold-output.txt | tr -d '\r')"
+
+OUT=""
+for _ in $(seq 1 30); do
+  if OUT="$(adb shell run-as com.rosegold.sampleapp cat files/rosegold-output.txt 2>/dev/null | tr -d '\r')" \
+    && [[ -n "$OUT" ]]; then
+    break
+  fi
+  sleep 1
+done
+
+if [[ -z "$OUT" ]]; then
+  echo "sample app did not write rosegold-output.txt" >&2
+  adb shell run-as com.rosegold.sampleapp ls -l files || true
+  adb logcat -d -t 200 || true
+  exit 1
+fi
+
 echo "$OUT"
 echo "$OUT" | grep -q "hello from RoseGold"
 SHOT="${RG_MOBILE_SHOT:-$WORK/android-sample.png}"

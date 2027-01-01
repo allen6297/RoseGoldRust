@@ -848,9 +848,22 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this)
         scroll.addView(text)
         setContentView(scroll)
-        val output = runRoseGold()
+        val output = try {
+            ensureRuntime()
+            runRoseGold()
+        } catch (err: Throwable) {
+            err.stackTraceToString()
+        }
         text.text = output
         File(filesDir, "rosegold-output.txt").writeText(output)
+    }
+
+    private fun ensureRuntime() {
+        if (!runtimeLoaded) {
+            System.loadLibrary("rosegold")
+            System.loadLibrary("rosegold_jni")
+            runtimeLoaded = true
+        }
     }
 
     private fun runRoseGold(): String {
@@ -877,9 +890,8 @@ class MainActivity : Activity() {
     private external fun nativeRun(source: String, filename: String): String
 
     companion object {
-        init {
-            System.loadLibrary("rosegold_jni")
-        }
+        @JvmStatic
+        private var runtimeLoaded = false
     }
 }
 "#;
