@@ -159,6 +159,9 @@ class VStack impl Widget {
     /// Throws: none
     /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
     fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
+        if (gpui_panel(win_id)) {
+            __ui.dom_widget(win_id, "column", x, y, w, height(w), "8", pad);
+        }
         /// `VStack` field `inner`.
         /// Platform: same as this crate.
         var inner = inner_w(w);
@@ -181,6 +184,9 @@ class VStack impl Widget {
             child.paint(win_id, x + pad + child_x(cw, inner), cy, cw);
             cy = cy + child.height(cw);
             i = i + 1;
+        }
+        if (gpui_panel(win_id)) {
+            __ui.dom_widget(win_id, "end", x, y, w, height(w), "", 0);
         }
     }
 
@@ -740,10 +746,16 @@ class HStack impl Widget {
     /// Throws: none
     /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
     fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
+        if (gpui_panel(win_id)) {
+            __ui.dom_widget(win_id, "row", x, y, w, height(w), "8", pad);
+        }
         /// `HStack` field `n`.
         /// Platform: same as this crate.
         var n = len(children);
         if (n == 0) {
+            if (gpui_panel(win_id)) {
+                __ui.dom_widget(win_id, "end", x, y, w, height(w), "", 0);
+            }
             return;
         }
         /// `HStack` field `widths`.
@@ -780,6 +792,9 @@ class HStack impl Widget {
             children[i].paint(win_id, cx, y + pad + oy, cw);
             cx = cx + cw + spacing;
             i = i + 1;
+        }
+        if (gpui_panel(win_id)) {
+            __ui.dom_widget(win_id, "end", x, y, w, height(w), "", 0);
         }
     }
 
@@ -1241,6 +1256,9 @@ class Stack impl Widget {
     /// Throws: none
     /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
     fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
+        if (gpui_panel(win_id)) {
+            __ui.dom_widget(win_id, "stack", x, y, w, height(w), "0", pad);
+        }
         var inner = inner_w(w);
         var i = 0;
         while (i < len(children)) {
@@ -1248,6 +1266,9 @@ class Stack impl Widget {
             var cw = child_w(child, inner);
             child.paint(win_id, x + pad + child_x(cw, inner), y + pad, cw);
             i = i + 1;
+        }
+        if (gpui_panel(win_id)) {
+            __ui.dom_widget(win_id, "end", x, y, w, height(w), "", 0);
         }
     }
 
@@ -1963,7 +1984,7 @@ class Label impl Widget {
         /// `Label` field `i`.
         /// Platform: same as this crate.
         var i = 0;
-        if (web_panel(win_id)) {
+        if (panel_ui(win_id)) {
             __ui.dom_widget(win_id, "label", x, y, w, height(w), text, color.value());
             return;
         }
@@ -2255,7 +2276,7 @@ class Button impl Widget {
         } elif (hot) {
             bg = hover;
         }
-        if (web_panel(win_id)) {
+        if (panel_ui(win_id)) {
             __ui.dom_widget(win_id, "button", x, y, w, h, text, bg.value());
             return;
         }
@@ -2889,6 +2910,10 @@ class TextField impl Widget {
             cursor_ibeam(win_id);
         }
         clamp_caret();
+        if (panel_ui(win_id)) {
+            __ui.dom_widget(win_id, "textfield", x, y, w, h, text, 0);
+            return;
+        }
         if (focused && enabled && __ui.mouse_down(win_id) && pointer_over(win_id, x, y, w, h)) {
             /// `TextField` field `mx`.
             /// Platform: same as this crate.
@@ -3727,7 +3752,7 @@ class Checkbox impl Widget {
         if (enabled && pointer_over(win_id, x, y, w, h)) {
             cursor_hand(win_id);
         }
-        if (web_panel(win_id)) {
+        if (panel_ui(win_id)) {
             /// `Checkbox` field `flag`.
             /// Platform: same as this crate.
             var flag = 0;
@@ -5133,7 +5158,7 @@ class Canvas impl Widget {
     /// Throws: none
     /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
     fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
-        if (web_panel(win_id)) {
+        if (panel_ui(win_id)) {
             __ui.dom_widget(win_id, "canvas", x, y, w, h_px, "", 0);
         }
         __ui.fill(win_id, x, y, w, h_px, fill.value());
@@ -5397,8 +5422,13 @@ class Slider impl Widget {
         if (!__ui.mouse_down(win_id)) {
             dragging = false;
         }
-        if (web_panel(win_id)) {
-            __ui.dom_widget(win_id, "slider", x, y, w, h, "", value);
+        if (panel_ui(win_id)) {
+            var span = max_v - min_v;
+            var pct = 0;
+            if (span > 0) {
+                pct = (value - min_v) * 100 / span;
+            }
+            __ui.dom_widget(win_id, "slider", x, y, w, h, "", pct);
             return;
         }
         /// `Slider` field `mid`.

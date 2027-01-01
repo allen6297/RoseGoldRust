@@ -42,7 +42,7 @@ fn main(): Int {
 
 `gpui` is an optional backend. Build it with `cargo build -p rosegold-cli --features ui-gpui`. Then select it with `--ui gpui`, `RG_UI_BACKEND=gpui`, or `ui.use("gpui")`. A default `rg` build does not include GPUI. Selecting it throws `ui backend gpui is not available; build rg with --features ui-gpui`.
 
-The GPUI backend uses GPUI 0.3 and `gpui_platform` 0.3, with Wayland and X11 on Linux. It opens a GPUI window, presents the shared software framebuffer, and delivers mouse, key, wheel, resize, and close events. The shared widgets, layout, and canvas drawing stay in `std.ui`. `ui.backend()` is `gpui`. `ui.supports("visible")`, `widgets`, `canvas`, `events`, `keys`, `mouse`, `resize`, and `close` are true when the backend starts. Set `GPUI_HEADLESS=1` to open GPUI windows without a display server. LLVM-native builds do not include this backend.
+The GPUI backend uses GPUI 0.3, `gpui_platform` 0.3, and `gpui-component` 1.2.0, with Wayland and X11 on Linux. A visible window is drawn with GPUI text, themed `gpui-component` buttons and checkboxes, and GPUI flex layout for `column`, `row`, and `stack`. Canvas fills, strokes, lines, and text use GPUI paint primitives. The window follows the system light or dark appearance. Hit testing and `std.ui` events still use the shared widget tree, so `Button.clicked` and the other callbacks stay the same. `ui.backend()` is `gpui`. Set `GPUI_HEADLESS=1` to open GPUI windows without a display server. LLVM-native builds do not include this backend.
 
 Later optional backends (UIKit, Android views) plug into the same selection path. They are not in this release.
 

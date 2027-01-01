@@ -17,6 +17,8 @@ use gpui::{
 use image::{Frame, RgbaImage};
 use smallvec::smallvec;
 
+use gpui_component::button::ButtonVariants;
+
 use super::{MouseKind, NativeEvent};
 
 enum Cmd {
@@ -45,9 +47,7 @@ enum Cmd {
     },
     Present {
         id: i64,
-        fb: Vec<u32>,
-        w: i32,
-        h: i32,
+        scene: Scene,
     },
     SetCursor {
         id: i64,
@@ -61,12 +61,442 @@ struct Shared {
     windows: Mutex<HashMap<i64, WindowHandle<FbView>>>,
 }
 
+#[derive(Clone, Default)]
+pub(super) struct Scene {
+    bg: u32,
+    nodes: Vec<SceneNode>,
+    ops: Vec<CanvasOp>,
+}
+
+#[derive(Clone)]
+struct SceneNode {
+    kind: String,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    text: String,
+    value: i32,
+}
+
+#[derive(Clone)]
+enum CanvasOp {
+    Fill {
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        color: u32,
+        radius: i32,
+    },
+    Stroke {
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        color: u32,
+    },
+    Line {
+        x0: i32,
+        y0: i32,
+        x1: i32,
+        y1: i32,
+        color: u32,
+    },
+    Text {
+        x: i32,
+        y: i32,
+        text: String,
+        color: u32,
+    },
+}
+
 struct FbView {
     id: i64,
-    image: Option<Arc<RenderImage>>,
+    scene: Scene,
     cursor: i32,
     focus: FocusHandle,
     shared: Arc<Shared>,
+}
+
+static SCENES: Mutex<Option<HashMap<i64, Scene>>> = Mutex::new(None);
+
+fn scenes() -> std::sync::MutexGuard<'static, Option<HashMap<i64, Scene>>> {
+    SCENES.lock().unwrap_or_else(|err| err.into_inner())
+}
+
+pub fn recording(id: i64) -> bool {
+    scenes().as_ref().and_then(|map| map.get(&id)).is_some()
+}
+
+pub fn scene_begin(id: i64, bg: u32) {
+    let mut guard = scenes();
+    let map = guard.get_or_insert_with(HashMap::new);
+    map.insert(
+        id,
+        Scene {
+            bg,
+            nodes: Vec::new(),
+            ops: Vec::new(),
+        },
+    );
+}
+
+pub fn scene_widget(id: i64, kind: &str, x: i32, y: i32, w: i32, h: i32, text: &str, value: i32) {
+    if let Some(scene) = scenes().as_mut().and_then(|map| map.get_mut(&id)) {
+        scene.nodes.push(SceneNode {
+            kind: kind.to_string(),
+            x,
+            y,
+            w,
+            h,
+            text: text.to_string(),
+            value,
+        });
+    }
+}
+
+pub fn scene_fill(id: i64, x: i32, y: i32, w: i32, h: i32, color: u32, radius: i32) {
+    if let Some(scene) = scenes().as_mut().and_then(|map| map.get_mut(&id)) {
+        scene.ops.push(CanvasOp::Fill {
+            x,
+            y,
+            w,
+            h,
+            color,
+            radius,
+        });
+    }
+}
+
+pub fn scene_stroke(id: i64, x: i32, y: i32, w: i32, h: i32, color: u32) {
+    if let Some(scene) = scenes().as_mut().and_then(|map| map.get_mut(&id)) {
+        scene.ops.push(CanvasOp::Stroke { x, y, w, h, color });
+    }
+}
+
+pub fn scene_line(id: i64, x0: i32, y0: i32, x1: i32, y1: i32, color: u32) {
+    if let Some(scene) = scenes().as_mut().and_then(|map| map.get_mut(&id)) {
+        scene.ops.push(CanvasOp::Line {
+            x0,
+            y0,
+            x1,
+            y1,
+            color,
+        });
+    }
+}
+
+pub fn scene_text(id: i64, x: i32, y: i32, text: &str, color: u32) {
+    if let Some(scene) = scenes().as_mut().and_then(|map| map.get_mut(&id)) {
+        scene.ops.push(CanvasOp::Text {
+            x,
+            y,
+            text: text.to_string(),
+            color,
+        });
+    }
+}
+
+fn take_scene(id: i64) -> Scene {
+    scenes()
+        .as_mut()
+        .and_then(|map| map.get(&id).cloned())
+        .unwrap_or_default()
+}
+
+fn rgb(color: u32) -> gpui::Rgba {
+    gpui::rgb(color & 0x00ff_ffff)
+}
+
+fn build_tree(nodes: &[SceneNode], ops: &[CanvasOp]) -> gpui::Div {
+    let mut root = div().relative().size_full();
+    let mut index = 0usize;
+    while index < nodes.len() {
+        let (child, next) = build_node(nodes, ops, index);
+        root = root.child(child);
+        index = next;
+    }
+    root
+}
+
+fn build_node(nodes: &[SceneNode], ops: &[CanvasOp], index: usize) -> (gpui::AnyElement, usize) {
+    let node = &nodes[index];
+    if matches!(node.kind.as_str(), "column" | "row" | "stack") {
+        let mut kids = Vec::new();
+        let mut cursor = index + 1;
+        while cursor < nodes.len() && nodes[cursor].kind != "end" {
+            let (child, next) = build_node(nodes, ops, cursor);
+            kids.push(child);
+            cursor = next;
+        }
+        if cursor < nodes.len() && nodes[cursor].kind == "end" {
+            cursor += 1;
+        }
+        let mut box_ = div()
+            .w(px(node.w.max(1) as f32))
+            .p(px(node.value.max(0) as f32))
+            .gap(px(node.text.parse::<f32>().unwrap_or(8.0)));
+        if index == 0 || node.x != 0 || node.y != 0 {
+            box_ = box_
+                .absolute()
+                .left(px(node.x as f32))
+                .top(px(node.y as f32));
+        }
+        box_ = match node.kind.as_str() {
+            "row" => box_.flex().flex_row(),
+            "stack" => box_.relative(),
+            _ => box_.flex().flex_col(),
+        };
+        for kid in kids {
+            box_ = box_.child(kid);
+        }
+        return (box_.into_any_element(), cursor);
+    }
+    (render_leaf(node, ops), index + 1)
+}
+
+fn render_leaf(node: &SceneNode, ops: &[CanvasOp]) -> gpui::AnyElement {
+    let placed = div()
+        .w(px(node.w.max(1) as f32))
+        .h(px(node.h.max(1) as f32))
+        .flex_none();
+    match node.kind.as_str() {
+        "label" => placed
+            .child(
+                gpui_component::label::Label::new(node.text.clone())
+                    .text_color(rgb(node.value as u32)),
+            )
+            .into_any_element(),
+        "button" => placed
+            .child(
+                gpui_component::button::Button::new(format!("btn-{}-{}", node.x, node.y))
+                    .primary()
+                    .label(node.text.clone())
+                    .w_full()
+                    .h_full(),
+            )
+            .into_any_element(),
+        "checkbox" => {
+            let checked = node.value != 0;
+            let mut mark = div()
+                .w(px(16.0))
+                .h(px(16.0))
+                .rounded_sm()
+                .border_1()
+                .border_color(gpui::rgb(0x2f6fc4))
+                .flex()
+                .items_center()
+                .justify_center();
+            if checked {
+                mark = mark
+                    .bg(gpui::rgb(0x2f6fc4))
+                    .child(gpui_component::label::Label::new("✓").text_color(gpui::rgb(0xffffff)));
+            } else {
+                mark = mark.bg(gpui::rgb(0xffffff));
+            }
+            placed
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(mark)
+                .child(gpui_component::label::Label::new(node.text.clone()))
+                .into_any_element()
+        }
+        "slider" => {
+            let frac = (node.value.clamp(0, 100) as f32) / 100.0;
+            placed
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .relative()
+                        .w_full()
+                        .h(px(6.0))
+                        .rounded_full()
+                        .bg(gpui::rgb(0xd0d5dd))
+                        .child(
+                            div()
+                                .h_full()
+                                .w(gpui::relative(frac))
+                                .rounded_full()
+                                .bg(gpui::rgb(0x2f6fc4)),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .top(px(-5.0))
+                                .left(gpui::relative(frac))
+                                .w(px(16.0))
+                                .h(px(16.0))
+                                .rounded_full()
+                                .bg(gpui::rgb(0xffffff))
+                                .border_2()
+                                .border_color(gpui::rgb(0x2f6fc4)),
+                        ),
+                )
+                .into_any_element()
+        }
+        "textfield" => placed
+            .px_2()
+            .flex()
+            .items_center()
+            .rounded_md()
+            .border_1()
+            .border_color(gpui::rgb(0xc5cdd8))
+            .bg(gpui::rgb(0xffffff))
+            .child(gpui_component::label::Label::new(if node.text.is_empty() {
+                " ".to_string()
+            } else {
+                node.text.clone()
+            }))
+            .into_any_element(),
+        "canvas" => {
+            let mut canvas = placed
+                .relative()
+                .rounded_md()
+                .border_1()
+                .border_color(gpui::rgb(0xc5cdd8))
+                .bg(gpui::rgb(0xf7f8fa))
+                .child(CanvasPaint {
+                    ops: ops.to_vec(),
+                    origin_x: node.x,
+                    origin_y: node.y,
+                    w: node.w,
+                    h: node.h,
+                });
+            for op in ops {
+                if let CanvasOp::Text { x, y, text, color } = op {
+                    if *x >= node.x && *y >= node.y && *x < node.x + node.w && *y < node.y + node.h
+                    {
+                        canvas = canvas.child(
+                            div()
+                                .absolute()
+                                .left(px((*x - node.x) as f32))
+                                .top(px((*y - node.y - 12).max(0) as f32))
+                                .child(
+                                    gpui_component::label::Label::new(text.clone())
+                                        .text_color(rgb(*color)),
+                                ),
+                        );
+                    }
+                }
+            }
+            canvas.into_any_element()
+        }
+        _ => placed.into_any_element(),
+    }
+}
+
+struct CanvasPaint {
+    ops: Vec<CanvasOp>,
+    origin_x: i32,
+    origin_y: i32,
+    w: i32,
+    h: i32,
+}
+
+impl gpui::Element for CanvasPaint {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&gpui::GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> (gpui::LayoutId, Self::RequestLayoutState) {
+        let mut style = gpui::Style::default();
+        style.size.width = gpui::relative(1.).into();
+        style.size.height = gpui::relative(1.).into();
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&gpui::GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        _bounds: gpui::Bounds<gpui::Pixels>,
+        _state: &mut Self::RequestLayoutState,
+        _window: &mut Window,
+        _cx: &mut gpui::App,
+    ) -> Self::PrepaintState {
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&gpui::GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        bounds: gpui::Bounds<gpui::Pixels>,
+        _state: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        _cx: &mut gpui::App,
+    ) {
+        let ox = bounds.origin.x.as_f32() - self.origin_x as f32;
+        let oy = bounds.origin.y.as_f32() - self.origin_y as f32;
+        let _ = (self.w, self.h);
+        for op in &self.ops {
+            match op {
+                CanvasOp::Fill {
+                    x,
+                    y,
+                    w,
+                    h,
+                    color,
+                    radius,
+                } => {
+                    let quad_bounds = gpui::Bounds {
+                        origin: gpui::point(px(*x as f32 + ox), px(*y as f32 + oy)),
+                        size: size(px(*w as f32), px(*h as f32)),
+                    };
+                    let mut quad = gpui::fill(quad_bounds, rgb(*color));
+                    if *radius > 0 {
+                        quad.corner_radii = px(*radius as f32).into();
+                    }
+                    window.paint_quad(quad);
+                }
+                CanvasOp::Stroke { x, y, w, h, color } => {
+                    let quad_bounds = gpui::Bounds {
+                        origin: gpui::point(px(*x as f32 + ox), px(*y as f32 + oy)),
+                        size: size(px(*w as f32), px(*h as f32)),
+                    };
+                    window.paint_quad(gpui::outline(
+                        quad_bounds,
+                        rgb(*color),
+                        gpui::BorderStyle::Solid,
+                    ));
+                }
+                CanvasOp::Line {
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    color,
+                } => {
+                    let mut builder = gpui::PathBuilder::stroke(px(1.5));
+                    builder.move_to(gpui::point(px(*x0 as f32 + ox), px(*y0 as f32 + oy)));
+                    builder.line_to(gpui::point(px(*x1 as f32 + ox), px(*y1 as f32 + oy)));
+                    if let Ok(path) = builder.build() {
+                        window.paint_path(path, rgb(*color));
+                    }
+                }
+                CanvasOp::Text { x, y, text, color } => {
+                    let _ = (x, y, text, color);
+                }
+            }
+        }
+    }
 }
 
 static TX: OnceLock<Sender<Cmd>> = OnceLock::new();
@@ -149,22 +579,6 @@ fn modifier_tag(mods: &gpui::Modifiers) -> String {
         (false, true) => "shift".to_string(),
         (false, false) => String::new(),
     }
-}
-
-fn framebuffer_image(fb: &[u32], w: i32, h: i32) -> Option<Arc<RenderImage>> {
-    if w <= 0 || h <= 0 {
-        return None;
-    }
-    let mut pixels = Vec::with_capacity((w as usize) * (h as usize) * 4);
-    for px in fb.iter().take((w as usize) * (h as usize)) {
-        let p = *px;
-        pixels.push((p & 255) as u8);
-        pixels.push(((p >> 8) & 255) as u8);
-        pixels.push(((p >> 16) & 255) as u8);
-        pixels.push(255);
-    }
-    let image = RgbaImage::from_raw(w as u32, h as u32, pixels)?;
-    Some(Arc::new(RenderImage::new(smallvec![Frame::new(image)])))
 }
 
 impl Render for FbView {
@@ -291,9 +705,10 @@ impl Render for FbView {
                     window.focus(&this.focus, cx);
                 }),
             );
-        if let Some(image) = self.image.clone() {
-            root = root.child(img(ImageSource::Render(image)).size_full());
-        }
+        root = root
+            .bg(rgb(self.scene.bg))
+            .child(build_tree(&self.scene.nodes, &self.scene.ops));
+        let _ = cx;
         root
     }
 }
@@ -342,7 +757,7 @@ async fn open_window(
                     .detach();
                     FbView {
                         id,
-                        image: None,
+                        scene: Scene::default(),
                         cursor: 0,
                         focus,
                         shared: shared_view.clone(),
@@ -430,13 +845,12 @@ async fn drain(shared: Arc<Shared>, cx: &mut gpui::AsyncApp) {
                     }
                 }
             }
-            Cmd::Present { id, fb, w, h } => {
-                let image = framebuffer_image(&fb, w, h);
+            Cmd::Present { id, scene } => {
                 if let Ok(windows) = shared.windows.lock() {
                     if let Some(handle) = windows.get(&id).cloned() {
                         let _ = cx.update(|cx| {
                             let _ = handle.update(cx, |view, _, cx| {
-                                view.image = image;
+                                view.scene = scene;
                                 cx.notify();
                             });
                         });
@@ -478,6 +892,20 @@ fn start_app(rx: Receiver<Cmd>) -> bool {
             };
             let _ = ready_tx.send(true);
             app.with_quit_mode(gpui::QuitMode::Explicit).run(move |cx| {
+                gpui_component::init(cx);
+                let dark = matches!(
+                    cx.window_appearance(),
+                    gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+                );
+                gpui_component::Theme::change(
+                    if dark {
+                        gpui_component::ThemeMode::Dark
+                    } else {
+                        gpui_component::ThemeMode::Light
+                    },
+                    None,
+                    cx,
+                );
                 cx.spawn(async move |cx| loop {
                     drain(shared.clone(), cx).await;
                     cx.background_executor()
@@ -569,13 +997,12 @@ pub(super) fn set_client_size(hwnd: isize, w: i32, h: i32) {
     }
 }
 
-pub(super) fn present(hwnd: isize, fb: &[u32], w: i32, h: i32) {
+pub(super) fn present(hwnd: isize, _fb: &[u32], _w: i32, _h: i32) {
     if hwnd != 0 {
+        let scene = take_scene(hwnd as i64);
         send(Cmd::Present {
             id: hwnd as i64,
-            fb: fb.to_vec(),
-            w,
-            h,
+            scene,
         });
     }
 }
