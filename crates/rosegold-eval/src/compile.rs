@@ -1514,7 +1514,9 @@ impl<'a> Compiler<'a> {
             _ => false,
         };
         let mut use_ufcs = ufcs.is_some() && !builtin_method && !type_method;
-        if use_ufcs && recv.kind == ExprKind::Var {
+        if use_ufcs {
+            // A chained receiver has no local type hint. Prefer a real method
+            // when any type defines this name; the VM falls back to UFCS.
             use_ufcs = !self.is_type_method_name(&e.text);
         }
         if use_ufcs {

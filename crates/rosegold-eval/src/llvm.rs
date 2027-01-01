@@ -1797,6 +1797,7 @@ fn is_host_call(module: &str, name: &str) -> bool {
                 | "replace"
                 | "split"
         ),
+        "__view" => name == "call_body",
         "__ui" => matches!(
             name,
             "backend"

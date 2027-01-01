@@ -1723,6 +1723,7 @@ fn is_host(name: &str) -> bool {
             | "__log"
             | "__http"
             | "__ui"
+            | "__view"
             | "__audio"
             | "hooks"
             | "events"
@@ -4682,6 +4683,12 @@ impl Interp {
         }
         if module == "__ui" {
             return self.call_ui(name, &args, line, col);
+        }
+        if module == "__view" {
+            if name != "call_body" || args.len() != 1 {
+                return Err(self.runtime("unknown view host call", line, col));
+            }
+            return self.call_method(args[0].clone(), "body", Vec::new(), line, col);
         }
         if module == "__audio" {
             return self.call_audio(name, &args, line, col);

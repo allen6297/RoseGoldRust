@@ -2335,6 +2335,13 @@ impl<'a> TypeChecker<'a> {
                 _ => miss(self),
             },
             "__ui" => self.check_ui(name, n, line, col, &label),
+            "__view" => {
+                if name == "call_body" {
+                    self.check_arity(&label, 1, n, line, col)
+                } else {
+                    miss(self);
+                }
+            }
             "__audio" => self.check_audio(name, n, line, col, &label),
             "hooks" => match name {
                 "before_break" | "before_place" | "after_break" | "after_place" | "fill_place"
@@ -5144,6 +5151,7 @@ fn host_return(module: &str, name: &str) -> String {
             "captures" | "findall" | "split" => "Array[String]".into(),
             _ => "Void".into(),
         },
+        "__view" => "Node".into(),
         "__ui" => match name {
             "open" => "Int".into(),
             "title" | "backend" | "platform" | "key_text" | "clipboard_get" => "String".into(),

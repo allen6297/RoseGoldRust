@@ -1,6 +1,8 @@
 # Declarative UI framework
 
-This is a design proposal. It does not add an API. The goal is a SwiftUI-style layer, `std.view`, on top of the unified `std.ui` backends: Win32, AppKit, X11, web, and optional GPUI. The same view tree will later target the iOS UIKit and Android View backends from Unified UI step 5.
+This document is the design for `std.view`, and Phase 1 of that design is implemented. The goal is a SwiftUI-style layer on top of the unified `std.ui` backends: Win32, AppKit, X11, web, and optional GPUI. The same view tree will later target the iOS UIKit and Android View backends from Unified UI step 5.
+
+Phase 1 ships `Node`, `Text`, `view.vstack`, `view.hstack`, `view.zstack`, `view.button`, `view.spacer`, the modifiers `padding`, `font`, `foreground`, `background`, and `frame`, and `view.run`. A view is a struct with `body(self): Node`. Fields on that struct are the state. A button action assigns those fields. `view.run` calls `body` again and rebuilds the `std.ui` widgets when the tree shape or text changes. `import ui` already defines `Button`, `VStack`, `HStack`, and `Spacer`, so Phase 1 builds those nodes with module functions. `Text { text: "Hi" }` is a class literal. No new language syntax was required.
 
 Existing `std.ui` programs stay valid. `std.view` builds those widgets. It does not replace `ui.open`, `Window`, `Label`, `Button`, or the current signals.
 
@@ -657,4 +659,36 @@ fn main(): Int {
 5. **Language sugar.** Add trailing closures, then `@State` / `@Binding` / `$name`, then result-builder blocks. Each step keeps the method-and-`add` spelling working.
 6. **Native mobile views.** Implement the host trait with UIKit and Android Views. The view source stays the same. Until that lands, mobile keeps the current hidden-window behavior.
 
-The first release is phases 1 through 4, written in current RoseGold syntax. Phase 5 is optional sugar. Phase 6 is Unified UI step 5.
+Phase 1 is in `builtin/std/view/lib.rg`. The counter in `examples/view_counter.rg` is the runnable form:
+
+```rg
+import ui;
+import view;
+from view import Node;
+from view import Text;
+
+struct CounterView {
+    count: Int;
+
+    fn body(self): Node {
+        var col = view.vstack(8);
+        col.add(Text { text: f"Count {count}" }.font(20));
+        var row = view.hstack(8);
+        row.add(view.button("Add", fn () {
+            count = count + 1;
+        }));
+        row.add(view.button("Reset", fn () {
+            count = 0;
+        }));
+        col.add(row);
+        return col.padding(12);
+    }
+}
+
+fn main(): Int {
+    try view.run("Counter", CounterView { count: 0 });
+    return 0;
+}
+```
+
+`font` is stored on the node. The current `std.ui` label font is the backend font, so the size does not change the pixels yet. `frame` is stored for a later layout pass. Phases 2 through 4 stay on current RoseGold syntax. Phase 5 is optional sugar. Phase 6 is Unified UI step 5.
