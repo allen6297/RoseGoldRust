@@ -23,12 +23,6 @@ struct CounterView {
 
 fn main(): Int {
     var root = CounterView { count: 0 };
-    if (ui.supports("visible")) {
-        try view.run("Counter", root);
-        return 0;
-    }
-    var win = try view.mount_hidden("Counter", root);
-    print(root.count);
-    win.close();
+    try view.run("Counter", root);
     return 0;
 }
