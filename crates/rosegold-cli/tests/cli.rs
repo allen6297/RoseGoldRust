@@ -436,6 +436,27 @@ fn std_math_from_unrelated_cwd_via_exe_lookup() {
 }
 
 #[test]
+fn mobile_new_scaffolds_ios_and_android_hosts() {
+    let dir = temp("rg-mobile-new");
+    let (code, stdout, stderr) = rg(&dir, &["mobile", "new", "SampleApp"]);
+    assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
+    let root = dir.join("SampleApp");
+    assert!(root.join("main.rg").is_file());
+    assert!(root.join("README.md").is_file());
+    assert!(root.join("ios/SampleApp.xcodeproj/project.pbxproj").is_file());
+    assert!(root.join("ios/SampleApp/RoseGoldHost.swift").is_file());
+    assert!(root.join("ios/Resources/rg/main.rg").is_file());
+    assert!(root.join("android/app/src/main/java/com/rosegold/sampleapp/MainActivity.kt").is_file());
+    assert!(root.join("android/app/src/main/cpp/rosegold_jni.c").is_file());
+    assert!(root.join("android/app/src/main/assets/rg/main.rg").is_file());
+    let jni = fs::read_to_string(root.join("android/app/src/main/cpp/rosegold_jni.c")).unwrap();
+    assert!(jni.contains("Java_com_rosegold_sampleapp_MainActivity_nativeRun"), "{jni}");
+    let (code, _, stderr) = rg(&dir, &["mobile", "new", "SampleApp"]);
+    assert_ne!(code, 0, "{stderr}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn std_math_from_unrelated_cwd_via_rosegold_home() {
     let dir = temp("rg-home-lookup");
     let home = repo_root();

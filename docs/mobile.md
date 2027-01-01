@@ -1,6 +1,6 @@
 # Mobile support
 
-This page is step 1 of mobile support: the interpreter, bytecode VM, and stdlib natives cross-compile as an embeddable library for iOS and Android. App templates (`rg mobile new`) and mobile UI backends come later.
+This page covers the embeddable iOS and Android runtime and the app templates from `rg mobile new`. Mobile UI backends for visible `std.ui` windows come later.
 
 ## What works
 
@@ -145,9 +145,36 @@ cc -std=c11 -I crates/rosegold-embed/include -o /tmp/rg-embed-smoke \
 
 CI builds the iOS and Android libraries, runs this smoke on the host, and runs a simulator smoke on macOS when the iOS simulator is available.
 
+## App templates
+
+`rg mobile new <name>` writes a project with `main.rg`, an iOS Xcode app, and an Android Gradle app. Pass `--ios` or `--android` to scaffold only one host. Both hosts call the C ABI, load the project's `.rg` sources from app resources, run `main` at startup, and show `print` output in a scrolling text view. The runtime library already embeds `builtin/`; the templates also copy that tree into the app resources.
+
+```bash
+rg mobile new Hello
+cd Hello
+rg mobile build
+```
+
+`rg mobile build` finds the RoseGold toolchain (`ROSEGOLD_HOME`, or a parent directory that contains `crates/rosegold-embed`), rebuilds the runtime libraries, and copies them into `ios/libs` and `android/app/src/main/jniLibs`. It also refreshes the bundled `.rg` sources from the project.
+
+iOS needs macOS and Xcode:
+
+```bash
+rg mobile build --ios
+xcodebuild -project ios/Hello.xcodeproj -scheme Hello -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
+```
+
+Android needs the SDK, NDK, and JDK 17 or newer:
+
+```bash
+rg mobile build --android
+cd android && gradle assembleDebug
+```
+
+The sample hosts do not open visible `std.ui` windows. A failed run shows `rosegold_last_error` in the same text view.
+
 ## Later steps
 
-- `rg mobile new` app templates
 - UIKit / Android View backends for visible `std.ui` windows
 - Mobile audio (AVAudioSession, AAudio)
 - Device packaging and store builds
