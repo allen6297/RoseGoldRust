@@ -3038,7 +3038,7 @@ fn supports(feature: String): Bool {
 }
 
 /// Select a backend by name. Call before opening windows.
-/// Names: `win32`, `x11`, `cocoa`, `none` (`headless`), and later optional backends.
+/// Names: `win32`, `x11`, `cocoa`, `none` (`headless`), `web`, and optional `gpui`.
 /// CLI `--ui name` and `RG_UI_BACKEND` set the same choice. `ui.use` wins over both.
 /// Parameters:
 /// - `name`: backend name.
@@ -3078,6 +3078,9 @@ fn backends(): Array[String] {
     }
     if (p == "web") {
         out.push("web");
+    }
+    if (p == "windows" || p == "linux" || p == "macos") {
+        out.push("gpui");
     }
     return out;
 }
