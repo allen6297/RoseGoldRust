@@ -1,0 +1,660 @@
+# Declarative UI framework
+
+This is a design proposal. It does not add an API. The goal is a SwiftUI-style layer, `std.view`, on top of the unified `std.ui` backends: Win32, AppKit, X11, web, and optional GPUI. The same view tree will later target the iOS UIKit and Android View backends from Unified UI step 5.
+
+Existing `std.ui` programs stay valid. `std.view` builds those widgets. It does not replace `ui.open`, `Window`, `Label`, `Button`, or the current signals.
+
+RoseGold today has structs, classes, traits, signals, and `fn` lambdas. It does not have property wrappers, trailing closures, or result builders. Struct literals and return types use the imported name: `Text { text: "Hi" }`, not `view.Text { text: "Hi" }`. A qualified name such as `view.Node` is not valid in a return type. Module functions such as `view.run` stay qualified after `import view`.
+
+Examples below use current syntax unless a block is marked **proposed syntax**.
+
+## Views
+
+A view is a struct with a `body` method. The runtime calls `body`, then lays out and draws the returned tree. RoseGold cannot import a trait today (`from ui import Widget` is `no export`), and `impl view.View` does not parse, so the first API recognizes a view by that `body` method instead of a trait impl. A primitive view such as `Text` has no children. A composed view returns stacks and controls.
+
+```rg
+import view;
+from view import Node;
+from view import Text;
+
+struct Greeting {
+    name: String;
+
+    fn body(self): Node {
+        return Text { text: f"Hello {name}" };
+    }
+}
+
+fn main(): Int {
+    return 0;
+}
+```
+
+`Node` is the erased tree node. Primitive views and stacks convert into it. A composed view is also a node, so views nest.
+
+```rg
+import view;
+from view import Node;
+from view import Text;
+from view import VStack;
+
+struct Greeting {
+    name: String;
+}
+
+fn body(): Node {
+    var col = VStack { spacing: 8 };
+    col.add(Text { text: "Title" });
+    col.add(Text { text: "Ada" });
+    return col;
+}
+
+fn main(): Int {
+    return 0;
+}
+```
+
+**Proposed syntax.** A result builder would let `body` list children without `add`:
+
+```rg
+fn body(self): Node {
+    VStack(spacing: 8) {
+        Text("Hello")
+        Greeting { name: "Ada" }
+    }
+}
+```
+
+That block form is not current RoseGold. Until it exists, `add` is the supported spelling.
+
+## Stacks and lists
+
+| View | Role | Maps to `std.ui` |
+| --- | --- | --- |
+| `VStack` | Top to bottom | `VStack` / `ui.column` |
+| `HStack` | Left to right | `HStack` / `ui.row` |
+| `ZStack` | Overlay, later children on top | `Stack` / `ui.stack` |
+| `Spacer` | Flexible empty space | a flex child with no paint |
+| `List` | Scrolling column of rows | `ScrollView` around a `VStack` |
+| `ForEach` | One child per item | repeated children inside the parent stack |
+
+```rg
+from view import Node;
+from view import Text;
+from view import VStack;
+from view import HStack;
+from view import Spacer;
+from view import List;
+
+fn body(name: String, items: Array[String]): Node {
+    var row = HStack { spacing: 8 };
+    row.add(Text { text: "Name" });
+    row.add(Spacer {});
+    row.add(Text { text: name });
+    var list = List {};
+    var i = 0;
+    while (i < len(items)) {
+        list.add(Text { text: items[i] });
+        i = i + 1;
+    }
+    var col = VStack { spacing: 8 };
+    col.add(row);
+    col.add(list);
+    return col;
+}
+
+fn main(): Int {
+    return 0;
+}
+```
+
+`ForEach` takes the array and a row builder. Current syntax passes the builder as a lambda:
+
+```rg
+from view import Node;
+from view import Text;
+from view import ForEach;
+
+fn body(items: Array[String]): Node {
+    return ForEach {
+        items: items,
+        row: fn (item: String): Node {
+            return Text { text: item };
+        }
+    };
+}
+
+fn main(): Int {
+    return 0;
+}
+```
+
+**Proposed syntax.** A trailing closure would write the same row as `ForEach(items) fn (item: String): Node { ... }`. Trailing closures are not current syntax.
+
+## Controls
+
+| View | Role | Maps to `std.ui` |
+| --- | --- | --- |
+| `Text` | Read-only label | `Label` |
+| `Button` | Tap action | `Button`, `clicked` |
+| `TextField` | Editable text | `TextField`, `changed` and `submitted` |
+| `Toggle` | On or off | `Toggle`, `changed` |
+| `Slider` | Numeric range | `Slider`, `changed` |
+| `Image` | Image from a path | `ImageView` |
+
+```rg
+from view import Node;
+from view import Text;
+from view import Button;
+from view import TextField;
+from view import Toggle;
+from view import Slider;
+from view import Image;
+from view import VStack;
+
+fn body(name: String, notify: Bool, volume: Int): Node {
+    var col = VStack { spacing: 8 };
+    col.add(Text { text: "Profile" });
+    col.add(TextField { text: name, placeholder: "Name" });
+    col.add(Toggle { on: notify, label: "Notify" });
+    col.add(Slider { value: volume, min_v: 0, max_v: 100 });
+    col.add(Image { path: "avatar.png" });
+    col.add(Button {
+        text: "Save",
+        action: fn () {
+            print("save");
+        }
+    });
+    return col;
+}
+
+fn main(): Int {
+    return 0;
+}
+```
+
+`Button.action` is a `fn ()` value. That is current closure syntax. A trailing closure on `Button` is proposed, not current.
+
+## Modifiers
+
+Modifiers are methods that return a new node. They chain. Each modifier wraps the previous node.
+
+| Modifier | Effect |
+| --- | --- |
+| `.padding(n)` | Inset on all sides |
+| `.font(size)` | Text size |
+| `.foreground(color)` | Text or control ink |
+| `.background(color)` | Fill behind the view |
+| `.frame(w, h)` | Fixed size. `0` means unspecified |
+| `.onTap(action)` | Tap handler |
+| `.onAppear(action)` | Called when the view enters the tree |
+| `.onDisappear(action)` | Called when the view leaves the tree |
+
+```rg
+import view;
+from view import Node;
+from view import Text;
+
+fn body(): Node {
+    return Text { text: "Save" }
+        .font(16)
+        .foreground(view.rgb(32, 32, 32))
+        .padding(8)
+        .background(view.rgb(240, 240, 242))
+        .frame(120, 36)
+        .onTap(fn () {
+            print("tap");
+        });
+}
+
+fn main(): Int {
+    return 0;
+}
+```
+
+`std.ui` already has `padding(n)` and color fields on widgets. The view layer records modifiers and applies them when it creates or updates the widget.
+
+## State and binding
+
+Local state lives on the view struct. The host keeps that storage across redraws, keyed by the view's identity in the tree. Changing it schedules a new `body` call.
+
+```rg
+import view;
+from view import Node;
+from view import Text;
+from view import Button;
+from view import VStack;
+
+struct CounterView {
+    count: Int;
+
+    fn body(self): Node {
+        var col = VStack { spacing: 8 };
+        col.add(Text { text: f"Count {count}" });
+        col.add(Button {
+            text: "Add",
+            action: fn () {
+                view.set_int(self, "count", count + 1);
+            }
+        });
+        return col;
+    }
+}
+
+fn main(): Int {
+    return 0;
+}
+```
+
+`view.set_int` is the current-syntax stand-in for writing state. The string names the field. The runtime writes the stored view and redraws.
+
+A binding is a pair of closures, one reader and one writer. Controls that edit a value take a binding.
+
+```rg
+import view;
+from view import BindingString;
+
+fn name_binding(name: String): BindingString {
+    return BindingString {
+        get: fn (): String {
+            return name;
+        },
+        set: fn (value: String) {
+            print(value);
+        }
+    };
+}
+
+fn main(): Int {
+    return 0;
+}
+```
+
+Shared state is a class. Views hold the same object. The class exposes a `changed` signal. The host redraws every mounted view that read that object during the last `body`.
+
+```rg
+class Settings {
+    signal changed();
+    var notify: Bool = true;
+
+    fn set_notify(self, on: Bool) {
+        notify = on;
+        changed.emit();
+    }
+}
+
+fn main(): Int {
+    var s = Settings {};
+    s.set_notify(false);
+    print(s.notify);
+    return 0;
+}
+```
+
+**Proposed syntax.** Property wrappers would mark the storage:
+
+```rg
+struct CounterView {
+    @State var count: Int = 0;
+    @Binding var name: String;
+
+    fn body(self): Node {
+        return TextField { text: $name };
+    }
+}
+```
+
+`@State`, `@Binding`, and `$name` are not current RoseGold. `@State` is an unknown attribute today. The field-name setters and `BindingString` are the syntax that can ship first.
+
+## Navigation
+
+`NavigationStack` owns a path of views. `push` adds a screen. `pop` removes the top screen. A sheet is a modal view. Tabs keep one selected root.
+
+```rg
+from view import NavigationStack;
+
+struct DetailView {
+    title: String;
+}
+
+struct EditorView {
+}
+
+fn open_detail(nav: NavigationStack, title: String) {
+    nav.push(DetailView { title: title });
+}
+
+fn close_detail(nav: NavigationStack) {
+    nav.pop();
+}
+
+fn show_editor(nav: NavigationStack) {
+    nav.sheet(EditorView {});
+}
+
+fn main(): Int {
+    return 0;
+}
+```
+
+`TabView` takes titles and roots:
+
+```rg
+from view import Node;
+from view import TabView;
+
+struct HomeView {
+}
+
+struct SettingsView {
+}
+
+fn body(): Node {
+    var tabs = TabView {};
+    tabs.add("Home", HomeView {});
+    tabs.add("Settings", SettingsView {});
+    return tabs;
+}
+
+fn main(): Int {
+    return 0;
+}
+```
+
+On desktop and web, the stack is drawn inside the existing `std.ui` window. Back is a toolbar button plus the platform back gesture when the backend has one.
+
+## Lifecycle and app entry
+
+`onAppear` runs after the view is mounted and before the first frame that shows it. `onDisappear` runs when the view leaves the tree, including when a navigation stack pops it.
+
+```rg
+import view;
+from view import Node;
+from view import Text;
+
+fn body(status: String): Node {
+    return Text { text: status }
+        .onAppear(fn () {
+            print("appear");
+        })
+        .onDisappear(fn () {
+            print("left");
+        });
+}
+
+fn main(): Int {
+    return 0;
+}
+```
+
+The app entry point stays `main`. `view.run` opens a window on the active `std.ui` backend and mounts the root view.
+
+```rg
+import view;
+from view import Node;
+from view import Text;
+
+struct CounterView {
+    count: Int;
+
+    fn body(self): Node {
+        return Text { text: f"Count {count}" };
+    }
+}
+
+fn main(): Int {
+    view.run("Counter", CounterView { count: 0 });
+    return 0;
+}
+```
+
+`view.run` uses the same backend selection as `std.ui`: `ui.use`, `--ui`, `RG_UI_BACKEND`, then the platform default. On iOS and Android, before native view backends exist, `view.run` throws the same visible-window error as `ui.open`.
+
+## Diffing and backends
+
+Each `body` produces a new tree. The runtime diffs it against the previous tree.
+
+1. Match children by position, and by an explicit `.id(value)` when the list can reorder.
+2. If the node kind and id match, update the existing `std.ui` widget in place: text, value, colors, frame.
+3. If the kind changed, destroy the old widget and create the new one.
+4. Insert and remove unmatched children.
+5. Lay out with the backend's layout path. GPUI already lays out `column`, `row`, and `stack`. Other backends use the `std.ui` layout pass.
+
+The widget map is the table in the controls section. `Spacer`, modifiers, navigation chrome, and tabs are view-layer nodes. They lower to stacks, labels, buttons, and scroll views that every current backend already draws.
+
+Backend notes:
+
+| Backend | How the tree is shown |
+| --- | --- |
+| Win32, AppKit, X11 | `std.ui` widgets and the software layout, presented by the native window |
+| web | The same widgets. The web host already turns labels, buttons, checkboxes, and sliders into DOM elements |
+| GPUI | The same widgets. The GPUI host already draws them with GPUI text and controls |
+| UIKit, later | `Text` becomes `UILabel`, `Button` becomes `UIButton`, stacks become nested `UIStackView` or manual frames, `List` becomes `UITableView` or a scrolling stack |
+| Android Views, later | `Text` becomes `TextView`, `Button` becomes `Button`, stacks become `LinearLayout`, overlay becomes `FrameLayout`, `List` becomes `RecyclerView` or a scrolling `LinearLayout` |
+
+The diff talks to a small host trait: create, update, remove, and set frame. Desktop, web, and GPUI implement that trait with today's widgets. UIKit and Android implement the same trait with native views, so `body` does not change per platform.
+
+## Compatibility
+
+- `import ui` programs keep compiling and running.
+- `std.view` is a separate import. A file can use both: `view.run` for the declarative tree, and `std.ui` for a canvas or an existing window.
+- Backend selection, `ui.supports`, and `RG_UI_HEADLESS` keep their current meaning.
+- Hidden-window tests stay on `std.ui`. View tests can mount a tree into `ui.open_hidden` and inspect the widgets it created.
+
+## Language gaps
+
+| Missing feature | Why the UI wants it | Current alternative | Proposed change |
+| --- | --- | --- | --- |
+| Property wrappers | `@State` and `@Binding` mark storage the runtime owns | Fields plus `view.set_int` / `view.set_string` | Allow `@State` and `@Binding` on view fields. The checker rewrites reads and writes to the stored view |
+| Bindings | `$name` passes a two-way value | `BindingString { get: ..., set: ... }` | Add `$name` as sugar for that binding value |
+| Trailing closures | A button or list row written as a following block | `action: fn () { ... }` and `row: fn (item: String): Node { ... }` | Allow a `fn` block after a call's closing parenthesis |
+| Result builders | A `body` that lists child views | `VStack` plus `add` | Allow a brace list of view expressions as the children of a stack |
+| Qualified type names | `view.Node` in a return type, and `impl view.View` | `from view import Node` | Optional. Current imports already name the type |
+| Trait imports | `from view import View` so an app can write `impl View` | Recognize a view by its `body` method | Allow `from` to import a trait, and allow `impl view.View` |
+
+None of these language changes are required for the first `std.view` release. They are required only to make the source look like SwiftUI.
+
+## Example: counter
+
+```rg
+import view;
+from view import Node;
+from view import Text;
+from view import Button;
+from view import VStack;
+from view import HStack;
+
+struct CounterView {
+    count: Int;
+
+    fn body(self): Node {
+        var col = VStack { spacing: 8 };
+        col.add(Text { text: f"Count {count}" }.font(20));
+        var row = HStack { spacing: 8 };
+        row.add(Button {
+            text: "Add",
+            action: fn () {
+                view.set_int(self, "count", count + 1);
+            }
+        });
+        row.add(Button {
+            text: "Reset",
+            action: fn () {
+                view.set_int(self, "count", 0);
+            }
+        });
+        col.add(row);
+        return col.padding(12);
+    }
+}
+
+fn main(): Int {
+    view.run("Counter", CounterView { count: 0 });
+    return 0;
+}
+```
+
+## Example: todo list with navigation
+
+```rg
+import view;
+from view import Node;
+from view import Text;
+from view import Button;
+from view import VStack;
+from view import ForEach;
+from view import NavigationStack;
+
+class TodoStore {
+    signal changed();
+    var items: Array[String] = [];
+
+    fn add_item(self, title: String) {
+        items.push(title);
+        changed.emit();
+    }
+}
+
+struct TodoDetailView {
+    title: String;
+
+    fn body(self): Node {
+        var col = VStack { spacing: 8 };
+        col.add(Text { text: title }.font(20));
+        col.add(Text { text: "Detail" });
+        return col.padding(12)
+            .onAppear(fn () {
+                print(f"show {title}");
+            })
+            .onDisappear(fn () {
+                print(f"hide {title}");
+            });
+    }
+}
+
+struct TodoListView {
+    store: TodoStore;
+    nav: NavigationStack;
+
+    fn body(self): Node {
+        var col = VStack { spacing: 8 };
+        col.add(Text { text: "Todos" }.font(20));
+        col.add(ForEach {
+            items: store.items,
+            row: fn (item: String): Node {
+                return Button {
+                    text: item,
+                    action: fn () {
+                        nav.push(TodoDetailView { title: item });
+                    }
+                };
+            }
+        });
+        col.add(Button {
+            text: "Add sample",
+            action: fn () {
+                store.add_item("New todo");
+            }
+        });
+        return nav.root(col.padding(12));
+    }
+}
+
+fn main(): Int {
+    var store = TodoStore {};
+    var nav = NavigationStack {};
+    view.run("Todos", TodoListView { store: store, nav: nav });
+    return 0;
+}
+```
+
+`ForEach` here captures `nav`. Current lambdas capture locals by value at creation, and heap objects are shared. `nav` is a class instance, so `push` from the row action reaches the same stack. The store is also a class, so `add_item` is visible on the next redraw after `changed`.
+
+## Example: settings form
+
+```rg
+import view;
+from view import Node;
+from view import Text;
+from view import TextField;
+from view import Toggle;
+from view import Slider;
+from view import VStack;
+from view import BindingString;
+
+class SettingsModel {
+    signal changed();
+    var name: String = "Ada";
+    var notify: Bool = true;
+    var volume: Int = 40;
+
+    fn set_name(self, value: String) {
+        name = value;
+        changed.emit();
+    }
+
+    fn set_notify(self, on: Bool) {
+        notify = on;
+        changed.emit();
+    }
+
+    fn set_volume(self, value: Int) {
+        volume = value;
+        changed.emit();
+    }
+}
+
+struct SettingsView {
+    model: SettingsModel;
+
+    fn body(self): Node {
+        var form = VStack { spacing: 8 };
+        form.add(Text { text: "Settings" }.font(20));
+        form.add(TextField {
+            text: model.name,
+            placeholder: "Name",
+            binding: BindingString {
+                get: fn (): String {
+                    return model.name;
+                },
+                set: fn (value: String) {
+                    model.set_name(value);
+                }
+            }
+        });
+        form.add(Toggle {
+            on: model.notify,
+            label: "Notify",
+            action: fn () {
+                model.set_notify(!model.notify);
+            }
+        });
+        form.add(Slider {
+            value: model.volume,
+            min_v: 0,
+            max_v: 100,
+            action: fn (value: Int) {
+                model.set_volume(value);
+            }
+        });
+        form.add(Text { text: f"Volume {model.volume}" }.foreground(view.rgb(80, 80, 88)));
+        return form.padding(12);
+    }
+}
+
+fn main(): Int {
+    view.run("Settings", SettingsView { model: SettingsModel {} });
+    return 0;
+}
+```
+
+## Implementation plan
+
+1. **Tree and host.** Add `std.view` with `Node`, the primitive views, stacks, `Spacer`, and modifiers. Lower the tree to existing `std.ui` widgets. Ship `view.run` on Win32, AppKit, X11, web, and optional GPUI. Keep `std.ui` unchanged.
+2. **State.** Store view fields across redraws. Redraw when `set_int`, `set_string`, or a model `changed` signal fires. Add bindings as closure pairs.
+3. **Lists and navigation.** Add `List`, `ForEach`, `NavigationStack`, sheets, and `TabView`. Diff list rows by `.id` when present.
+4. **Lifecycle.** Call `onAppear` and `onDisappear` from mount and unmount, including navigation.
+5. **Language sugar.** Add trailing closures, then `@State` / `@Binding` / `$name`, then result-builder blocks. Each step keeps the method-and-`add` spelling working.
+6. **Native mobile views.** Implement the host trait with UIKit and Android Views. The view source stays the same. Until that lands, mobile keeps the current hidden-window behavior.
+
+The first release is phases 1 through 4, written in current RoseGold syntax. Phase 5 is optional sugar. Phase 6 is Unified UI step 5.
