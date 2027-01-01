@@ -1,4 +1,4 @@
 [workspace]
 resolver = "2"
-members = ["crates/rosegold-syntax", "crates/rosegold-check", "crates/rosegold-eval", "crates/rosegold-ide", "crates/rosegold-cli", "crates/rosegold-wasm"]
+members = ["crates/rosegold-syntax", "crates/rosegold-check", "crates/rosegold-eval", "crates/rosegold-ide", "crates/rosegold-cli", "crates/rosegold-wasm", "crates/rosegold-embed"]
 exclude = ["zed"]

@@ -53,6 +53,17 @@ jobs:
       - name: cargo test
         run: cargo test --workspace
 
+      - name: embed C ABI smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build -p rosegold-embed --locked
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            test -f target/debug/rosegold.lib -o -f target/debug/librosegold.a
+            exit 0
+          fi
+          bash scripts/embed_smoke.sh
+
       - name: site preview server smoke
         shell: bash
         run: |
@@ -274,6 +285,84 @@ jobs:
             grep -q "RoseGold page" page.html
           )
 
+  ios:
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: build iOS libraries
+        run: |
+          cargo build -p rosegold-embed --locked --release --target aarch64-apple-ios
+          cargo build -p rosegold-embed --locked --release --target aarch64-apple-ios-sim
+          cargo build -p rosegold-embed --locked --release --target x86_64-apple-ios
+          test -f target/aarch64-apple-ios/release/librosegold.a
+          test -f target/aarch64-apple-ios-sim/release/librosegold.a
+          test -f target/x86_64-apple-ios/release/librosegold.a
+          test -f crates/rosegold-embed/include/rosegold.h
+
+      - name: iOS simulator smoke
+        run: bash scripts/ios_sim_smoke.sh
+
+      - name: llvm iOS link
+        run: |
+          set -euo pipefail
+          cargo build -p rosegold-cli --locked
+          ./target/debug/rg llvm --target aarch64-apple-ios-sim --link examples/hello.rg -o /tmp/hello-ios-sim
+          test -f /tmp/hello-ios-sim
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android,armv7-linux-androideabi
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: locate NDK
+        run: |
+          set -euo pipefail
+          if [ -z "${ANDROID_NDK_HOME:-}" ] && [ -n "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}" ]; then
+            SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+            if [ -d "$SDK/ndk" ]; then
+              echo "ANDROID_NDK_HOME=$(ls -d "$SDK"/ndk/* | sort | tail -1)" >> "$GITHUB_ENV"
+            fi
+          fi
+          if [ -z "${ANDROID_NDK_HOME:-}" ] && [ -d /usr/local/lib/android/sdk/ndk ]; then
+            echo "ANDROID_NDK_HOME=$(ls -d /usr/local/lib/android/sdk/ndk/* | sort | tail -1)" >> "$GITHUB_ENV"
+          fi
+
+      - name: build Android libraries
+        run: |
+          set -euo pipefail
+          source scripts/android_env.sh
+          cargo build -p rosegold-embed --locked --release --target aarch64-linux-android
+          cargo build -p rosegold-embed --locked --release --target x86_64-linux-android
+          cargo build -p rosegold-embed --locked --release --target armv7-linux-androideabi
+          test -f target/aarch64-linux-android/release/librosegold.a
+          test -f target/x86_64-linux-android/release/librosegold.a
+          test -f target/armv7-linux-androideabi/release/librosegold.a
+          test -f target/aarch64-linux-android/release/librosegold.so
+
+      - name: llvm Android link
+        run: |
+          set -euo pipefail
+          source scripts/android_env.sh
+          cargo build -p rosegold-cli --locked
+          ./target/debug/rg llvm --target aarch64-linux-android --link examples/hello.rg -o /tmp/hello-android
+          test -f /tmp/hello-android
+          file /tmp/hello-android | grep -q aarch64
+
   site:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -298,6 +387,7 @@ jobs:
           test -f site/dist/docs/stdlib/index.html
           test -f site/dist/docs/os/index.html
           test -f site/dist/docs/cli/index.html
+          test -f site/dist/docs/mobile/index.html
           test -f site/dist/playground/index.html
           test -f site/dist/wasm/rosegold_wasm.wasm
           test -f site/dist/js/playground.js

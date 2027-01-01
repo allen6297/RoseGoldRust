@@ -3091,7 +3091,7 @@ fn platform(): String {
     if (p == "wasm") {
         return "web";
     }
-    if (p == "windows" || p == "linux" || p == "macos") {
+    if (p == "windows" || p == "linux" || p == "macos" || p == "ios" || p == "android") {
         return p;
     }
     return __ui.platform();

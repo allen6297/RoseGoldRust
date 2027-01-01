@@ -30,7 +30,7 @@ fn main(): Int {
 | Call | Role |
 | --- | --- |
 | `ui.backend()` | Window backend: `win32`, `x11`, `cocoa`, `web`, or `none`. This is not `sys.backend()` |
-| `ui.platform()` | `windows`, `linux`, `macos`, or `web`. Same OS as `os.platform()`, except the browser reports `web` while `os.platform()` reports `wasm` |
+| `ui.platform()` | `windows`, `linux`, `macos`, `ios`, `android`, or `web`. Same OS as `os.platform()`, except the browser reports `web` while `os.platform()` reports `wasm` |
 | `ui.kind()` | `desktop`, `mobile`, or `web` |
 | `ui.supports(feature)` | Capability query for the active window backend |
 | `ui.use(name)` | Select a backend. Throws when the name is unknown, the backend is not on this host, or a window is still open |
@@ -65,6 +65,10 @@ Later optional backends (GPUI, UIKit, Android views) plug into the same selectio
 The wasm build uses the `web` backend. A visible `ui.open` creates a panel in the page. The title bar and the common widgets (`Label`, `Button`, `Checkbox`, `Slider`) are DOM elements. `Canvas` drawing and the rest of the software widgets paint onto a `<canvas>` in that panel. Hidden windows still use the software framebuffer and do not create a panel.
 
 `ui.backend()` is `web`. `ui.supports("visible")` and `ui.supports("web")` are true. `ui.use("canvas")` selects the same backend. The playground shows the panel in the Window output area. `rg web` bundles do the same. `Window.run` paints the panel and returns so the page can keep delivering clicks and keys.
+
+## Mobile
+
+On iOS and Android the window backend is `none`. `ui.supports("hidden")` is true and `ui.supports("visible")` is false. A visible `ui.open` throws `std.ui mobile backend is not available`. UIKit and Android view backends are later steps.
 
 ## Internals
 

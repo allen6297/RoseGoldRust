@@ -1092,15 +1092,7 @@ fn backend_name() -> String {
 }
 
 fn platform_name() -> String {
-    if cfg!(target_arch = "wasm32") {
-        "web".to_string()
-    } else if cfg!(windows) {
-        "windows".to_string()
-    } else if cfg!(target_os = "macos") {
-        "macos".to_string()
-    } else {
-        "linux".to_string()
-    }
+    crate::host_platform().to_string()
 }
 
 fn text_width(s: &str) -> i32 {

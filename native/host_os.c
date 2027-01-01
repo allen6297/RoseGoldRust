@@ -1,5 +1,7 @@
 /* Host calls for __os and __sys. Included from runtime.c after the sandbox helpers. */
 
+#include "rg_mobile.h"
+
 #if defined(__APPLE__)
 /* Declared here so sys/sysctl.h does not pull in token_t and clash with tomlc99. */
 extern int sysctlbyname(const char *, void *, size_t *, void *, size_t);
@@ -12,6 +14,8 @@ extern int sysctlbyname(const char *, void *, size_t *, void *, size_t);
 static const char *rg_os_platform(void) {
 #if defined(_WIN32)
     return "windows";
+#elif RG_MOBILE
+    return RG_MOBILE_OS;
 #elif defined(__APPLE__)
     return "macos";
 #elif defined(__linux__)
@@ -26,6 +30,10 @@ static const char *rg_os_arch(void) {
     return "x86_64";
 #elif defined(_M_ARM64) || defined(__aarch64__)
     return "aarch64";
+#elif defined(_M_IX86) || defined(__i386__)
+    return "x86";
+#elif defined(__arm__) || defined(_M_ARM)
+    return "arm";
 #else
     return "unknown";
 #endif

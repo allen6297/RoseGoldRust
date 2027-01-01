@@ -23,9 +23,9 @@
 
 | Name | Role |
 | --- | --- |
-| `platform()` | `windows`, `linux`, `macos`, `wasm`, or `unknown` |
-| `arch()` | `x86_64`, `aarch64`, `wasm32`, or `unknown` |
-| `family()` | `windows`, `unix`, `wasm`, or `unknown` |
+| `platform()` | `windows`, `linux`, `macos`, `ios`, `android`, `wasm`, or `unknown` |
+| `arch()` | `x86_64`, `aarch64`, `x86`, `arm`, `wasm32`, or `unknown` |
+| `family()` | `windows`, `unix`, `wasm`, or `unknown`. iOS and Android report `unix` |
 | `line_sep()` | `\r\n` on Windows, otherwise `\n` |
 | `path_sep()` | `\` on Windows, otherwise `/` |
 | `exe_suffix()` | `.exe` on Windows, otherwise `""` |
@@ -62,6 +62,10 @@
 | `backend()` | `vm` for `rg run`, `interpreter` for the tree-walk path, `llvm` for `rg llvm --run`, `wasm` in the browser |
 | `flush()` | Flush standard output |
 | `flush_err()` | Flush standard error |
+
+## Mobile
+
+On iOS, `platform()` is `ios`. On Android, `platform()` is `android`. `family()` is `unix` on both. `arch()` follows the CPU: `aarch64`, `x86_64`, or `arm` for 32-bit Android. See [Mobile](/docs/mobile/).
 
 ## Browser
 

@@ -1,4 +1,4 @@
-//! Optional in-memory filesystem used by the browser runtime.
+//! Optional in-memory filesystem used by the browser and embed runtimes.
 //!
 //! When a virtual filesystem is mounted, module lookup, source reads, and
 //! `std.io` go through this table instead of the host disk. Native `rg`
@@ -42,6 +42,40 @@ pub fn mount(cwd: &str, files: Vec<(String, String)>) {
 
 pub fn unmount() {
     VFS.with(|slot| *slot.borrow_mut() = None);
+}
+
+/// Copy of the mounted tree. The interpreter may hop to a worker thread, and
+/// the mount is thread-local, so the caller reinstalls this on that worker.
+pub fn export_mount() -> Option<(String, Vec<(String, Vec<u8>)>)> {
+    VFS.with(|slot| {
+        slot.borrow().as_ref().map(|vfs| {
+            let files = vfs
+                .files
+                .iter()
+                .map(|(path, bytes)| (path.clone(), bytes.clone()))
+                .collect();
+            (vfs.cwd.clone(), files)
+        })
+    })
+}
+
+pub fn mount_bytes(cwd: &str, files: Vec<(String, Vec<u8>)>) {
+    let mut map = BTreeMap::new();
+    let mut dirs = BTreeSet::new();
+    let cwd = key_of(cwd);
+    dirs.insert(cwd.clone());
+    for (path, bytes) in files {
+        let key = key_of(&path);
+        insert_parent_dirs(&mut dirs, &key);
+        map.insert(key, bytes);
+    }
+    VFS.with(|slot| {
+        *slot.borrow_mut() = Some(Vfs {
+            cwd,
+            files: map,
+            dirs,
+        });
+    });
 }
 
 pub fn is_active() -> bool {

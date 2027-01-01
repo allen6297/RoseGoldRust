@@ -1,0 +1,15 @@
+[package]
+name = "rosegold-embed"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Embeddable RoseGold runtime with a stable C ABI for host apps"
+
+[lib]
+name = "rosegold"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+rosegold-syntax = { path = "../rosegold-syntax" }
+rosegold-check = { path = "../rosegold-check" }
+rosegold-eval = { path = "../rosegold-eval" }

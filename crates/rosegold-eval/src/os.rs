@@ -11,6 +11,10 @@ pub fn platform() -> &'static str {
         "windows"
     } else if cfg!(target_os = "macos") {
         "macos"
+    } else if cfg!(target_os = "ios") {
+        "ios"
+    } else if cfg!(target_os = "android") {
+        "android"
     } else if cfg!(target_os = "linux") {
         "linux"
     } else {
@@ -25,6 +29,10 @@ pub fn arch() -> &'static str {
         "x86_64"
     } else if cfg!(target_arch = "aarch64") {
         "aarch64"
+    } else if cfg!(target_arch = "x86") {
+        "x86"
+    } else if cfg!(target_arch = "arm") {
+        "arm"
     } else {
         "unknown"
     }
@@ -34,7 +42,7 @@ pub fn family() -> &'static str {
     match platform() {
         "windows" => "windows",
         "wasm" => "wasm",
-        "linux" | "macos" => "unix",
+        "linux" | "macos" | "ios" | "android" => "unix",
         _ => "unknown",
     }
 }
@@ -114,7 +122,20 @@ pub fn pid() -> i64 {
     std::process::id() as i64
 }
 
+fn blocked_process_api(name: &str) -> String {
+    if cfg!(target_arch = "wasm32") {
+        format!("{name} is not available in the browser")
+    } else {
+        format!("{name} is not available when embedded")
+    }
+}
+
 pub fn cwd() -> Result<String, String> {
+    if rosegold_check::vfs_active() {
+        return Ok(rosegold_check::vfs_current_dir()
+            .to_string_lossy()
+            .replace('\\', "/"));
+    }
     if cfg!(target_arch = "wasm32") {
         return Ok("/".to_string());
     }
@@ -124,15 +145,15 @@ pub fn cwd() -> Result<String, String> {
 }
 
 pub fn chdir(path: &str) -> Result<(), String> {
-    if cfg!(target_arch = "wasm32") {
-        return Err("os.chdir is not available in the browser".to_string());
+    if crate::process_apis_blocked() {
+        return Err(blocked_process_api("os.chdir"));
     }
     std::env::set_current_dir(path).map_err(|err| format!("os.chdir failed: {err}"))
 }
 
 pub fn set_env(name: &str, value: &str) -> Result<(), String> {
-    if cfg!(target_arch = "wasm32") {
-        return Err("os.set_env is not available in the browser".to_string());
+    if crate::process_apis_blocked() {
+        return Err(blocked_process_api("os.set_env"));
     }
     if name.is_empty() || name.contains('=') || name.contains('\0') || value.contains('\0') {
         return Err("os.set_env invalid name or value".to_string());
@@ -143,8 +164,8 @@ pub fn set_env(name: &str, value: &str) -> Result<(), String> {
 }
 
 pub fn remove_env(name: &str) -> Result<(), String> {
-    if cfg!(target_arch = "wasm32") {
-        return Err("os.remove_env is not available in the browser".to_string());
+    if crate::process_apis_blocked() {
+        return Err(blocked_process_api("os.remove_env"));
     }
     if name.is_empty() || name.contains('=') || name.contains('\0') {
         return Err("os.remove_env invalid name".to_string());
@@ -158,7 +179,7 @@ pub fn env_map() -> Value {
         order: Vec::new(),
         fields: HashMap::new(),
     };
-    if cfg!(not(target_arch = "wasm32")) {
+    if !crate::process_apis_blocked() {
         let mut pairs: Vec<(String, String)> = std::env::vars().collect();
         pairs.sort_by(|a, b| a.0.cmp(&b.0));
         for (key, value) in pairs {

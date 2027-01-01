@@ -6,7 +6,7 @@ import sys;
 @test
 fn platform_and_runtime() {
     var name = os.platform();
-    checks.that(name == "linux" || name == "windows" || name == "macos" || name == "wasm");
+    checks.that(name == "linux" || name == "windows" || name == "macos" || name == "wasm" || name == "ios" || name == "android");
     checks.that(os.cpu_count() >= 1);
     checks.that(os.pid() >= 0);
     checks.eq_string(sys.version(), "0.1.0");

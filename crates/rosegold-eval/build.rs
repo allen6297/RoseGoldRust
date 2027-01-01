@@ -32,7 +32,8 @@ fn compile_http() {
     let native = Path::new(&manifest).join("../../native");
     let header = native.join("host_http.h");
     println!("cargo:rerun-if-changed={}", header.display());
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if target_os == "macos" || target_os == "ios" {
         let source = native.join("host_http_mac.m");
         println!("cargo:rerun-if-changed={}", source.display());
         cc::Build::new()
@@ -83,6 +84,13 @@ fn compile_audio() {
             println!("cargo:rustc-link-lib=dl");
             println!("cargo:rustc-link-lib=pthread");
             println!("cargo:rustc-link-lib=m");
+        }
+        Ok("android") => {
+            println!("cargo:rustc-link-lib=dl");
+            println!("cargo:rustc-link-lib=m");
+        }
+        Ok("ios") => {
+            println!("cargo:rustc-link-lib=pthread");
         }
         _ => {}
     }

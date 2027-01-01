@@ -27,13 +27,62 @@ pub use debug::{
 pub use interp::{
     build_godot_host, bytecode_coverage, dump_ir, emit_llvm, exec_native_file, godot_project_dir,
     install_godot_host, launch_godot_project, link_godot, link_native, link_native_live,
+    link_native_target,
     open_godot, run_file, run_file_debug, run_file_fn, run_file_fn_live, run_file_live,
     run_file_tree_walk, run_source, run_source_debug, run_source_fn, run_source_keep,
-    run_source_tree_walk, test_cases, test_file, test_source, BytecodeFnStatus, DebugLaunch,
-    GuiElement, GuiScreen, Interp, Native, NativeFile, Outcome, Session, SettingOption, TestCase,
+    run_source_tree_walk, set_print_hook, test_cases, test_file, test_source, BytecodeFnStatus,
+    DebugLaunch, GuiElement, GuiScreen, Interp, Native, NativeFile, Outcome, Session,
+    SettingOption, TestCase,
 };
 pub use repl::{Repl, ReplOutcome};
 pub use value::Value;
+
+/// Host name reported by `ui.platform()`. Values: `windows`, `macos`, `linux`,
+/// `ios`, `android`, `web`. `os.platform()` uses the same mobile names, and
+/// reports `wasm` in the browser.
+pub fn host_platform() -> &'static str {
+    if cfg!(target_arch = "wasm32") {
+        "web"
+    } else if cfg!(windows) {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "ios") {
+        "ios"
+    } else if cfg!(target_os = "android") {
+        "android"
+    } else {
+        "linux"
+    }
+}
+
+pub fn host_is_mobile() -> bool {
+    cfg!(any(target_os = "ios", target_os = "android"))
+}
+
+static EMBEDDED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Mark the current process as running guest code through the embed C ABI.
+/// Process-lifetime `std.os` calls are rejected while this is set.
+pub fn set_embedded(on: bool) {
+    if on {
+        EMBEDDED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    } else {
+        let _ = EMBEDDED.try_update(
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+            |n| Some(n.saturating_sub(1)),
+        );
+    }
+}
+
+pub fn is_embedded() -> bool {
+    EMBEDDED.load(std::sync::atomic::Ordering::SeqCst) > 0
+}
+
+pub fn process_apis_blocked() -> bool {
+    cfg!(target_arch = "wasm32") || is_embedded()
+}
 
 #[cfg(test)]
 mod macro_tests {

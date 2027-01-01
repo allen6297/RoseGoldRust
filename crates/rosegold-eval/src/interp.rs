@@ -31,10 +31,18 @@ where
             }
         }
         std::thread::scope(|scope| {
+            let mounted = rosegold_check::vfs_export();
             std::thread::Builder::new()
                 .name("rosegold-interp".into())
                 .stack_size(INTERP_STACK)
-                .spawn_scoped(scope, f)
+                .spawn_scoped(scope, move || {
+                    if let Some((cwd, files)) = mounted {
+                        rosegold_check::vfs_mount_bytes(&cwd, files);
+                    }
+                    let result = f();
+                    rosegold_check::unmount_vfs();
+                    result
+                })
                 .expect("spawn interpreter thread")
                 .join()
                 .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
@@ -65,9 +73,12 @@ fn host_unix_ms() -> i64 {
 }
 
 fn host_has_env(name: &str) -> bool {
+    if crate::process_apis_blocked() {
+        let _ = name;
+        return false;
+    }
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = name;
         false
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -77,9 +88,12 @@ fn host_has_env(name: &str) -> bool {
 }
 
 fn host_env(name: &str) -> Option<String> {
+    if crate::process_apis_blocked() {
+        let _ = name;
+        return None;
+    }
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = name;
         None
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -162,6 +176,23 @@ fn utf16_cmp(a: &str, b: &str) -> i64 {
         std::cmp::Ordering::Less => -1,
         std::cmp::Ordering::Equal => 0,
         std::cmp::Ordering::Greater => 1,
+    }
+}
+
+static PRINT_HOOK: std::sync::Mutex<Option<Box<dyn FnMut(&str) + Send>>> =
+    std::sync::Mutex::new(None);
+
+/// Install a print hook used by the embed C ABI. Pass `None` to clear it.
+/// The interpreter may run on a worker thread, so the hook is process-wide.
+pub fn set_print_hook(hook: Option<Box<dyn FnMut(&str) + Send>>) {
+    *PRINT_HOOK.lock().unwrap_or_else(|e| e.into_inner()) = hook;
+}
+
+fn emit_print_hook(text: &str) {
+    if let Ok(mut slot) = PRINT_HOOK.lock() {
+        if let Some(hook) = slot.as_mut() {
+            hook(text);
+        }
     }
 }
 
@@ -2073,6 +2104,7 @@ impl Interp {
             return;
         }
         self.out.push_str(text);
+        emit_print_hook(text);
         if self.live_stdout {
             use std::io::Write;
             let mut stdout = std::io::stdout();
@@ -6781,12 +6813,13 @@ impl Interp {
                     Some(Value::Int(n)) => *n as i32,
                     _ => return Err(self.runtime("__os.exit code must be Int", line, col)),
                 };
-                if cfg!(target_arch = "wasm32") {
-                    return Err(self.io_throw(
-                        "os.exit is not available in the browser",
-                        line,
-                        col,
-                    ));
+                if crate::process_apis_blocked() {
+                    let msg = if cfg!(target_arch = "wasm32") {
+                        "os.exit is not available in the browser"
+                    } else {
+                        "os.exit is not available when embedded"
+                    };
+                    return Err(self.io_throw(msg, line, col));
                 }
                 std::process::exit(code);
             }
@@ -8852,6 +8885,7 @@ impl Interp {
 pub use llvm::{
     build_godot_host, emit as emit_llvm, exec_native_file, godot_project_dir, install_godot_host,
     launch_godot_project, link_and_run as link_native, link_and_run_live as link_native_live,
+    link_and_run_target as link_native_target,
     link_godot, open_godot, Native, NativeFile,
 };
 

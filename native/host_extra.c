@@ -1,5 +1,7 @@
 /* Compression, TOML, YAML, and process.run for the LLVM/native runtime. */
 
+#include "rg_mobile.h"
+
 #define RG_COMPRESS_MAX (64L * 1024L * 1024L)
 
 static int rg_compress_bytes(const RGValue *v, unsigned char **out, size_t *n, const char *who) {
@@ -1921,6 +1923,13 @@ static void rg_process_run(RGValue *dest, RGValue *args, int32_t argc, int with_
         return;
     }
     program = rg_arg_str(args, 0, argc, with_opts ? "process.run_opts" : "process.run");
+#if RG_MOBILE
+    (void) program;
+    (void) with_opts;
+    rg_throw_str("process.run is not available on " RG_MOBILE_OS);
+    rg_set_void(dest);
+    return;
+#endif
     if (!rg_string_array(&args[1], &argv_items, &nargs)) {
         rg_set_void(dest);
         return;

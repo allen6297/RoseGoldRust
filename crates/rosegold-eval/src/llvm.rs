@@ -3355,7 +3355,20 @@ pub fn link_and_run(
     cwd: &Path,
     headless: bool,
 ) -> Native {
-    link_and_run_stdio(checker, test, output, run, argv, cwd, headless, false)
+    link_and_run_stdio(checker, test, output, run, argv, cwd, headless, false, None)
+}
+
+pub fn link_and_run_target(
+    checker: &Checker,
+    test: bool,
+    output: Option<&Path>,
+    run: bool,
+    argv: &[String],
+    cwd: &Path,
+    headless: bool,
+    target: Option<&str>,
+) -> Native {
+    link_and_run_stdio(checker, test, output, run, argv, cwd, headless, false, target)
 }
 
 pub fn link_and_run_live(
@@ -3367,7 +3380,7 @@ pub fn link_and_run_live(
     cwd: &Path,
     headless: bool,
 ) -> Native {
-    link_and_run_stdio(checker, test, output, run, argv, cwd, headless, true)
+    link_and_run_stdio(checker, test, output, run, argv, cwd, headless, true, None)
 }
 
 fn link_and_run_stdio(
@@ -3379,6 +3392,7 @@ fn link_and_run_stdio(
     cwd: &Path,
     headless: bool,
     live: bool,
+    target: Option<&str>,
 ) -> Native {
     let ir = emit(checker, test);
     if !test && !ir.contains("define i32 @main(") && !ir.contains("{ not lowered to llvm }") {
@@ -3397,14 +3411,33 @@ fn link_and_run_stdio(
             message: "cannot link: some functions were not lowered to llvm".to_string(),
         };
     }
-    let Some(clang) = find_clang() else {
-        return Native {
-            ok: false,
-            exit_code: 1,
-            stdout: String::new(),
-            message: "llvm --link needs clang on PATH (LLVM 15+)".to_string(),
-        };
+    let triple = target.map(str::trim).filter(|t| !t.is_empty());
+    if run {
+        if let Some(triple) = triple {
+            if !target_runs_on_host(triple) {
+                return Native {
+                    ok: false,
+                    exit_code: 1,
+                    stdout: String::new(),
+                    message: format!(
+                        "llvm --run cannot execute a {triple} binary on this host; use --link -o"
+                    ),
+                };
+            }
+        }
+    }
+    let toolchain = match find_toolchain(triple) {
+        Ok(found) => found,
+        Err(message) => {
+            return Native {
+                ok: false,
+                exit_code: 1,
+                stdout: String::new(),
+                message,
+            };
+        }
     };
+    let clang = toolchain.clang.clone();
     let native = resolve_native_dir(cwd);
     if !is_native_dir(&native) {
         return Native {
@@ -3425,7 +3458,14 @@ fn link_and_run_stdio(
             };
         }
     };
-    let stamp = link_stamp(&ir, test, &native, &clang, checker_uses_ffi(checker));
+    let stamp = link_stamp(
+        &ir,
+        test,
+        &native,
+        &clang,
+        checker_uses_ffi(checker),
+        triple.unwrap_or(""),
+    );
     let cached = with_exe(cache.join(format!("l{stamp}")));
     let out = output
         .map(|p| with_exe(cwd.join(p)))
@@ -3463,26 +3503,38 @@ fn link_and_run_stdio(
             .arg("-g")
             .arg("-Wno-override-module")
             .arg("-I")
-            .arg(native.display().to_string())
-            .arg("-o")
+            .arg(native.display().to_string());
+        for flag in &toolchain.flags {
+            cmd.arg(flag);
+        }
+        cmd.arg("-o")
             .arg(cached.display().to_string())
             .arg(ll.display().to_string())
             .arg(runtime.display().to_string());
         add_ffi_link_inputs(&mut cmd, &native, checker_uses_ffi(checker));
-        add_macos_ui_link(&mut cmd, &native);
-        add_http_link(&mut cmd);
-        add_audio_link(&mut cmd);
-        if cfg!(windows) {
-            cmd.args([
-                "-luser32",
-                "-lgdi32",
-                "-lole32",
-                "-luuid",
-                "-lwindowscodecs",
-            ]);
-        } else {
-            cmd.arg("-lm");
-            add_unix_dl(&mut cmd);
+        add_target_ui_link(&mut cmd, &native, toolchain.os);
+        add_http_link_for(&mut cmd, toolchain.os);
+        add_audio_link_for(&mut cmd, toolchain.os);
+        match toolchain.os {
+            TargetOs::Windows => {
+                cmd.args([
+                    "-luser32",
+                    "-lgdi32",
+                    "-lole32",
+                    "-luuid",
+                    "-lwindowscodecs",
+                ]);
+            }
+            TargetOs::Android => {
+                cmd.arg("-lm");
+            }
+            TargetOs::Ios | TargetOs::Macos => {
+                cmd.arg("-lm");
+            }
+            TargetOs::Linux => {
+                cmd.arg("-lm");
+                cmd.arg("-ldl");
+            }
         }
         let link = cmd.output();
         let _ = fs::remove_dir_all(&tmp);
@@ -3855,6 +3907,309 @@ fn add_macos_ui_link(cmd: &mut Command, native: &Path) {
 fn add_http_link(cmd: &mut Command) {
     if cfg!(windows) {
         cmd.arg("-lwinhttp");
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TargetOs {
+    Windows,
+    Macos,
+    Linux,
+    Ios,
+    Android,
+}
+
+struct Toolchain {
+    clang: PathBuf,
+    flags: Vec<String>,
+    os: TargetOs,
+}
+
+fn host_os() -> TargetOs {
+    if cfg!(windows) {
+        TargetOs::Windows
+    } else if cfg!(target_os = "macos") {
+        TargetOs::Macos
+    } else if cfg!(target_os = "ios") {
+        TargetOs::Ios
+    } else if cfg!(target_os = "android") {
+        TargetOs::Android
+    } else {
+        TargetOs::Linux
+    }
+}
+
+fn target_os_of(triple: &str) -> Option<TargetOs> {
+    let t = triple.to_ascii_lowercase();
+    if t.contains("windows") || t.contains("win32") {
+        Some(TargetOs::Windows)
+    } else if t.contains("apple-ios") || t.contains("apple-tvos") {
+        Some(TargetOs::Ios)
+    } else if t.contains("apple-darwin") || t.contains("apple-macos") {
+        Some(TargetOs::Macos)
+    } else if t.contains("android") {
+        Some(TargetOs::Android)
+    } else if t.contains("linux") {
+        Some(TargetOs::Linux)
+    } else {
+        None
+    }
+}
+
+fn target_runs_on_host(triple: &str) -> bool {
+    match target_os_of(triple) {
+        Some(os) => os == host_os() && host_arch_matches(triple),
+        None => false,
+    }
+}
+
+fn host_arch_matches(triple: &str) -> bool {
+    let t = triple.to_ascii_lowercase();
+    if cfg!(target_arch = "x86_64") {
+        t.contains("x86_64")
+    } else if cfg!(target_arch = "aarch64") {
+        t.contains("aarch64") || t.contains("arm64")
+    } else {
+        false
+    }
+}
+
+fn find_toolchain(triple: Option<&str>) -> Result<Toolchain, String> {
+    let Some(triple) = triple else {
+        let clang = find_clang().ok_or_else(|| "llvm --link needs clang on PATH (LLVM 15+)".to_string())?;
+        return Ok(Toolchain {
+            clang,
+            flags: Vec::new(),
+            os: host_os(),
+        });
+    };
+    let os = target_os_of(triple).ok_or_else(|| {
+        format!("unsupported llvm --target '{triple}'; use an iOS, Android, or host triple")
+    })?;
+    match os {
+        TargetOs::Ios => ios_toolchain(triple),
+        TargetOs::Android => android_toolchain(triple),
+        _ if target_runs_on_host(triple) || os == host_os() => {
+            let clang = find_clang().ok_or_else(|| "llvm --link needs clang on PATH (LLVM 15+)".to_string())?;
+            Ok(Toolchain {
+                clang,
+                flags: vec!["-target".into(), clang_triple(triple)],
+                os,
+            })
+        }
+        _ => Err(format!(
+            "llvm --target {triple} needs a matching SDK/NDK clang; host cannot link this triple"
+        )),
+    }
+}
+
+fn clang_triple(triple: &str) -> String {
+    let t = triple.to_ascii_lowercase();
+    if t.contains("ios-sim") || t.ends_with("apple-ios-sim") {
+        if t.starts_with("x86_64") {
+            return "x86_64-apple-ios-simulator".into();
+        }
+        return "arm64-apple-ios-simulator".into();
+    }
+    if t.contains("apple-ios") {
+        if t.starts_with("x86_64") {
+            return "x86_64-apple-ios".into();
+        }
+        return "arm64-apple-ios".into();
+    }
+    triple.to_string()
+}
+
+fn ios_toolchain(triple: &str) -> Result<Toolchain, String> {
+    if !cfg!(target_os = "macos") {
+        return Err(
+            "llvm --target iOS needs Xcode on macOS (xcrun --sdk iphoneos)".to_string(),
+        );
+    }
+    let sim = triple.to_ascii_lowercase().contains("sim")
+        || triple.to_ascii_lowercase().starts_with("x86_64-apple-ios");
+    let sdk = if sim { "iphonesimulator" } else { "iphoneos" };
+    let sdk_path = xcrun_sdk_path(sdk)?;
+    let clang = xcrun_clang(sdk).or_else(find_clang).ok_or_else(|| {
+        format!("llvm --target {triple} needs Xcode clang for SDK {sdk}")
+    })?;
+    let clang_triple = clang_triple(triple);
+    let min = if sim {
+        format!("-mios-simulator-version-min=13.0")
+    } else {
+        format!("-miphoneos-version-min=13.0")
+    };
+    Ok(Toolchain {
+        clang,
+        flags: vec![
+            "-target".into(),
+            clang_triple,
+            "-isysroot".into(),
+            sdk_path,
+            min,
+        ],
+        os: TargetOs::Ios,
+    })
+}
+
+fn xcrun_sdk_path(sdk: &str) -> Result<String, String> {
+    let out = Command::new("xcrun")
+        .args(["--sdk", sdk, "--show-sdk-path"])
+        .output()
+        .map_err(|err| format!("xcrun failed: {err}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "xcrun --sdk {sdk} --show-sdk-path failed; install Xcode and the iOS SDK"
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+fn xcrun_clang(sdk: &str) -> Option<PathBuf> {
+    let out = Command::new("xcrun")
+        .args(["--sdk", sdk, "-f", "clang"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let path = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    if path.is_file() {
+        Some(path)
+    } else {
+        None
+    }
+}
+
+fn android_toolchain(triple: &str) -> Result<Toolchain, String> {
+    let ndk = find_android_ndk().ok_or_else(|| {
+        "llvm --target Android needs the NDK; set ANDROID_NDK_HOME or ANDROID_NDK_ROOT".to_string()
+    })?;
+    let api = std::env::var("ROSEGOLD_ANDROID_API").unwrap_or_else(|_| "24".into());
+    let clang_name = android_clang_name(triple, &api)?;
+    let prebuilt = ndk_prebuilt(&ndk).ok_or_else(|| {
+        format!("Android NDK at {} has no llvm prebuilt toolchain", ndk.display())
+    })?;
+    let clang = prebuilt.join("bin").join(&clang_name);
+    let clang = if clang.is_file() {
+        clang
+    } else {
+        let fallback = prebuilt.join("bin").join(if cfg!(windows) { "clang.exe" } else { "clang" });
+        if fallback.is_file() {
+            fallback
+        } else {
+            return Err(format!(
+                "NDK clang '{clang_name}' not found under {}",
+                prebuilt.display()
+            ));
+        }
+    };
+    Ok(Toolchain {
+        clang,
+        flags: vec!["-target".into(), android_target_flag(triple, &api)],
+        os: TargetOs::Android,
+    })
+}
+
+fn android_clang_name(triple: &str, api: &str) -> Result<String, String> {
+    let t = triple.to_ascii_lowercase();
+    let stem = if t.starts_with("aarch64") {
+        "aarch64-linux-android"
+    } else if t.starts_with("x86_64") {
+        "x86_64-linux-android"
+    } else if t.starts_with("armv7") || t.starts_with("arm-") || t.contains("androideabi") {
+        "armv7a-linux-androideabi"
+    } else if t.starts_with("i686") {
+        "i686-linux-android"
+    } else {
+        return Err(format!("unsupported Android triple '{triple}'"));
+    };
+    let exe = if cfg!(windows) { ".cmd" } else { "" };
+    Ok(format!("{stem}{api}-clang{exe}"))
+}
+
+fn android_target_flag(triple: &str, api: &str) -> String {
+    let t = triple.to_ascii_lowercase();
+    if t.starts_with("aarch64") {
+        format!("aarch64-linux-android{api}")
+    } else if t.starts_with("x86_64") {
+        format!("x86_64-linux-android{api}")
+    } else if t.starts_with("i686") {
+        format!("i686-linux-android{api}")
+    } else {
+        format!("armv7a-linux-androideabi{api}")
+    }
+}
+
+fn find_android_ndk() -> Option<PathBuf> {
+    for key in ["ANDROID_NDK_HOME", "ANDROID_NDK_ROOT", "NDK_HOME"] {
+        if let Ok(val) = std::env::var(key) {
+            let path = PathBuf::from(val);
+            if path.is_dir() {
+                return Some(path);
+            }
+        }
+    }
+    if let Ok(sdk) = std::env::var("ANDROID_HOME").or_else(|_| std::env::var("ANDROID_SDK_ROOT")) {
+        let ndk_root = PathBuf::from(sdk).join("ndk");
+        if let Ok(rd) = fs::read_dir(&ndk_root) {
+            let mut vers: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+            vers.sort();
+            if let Some(last) = vers.pop() {
+                return Some(last);
+            }
+        }
+        let bundle = PathBuf::from(std::env::var("ANDROID_HOME").unwrap_or_default()).join("ndk-bundle");
+        if bundle.is_dir() {
+            return Some(bundle);
+        }
+    }
+    None
+}
+
+fn ndk_prebuilt(ndk: &Path) -> Option<PathBuf> {
+    let root = ndk.join("toolchains").join("llvm").join("prebuilt");
+    let Ok(rd) = fs::read_dir(&root) else {
+        return None;
+    };
+    rd.flatten().map(|e| e.path()).find(|p| p.is_dir())
+}
+
+fn add_target_ui_link(cmd: &mut Command, native: &Path, os: TargetOs) {
+    match os {
+        TargetOs::Macos => add_macos_ui_link(cmd, native),
+        TargetOs::Ios => {
+            let http = native.join("host_http_mac.m");
+            cmd.arg("-fobjc-arc")
+                .arg("-x")
+                .arg("objective-c")
+                .arg(http.display().to_string())
+                .arg("-x")
+                .arg("none")
+                .args(["-framework", "Foundation"]);
+        }
+        _ => {}
+    }
+}
+
+fn add_http_link_for(cmd: &mut Command, os: TargetOs) {
+    if os == TargetOs::Windows {
+        cmd.arg("-lwinhttp");
+    }
+}
+
+fn add_audio_link_for(cmd: &mut Command, os: TargetOs) {
+    match os {
+        TargetOs::Windows => {
+            cmd.args(["-lole32", "-luuid"]);
+        }
+        TargetOs::Macos => {
+            cmd.args(["-framework", "AudioToolbox"]);
+        }
+        TargetOs::Linux => {
+            cmd.arg("-lpthread");
+        }
+        TargetOs::Ios | TargetOs::Android => {}
     }
 }
 
@@ -4529,7 +4884,7 @@ fn absolute(path: &Path) -> PathBuf {
     normalize_path(&path)
 }
 
-fn link_stamp(ir: &str, test: bool, native: &Path, clang: &Path, ffi: bool) -> String {
+fn link_stamp(ir: &str, test: bool, native: &Path, clang: &Path, ffi: bool, target: &str) -> String {
     let mut hash = 0xcbf29ce484222325u64;
     let mut mix = |bytes: &[u8]| {
         for byte in bytes {
@@ -4580,6 +4935,7 @@ fn link_stamp(ir: &str, test: bool, native: &Path, clang: &Path, ffi: bool) -> S
         }
     }
     mix(clang.display().to_string().as_bytes());
+    mix(target.as_bytes());
     format!("{hash:016x}")
 }
 

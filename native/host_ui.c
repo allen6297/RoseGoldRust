@@ -1,3 +1,5 @@
+#include "rg_mobile.h"
+
 static int32_t rg_ui_forced_headless(void) {
     const char *e = getenv("RG_UI_HEADLESS");
     if (e == NULL || e[0] == '\0' || strcmp(e, "0") == 0) {
@@ -80,7 +82,9 @@ static const char *rg_ui_requested_backend(void) {
 }
 
 static const char *rg_ui_platform_backend(void) {
-#if defined(_WIN32)
+#if RG_MOBILE
+    return "none";
+#elif defined(_WIN32)
     return "win32";
 #elif defined(__APPLE__)
     return "cocoa";
@@ -997,7 +1001,7 @@ static void rg_ui_clipboard_set_os(const char *s) {
     CloseClipboard();
 }
 
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) && !RG_MOBILE
 
 #include "host_cocoa.h"
 
@@ -1345,6 +1349,10 @@ static void rg_ui_cursor_hwnd(RGWin *win) {
 static void rg_ui_clipboard_set_os(const char *s) {
     rg_cocoa_clipboard_set(s);
 }
+
+#elif RG_MOBILE
+
+#include "host_ui_mobile.inc"
 
 #else
 
@@ -1985,7 +1993,9 @@ static int32_t rg_ui_native_available(void) {
     if (!rg_ui_backend_allows_native()) {
         return 0;
     }
-#if defined(__APPLE__)
+#if RG_MOBILE
+    return 0;
+#elif defined(__APPLE__)
     return rg_cocoa_available();
 #elif defined(_WIN32)
     return 1;
@@ -2020,7 +2030,9 @@ static RgUiBackend rg_ui_headless_backend = {
 };
 
 static RgUiBackend rg_ui_native_backend = {
-#if defined(_WIN32)
+#if RG_MOBILE
+    "none",
+#elif defined(_WIN32)
     "win32",
 #elif defined(__APPLE__)
     "cocoa",
@@ -2135,7 +2147,9 @@ static void rg_ui_call(RGValue *dest, const char *name, RGValue *args, int32_t a
         return;
     }
     if (strcmp(name, "platform") == 0) {
-#if defined(_WIN32)
+#if RG_MOBILE
+        rg_set_string(dest, RG_MOBILE_OS);
+#elif defined(_WIN32)
         rg_set_string(dest, "windows");
 #elif defined(__APPLE__)
         rg_set_string(dest, "macos");

@@ -3,7 +3,9 @@
 //! (including XWayland when `DISPLAY` is set), and macOS uses AppKit through
 //! the Objective-C host in `native/host_cocoa.m`. Headless sessions keep
 //! software windows and refuse a visible open. The browser/wasm build uses the
-//! web backend: a window is a panel in the page.
+//! web backend: a window is a panel in the page. iOS and Android use a mobile
+//! stub: `ui.backend()` is `none`, `ui.supports("visible")` is false, and a
+//! visible `open` throws.
 
 use std::sync::Mutex;
 
@@ -13,7 +15,13 @@ mod cocoa;
 #[cfg(windows)]
 #[path = "win32.rs"]
 mod win32;
-#[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+#[cfg(all(
+    unix,
+    not(target_os = "macos"),
+    not(target_os = "ios"),
+    not(target_os = "android"),
+    not(target_arch = "wasm32")
+))]
 #[path = "x11.rs"]
 mod x11;
 
@@ -74,10 +82,18 @@ pub(super) trait UiBackend {
 
 struct HeadlessBackend;
 struct WebBackend;
+#[cfg(any(target_os = "ios", target_os = "android"))]
+struct MobileBackend;
 
 #[cfg(windows)]
 struct Win32Backend;
-#[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+#[cfg(all(
+    unix,
+    not(target_os = "macos"),
+    not(target_os = "ios"),
+    not(target_os = "android"),
+    not(target_arch = "wasm32")
+))]
 struct X11Backend;
 #[cfg(target_os = "macos")]
 struct CocoaBackend;
@@ -111,6 +127,31 @@ fn desktop_supports(feature: &str, available: bool) -> bool {
 }
 
 impl UiBackend for HeadlessBackend {
+    fn name(&self) -> &'static str {
+        "none"
+    }
+    fn available(&self) -> bool {
+        false
+    }
+    fn supports(&self, feature: &str) -> bool {
+        software_supports(feature)
+    }
+    fn open(&self, _id: i64, _title: &str, _w: i32, _h: i32, _visible: bool) -> Option<isize> {
+        None
+    }
+    fn destroy(&self, _hwnd: isize) {}
+    fn show(&self, _hwnd: isize, _visible: bool) {}
+    fn set_title(&self, _hwnd: isize, _title: &str) {}
+    fn set_client_size(&self, _hwnd: isize, _w: i32, _h: i32) {}
+    fn present(&self, _hwnd: isize, _fb: &[u32], _w: i32, _h: i32) {}
+    fn set_cursor(&self, _hwnd: isize, _kind: i32) {}
+    fn pump(&self) -> Vec<NativeEvent> {
+        Vec::new()
+    }
+}
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+impl UiBackend for MobileBackend {
     fn name(&self) -> &'static str {
         "none"
     }
@@ -320,7 +361,13 @@ impl UiBackend for Win32Backend {
     }
 }
 
-#[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+#[cfg(all(
+    unix,
+    not(target_os = "macos"),
+    not(target_os = "ios"),
+    not(target_os = "android"),
+    not(target_arch = "wasm32")
+))]
 impl UiBackend for X11Backend {
     fn name(&self) -> &'static str {
         "x11"
@@ -414,6 +461,8 @@ fn normalize_name(name: &str) -> String {
 fn platform_default_name() -> &'static str {
     if cfg!(target_arch = "wasm32") {
         "web"
+    } else if cfg!(any(target_os = "ios", target_os = "android")) {
+        "none"
     } else if cfg!(windows) {
         "win32"
     } else if cfg!(target_os = "macos") {
@@ -452,6 +501,8 @@ fn compiled_backend(name: &str) -> bool {
         "x11" => cfg!(all(
             unix,
             not(target_os = "macos"),
+            not(target_os = "ios"),
+            not(target_os = "android"),
             not(target_arch = "wasm32")
         )),
         "cocoa" => cfg!(target_os = "macos"),
@@ -467,11 +518,22 @@ fn with_backend<T>(f: impl FnOnce(&dyn UiBackend) -> T) -> T {
     if cfg!(target_arch = "wasm32") || requested == "canvas" || requested == "web" {
         return f(&WebBackend);
     }
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    {
+        let _ = requested;
+        return f(&MobileBackend);
+    }
     #[cfg(windows)]
     if requested == "win32" {
         return f(&Win32Backend);
     }
-    #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+    #[cfg(all(
+        unix,
+        not(target_os = "macos"),
+        not(target_os = "ios"),
+        not(target_os = "android"),
+        not(target_arch = "wasm32")
+    ))]
     if requested == "x11" {
         return f(&X11Backend);
     }
@@ -530,7 +592,11 @@ pub(super) fn reset_backend_override() {
 }
 
 pub(super) fn visible_open_error() -> &'static str {
-    "cannot create window"
+    if cfg!(any(target_os = "ios", target_os = "android")) {
+        "std.ui mobile backend is not available"
+    } else {
+        "cannot create window"
+    }
 }
 
 pub(super) fn open(id: i64, title: &str, w: i32, h: i32, visible: bool) -> Option<isize> {
