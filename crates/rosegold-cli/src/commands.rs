@@ -110,13 +110,16 @@ pub fn execute(args: &[String], cwd: &Path, stdin: &str) -> i32 {
     if is_command(cmd, "web") {
         return crate::web::web_program(rest, cwd);
     }
+    if cmd == "mobile" {
+        return crate::mobile::mobile_program(rest, cwd);
+    }
     if is_command(cmd, "version") {
         println!("version : {VERSION}");
         return 0;
     }
     eprintln!("Unknown command: {cmd}");
     eprintln!(
-        "Commands: check, run, repl, test, fmt, new, ide, lsp, dap, ir, llvm, godot, web, version, help"
+        "Commands: check, run, repl, test, fmt, new, ide, lsp, dap, ir, llvm, godot, web, mobile, version, help"
     );
     2
 }
@@ -1337,6 +1340,9 @@ fn print_help() {
     println!("      godot --run [file]");
     print_aliases("web");
     println!("      web [file] [-o out.html] [--serve]");
+    println!("  mobile");
+    println!("      mobile new <name> [--ios] [--android]");
+    println!("      mobile build [--ios] [--android] [dir]");
     print_aliases("version");
     println!("      version");
 }

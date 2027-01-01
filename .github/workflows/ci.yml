@@ -287,7 +287,7 @@ jobs:
 
   ios:
     runs-on: macos-15-intel
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -317,9 +317,20 @@ jobs:
           ./target/debug/rg llvm --target aarch64-apple-ios-sim --link examples/hello.rg -o /tmp/hello-ios-sim
           test -f /tmp/hello-ios-sim
 
+      - name: iOS sample app
+        run: bash scripts/mobile_ios_smoke.sh
+
+      - name: iOS sample screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-sample-screenshot
+          path: ${{ runner.temp }}/rg-mobile-ios/ios-sample.png
+          if-no-files-found: ignore
+
   android:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -362,6 +373,41 @@ jobs:
           ./target/debug/rg llvm --target aarch64-linux-android --link examples/hello.rg -o /tmp/hello-android
           test -f /tmp/hello-android
           file /tmp/hello-android | grep -q aarch64
+
+      - name: Android sample app
+        run: |
+          set -euo pipefail
+          source scripts/android_env.sh
+          if [ -z "${ANDROID_HOME:-}" ] && [ -d /usr/local/lib/android/sdk ]; then
+            echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
+            export ANDROID_HOME=/usr/local/lib/android/sdk
+          fi
+          bash scripts/mobile_android_smoke.sh
+
+      - name: enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: Android emulator sample
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          script: bash scripts/mobile_android_launch.sh
+
+      - name: Android sample screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-sample-screenshot
+          path: ${{ runner.temp }}/rg-mobile-android/android-sample.png
+          if-no-files-found: ignore
 
   ui-gpui:
     runs-on: ubuntu-latest

@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Install and launch the sample APK built by mobile_android_smoke.sh.
+set -euo pipefail
+WORK="${RUNNER_TEMP:-/tmp}/rg-mobile-android"
+APK="$WORK/SampleApp/android/app/build/outputs/apk/debug/app-debug.apk"
+test -f "$APK"
+
+adb wait-for-device
+adb shell input keyevent 82 >/dev/null 2>&1 || true
+adb logcat -c || true
+adb install -r "$APK"
+adb shell am start -W -n com.rosegold.sampleapp/.MainActivity
+
+OUT=""
+for _ in $(seq 1 30); do
+  if OUT="$(adb shell run-as com.rosegold.sampleapp cat files/rosegold-output.txt 2>/dev/null | tr -d '\r')" \
+    && [[ -n "$OUT" ]]; then
+    break
+  fi
+  sleep 1
+done
+
+if [[ -z "$OUT" ]]; then
+  echo "sample app did not write rosegold-output.txt" >&2
+  adb shell run-as com.rosegold.sampleapp ls -l files || true
+  adb logcat -d -t 200 || true
+  exit 1
+fi
+
+echo "$OUT"
+if ! echo "$OUT" | grep -q "hello from RoseGold"; then
+  echo "sample output did not contain the expected line" >&2
+  adb logcat -d -t 200 || true
+  exit 1
+fi
+SHOT="${RG_MOBILE_SHOT:-$WORK/android-sample.png}"
+adb exec-out screencap -p > "$SHOT"
+test -s "$SHOT"

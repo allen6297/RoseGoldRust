@@ -1,6 +1,7 @@
 mod commands;
 mod dap;
 mod format;
+mod mobile;
 mod project;
 mod repl;
 mod scaffold;
