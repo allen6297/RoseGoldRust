@@ -5,9 +5,9 @@ from view import Image;
 from view import BindingInt;
 
 class SettingsModel {
-    signal changed();
     var volume: Int = 40;
     var items: Array[String] = ["Inbox"];
+    signal changed();
 
     fn set_volume(self, value: Int) {
         volume = value;
@@ -28,17 +28,14 @@ struct SettingsView {
         var form = view.vstack(8);
         form.add(Text { text: f"Volume {model.volume}" });
         form.add(view.bind_slider(view.slider(model.volume, 0, 100, fn (value: Int) {
-        }), BindingInt {
-            get: fn (): Int {
-                return model.volume;
-            },
-            set: fn (value: Int) {
-                model.set_volume(value);
-            }
-        }));
+        }), BindingInt { get: fn (): Int {
+            return model.volume;
+        }, set: fn (value: Int) {
+            model.set_volume(value);
+        } }));
         form.add(view.toggle(true, "Notify", fn () {
         }));
-        form.add(view.text_field( "Ada", "Name"));
+        form.add(view.text_field("Ada", "Name"));
         form.add(view.image("examples/assets/dot.png"));
         form.add(view.foreach(model.items, fn (item: String): Node {
             return Text { text: item };
