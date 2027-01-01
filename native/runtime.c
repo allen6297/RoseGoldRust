@@ -5541,6 +5541,14 @@ void rg_host_call(RGValue *dest, const char *module, const char *name, RGValue *
         rg_ui_call(dest, name, args, argc);
         return;
     }
+    if (strcmp(module, "__view") == 0) {
+        if (strcmp(name, "call_body") != 0 || argc != 1 || args == NULL) {
+            rg_fail("unknown function __view");
+            return;
+        }
+        rg_call_method(dest, args, 1, "body");
+        return;
+    }
     if (strcmp(module, "__audio") == 0) {
         rg_audio_call(dest, name, args, argc);
         return;

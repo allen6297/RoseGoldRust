@@ -1550,12 +1550,22 @@ fn ordered_parents(checker: &Checker) -> Vec<(String, String)> {
 }
 
 fn ordered_enums(checker: &Checker) -> Vec<rosegold_syntax::EnumDecl> {
-    checker
-        .enums
-        .borrow()
-        .values()
-        .map(|en| (**en).clone())
-        .collect()
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for en in checker.enums.borrow().values() {
+        if seen.insert(en.name.clone()) {
+            out.push((**en).clone());
+        }
+    }
+    for module in checker.loaded.borrow().values() {
+        let module = module.borrow();
+        for en in module.enums.values().chain(module.export_enums.values()) {
+            if seen.insert(en.name.clone()) {
+                out.push((**en).clone());
+            }
+        }
+    }
+    out
 }
 
 fn type_method(checker: &Checker, key: &str) -> Option<FnRc> {
@@ -1645,11 +1655,22 @@ fn call_symbol(checker: &Checker, module: &str, name: &str) -> String {
 }
 
 fn is_enum_variant(checker: &Checker, name: &str) -> bool {
-    checker
+    if checker
         .enums
         .borrow()
         .values()
         .any(|en| en.variants.iter().any(|v| v.name == name))
+    {
+        return true;
+    }
+    checker.loaded.borrow().values().any(|module| {
+        let module = module.borrow();
+        module
+            .enums
+            .values()
+            .chain(module.export_enums.values())
+            .any(|en| en.variants.iter().any(|v| v.name == name))
+    })
 }
 
 fn is_signal_method(name: &str) -> bool {
@@ -3369,7 +3390,9 @@ pub fn link_and_run_target(
     headless: bool,
     target: Option<&str>,
 ) -> Native {
-    link_and_run_stdio(checker, test, output, run, argv, cwd, headless, false, target)
+    link_and_run_stdio(
+        checker, test, output, run, argv, cwd, headless, false, target,
+    )
 }
 
 pub fn link_and_run_live(
@@ -3977,7 +4000,8 @@ fn host_arch_matches(triple: &str) -> bool {
 
 fn find_toolchain(triple: Option<&str>) -> Result<Toolchain, String> {
     let Some(triple) = triple else {
-        let clang = find_clang().ok_or_else(|| "llvm --link needs clang on PATH (LLVM 15+)".to_string())?;
+        let clang =
+            find_clang().ok_or_else(|| "llvm --link needs clang on PATH (LLVM 15+)".to_string())?;
         return Ok(Toolchain {
             clang,
             flags: Vec::new(),
@@ -3991,7 +4015,8 @@ fn find_toolchain(triple: Option<&str>) -> Result<Toolchain, String> {
         TargetOs::Ios => ios_toolchain(triple),
         TargetOs::Android => android_toolchain(triple),
         _ if target_runs_on_host(triple) || os == host_os() => {
-            let clang = find_clang().ok_or_else(|| "llvm --link needs clang on PATH (LLVM 15+)".to_string())?;
+            let clang = find_clang()
+                .ok_or_else(|| "llvm --link needs clang on PATH (LLVM 15+)".to_string())?;
             Ok(Toolchain {
                 clang,
                 flags: vec!["-target".into(), clang_triple(triple)],
@@ -4023,17 +4048,15 @@ fn clang_triple(triple: &str) -> String {
 
 fn ios_toolchain(triple: &str) -> Result<Toolchain, String> {
     if !cfg!(target_os = "macos") {
-        return Err(
-            "llvm --target iOS needs Xcode on macOS (xcrun --sdk iphoneos)".to_string(),
-        );
+        return Err("llvm --target iOS needs Xcode on macOS (xcrun --sdk iphoneos)".to_string());
     }
     let sim = triple.to_ascii_lowercase().contains("sim")
         || triple.to_ascii_lowercase().starts_with("x86_64-apple-ios");
     let sdk = if sim { "iphonesimulator" } else { "iphoneos" };
     let sdk_path = xcrun_sdk_path(sdk)?;
-    let clang = xcrun_clang(sdk).or_else(find_clang).ok_or_else(|| {
-        format!("llvm --target {triple} needs Xcode clang for SDK {sdk}")
-    })?;
+    let clang = xcrun_clang(sdk)
+        .or_else(find_clang)
+        .ok_or_else(|| format!("llvm --target {triple} needs Xcode clang for SDK {sdk}"))?;
     let clang_triple = clang_triple(triple);
     let min = if sim {
         format!("-mios-simulator-version-min=13.0")
@@ -4089,13 +4112,18 @@ fn android_toolchain(triple: &str) -> Result<Toolchain, String> {
     let api = std::env::var("ROSEGOLD_ANDROID_API").unwrap_or_else(|_| "24".into());
     let clang_name = android_clang_name(triple, &api)?;
     let prebuilt = ndk_prebuilt(&ndk).ok_or_else(|| {
-        format!("Android NDK at {} has no llvm prebuilt toolchain", ndk.display())
+        format!(
+            "Android NDK at {} has no llvm prebuilt toolchain",
+            ndk.display()
+        )
     })?;
     let clang = prebuilt.join("bin").join(&clang_name);
     let clang = if clang.is_file() {
         clang
     } else {
-        let fallback = prebuilt.join("bin").join(if cfg!(windows) { "clang.exe" } else { "clang" });
+        let fallback = prebuilt
+            .join("bin")
+            .join(if cfg!(windows) { "clang.exe" } else { "clang" });
         if fallback.is_file() {
             fallback
         } else {
@@ -4154,13 +4182,18 @@ fn find_android_ndk() -> Option<PathBuf> {
     if let Ok(sdk) = std::env::var("ANDROID_HOME").or_else(|_| std::env::var("ANDROID_SDK_ROOT")) {
         let ndk_root = PathBuf::from(sdk).join("ndk");
         if let Ok(rd) = fs::read_dir(&ndk_root) {
-            let mut vers: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+            let mut vers: Vec<PathBuf> = rd
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect();
             vers.sort();
             if let Some(last) = vers.pop() {
                 return Some(last);
             }
         }
-        let bundle = PathBuf::from(std::env::var("ANDROID_HOME").unwrap_or_default()).join("ndk-bundle");
+        let bundle =
+            PathBuf::from(std::env::var("ANDROID_HOME").unwrap_or_default()).join("ndk-bundle");
         if bundle.is_dir() {
             return Some(bundle);
         }
@@ -4885,7 +4918,14 @@ fn absolute(path: &Path) -> PathBuf {
     normalize_path(&path)
 }
 
-fn link_stamp(ir: &str, test: bool, native: &Path, clang: &Path, ffi: bool, target: &str) -> String {
+fn link_stamp(
+    ir: &str,
+    test: bool,
+    native: &Path,
+    clang: &Path,
+    ffi: bool,
+    target: &str,
+) -> String {
     let mut hash = 0xcbf29ce484222325u64;
     let mut mix = |bytes: &[u8]| {
         for byte in bytes {
