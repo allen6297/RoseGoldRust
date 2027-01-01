@@ -93,6 +93,7 @@ const expectOk = new Set([
   "html",
   "ui",
   "native-ui",
+  "view-settings",
 ]);
 
 let failed = 0;
