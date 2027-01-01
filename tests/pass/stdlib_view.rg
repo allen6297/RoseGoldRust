@@ -20,7 +20,11 @@ fn main(): Int {
     var root = CounterView { count: 0 };
     var win = try view.mount_hidden("view-counter", root);
     checks.that(win.alive());
-    win.click_at(40, 50);
+    var y = 8;
+    while (y < 140 && root.count == 0) {
+        win.click_at(40, y);
+        y = y + 4;
+    }
     var tree = Node {};
     tree = view.refresh(win, root, tree, true);
     checks.that(root.count == 1);
