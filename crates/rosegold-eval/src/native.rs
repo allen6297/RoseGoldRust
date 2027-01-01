@@ -12,6 +12,9 @@ use std::sync::Mutex;
 #[cfg(target_os = "macos")]
 #[path = "cocoa.rs"]
 mod cocoa;
+#[cfg(all(feature = "ui-gpui", not(target_arch = "wasm32")))]
+#[path = "gpui_backend.rs"]
+mod gpui_backend;
 #[cfg(windows)]
 #[path = "win32.rs"]
 mod win32;
@@ -97,6 +100,8 @@ struct Win32Backend;
 struct X11Backend;
 #[cfg(target_os = "macos")]
 struct CocoaBackend;
+#[cfg(all(feature = "ui-gpui", not(target_arch = "wasm32")))]
+struct GpuiBackend;
 
 static OVERRIDE: Mutex<Option<String>> = Mutex::new(None);
 
@@ -447,6 +452,49 @@ impl UiBackend for CocoaBackend {
     }
 }
 
+#[cfg(all(feature = "ui-gpui", not(target_arch = "wasm32")))]
+impl UiBackend for GpuiBackend {
+    fn name(&self) -> &'static str {
+        "gpui"
+    }
+    fn available(&self) -> bool {
+        gpui_backend::available()
+    }
+    fn supports(&self, feature: &str) -> bool {
+        if software_supports(feature) {
+            return true;
+        }
+        self.available() && matches!(feature, "visible" | "windows" | "cursor")
+    }
+    fn open(&self, id: i64, title: &str, w: i32, h: i32, visible: bool) -> Option<isize> {
+        if !visible || !self.available() {
+            return None;
+        }
+        gpui_backend::open(id, title, w, h)
+    }
+    fn destroy(&self, hwnd: isize) {
+        gpui_backend::destroy(hwnd);
+    }
+    fn show(&self, hwnd: isize, visible: bool) {
+        gpui_backend::show(hwnd, visible);
+    }
+    fn set_title(&self, hwnd: isize, title: &str) {
+        gpui_backend::set_title(hwnd, title);
+    }
+    fn set_client_size(&self, hwnd: isize, w: i32, h: i32) {
+        gpui_backend::set_client_size(hwnd, w, h);
+    }
+    fn present(&self, hwnd: isize, fb: &[u32], w: i32, h: i32) {
+        gpui_backend::present(hwnd, fb, w, h);
+    }
+    fn set_cursor(&self, hwnd: isize, kind: i32) {
+        gpui_backend::set_cursor(hwnd, kind);
+    }
+    fn pump(&self) -> Vec<NativeEvent> {
+        gpui_backend::pump()
+    }
+}
+
 fn normalize_name(name: &str) -> String {
     let lower = name.trim().to_ascii_lowercase();
     match lower.as_str() {
@@ -489,7 +537,7 @@ fn requested_name() -> String {
 fn known_backend(name: &str) -> bool {
     matches!(
         name,
-        "none" | "headless" | "canvas" | "win32" | "x11" | "cocoa" | "web"
+        "none" | "headless" | "canvas" | "win32" | "x11" | "cocoa" | "web" | "gpui"
     )
 }
 
@@ -506,6 +554,7 @@ fn compiled_backend(name: &str) -> bool {
             not(target_arch = "wasm32")
         )),
         "cocoa" => cfg!(target_os = "macos"),
+        "gpui" => cfg!(all(feature = "ui-gpui", not(target_arch = "wasm32"))),
         _ => false,
     }
 }
@@ -541,6 +590,10 @@ fn with_backend<T>(f: impl FnOnce(&dyn UiBackend) -> T) -> T {
     if requested == "cocoa" {
         return f(&CocoaBackend);
     }
+    #[cfg(all(feature = "ui-gpui", not(target_arch = "wasm32")))]
+    if requested == "gpui" {
+        return f(&GpuiBackend);
+    }
     f(&HeadlessBackend)
 }
 
@@ -575,6 +628,11 @@ pub(super) fn use_backend(name: &str) -> Result<(), String> {
         return Err(format!("unknown ui backend {name}"));
     }
     if !compiled_backend(&normalized) {
+        if normalized == "gpui" {
+            return Err(
+                "ui backend gpui is not available; build rg with --features ui-gpui".to_string(),
+            );
+        }
         return Err(format!("ui backend {normalized} is not available"));
     }
     if let Ok(mut guard) = OVERRIDE.lock() {
@@ -594,6 +652,8 @@ pub(super) fn reset_backend_override() {
 pub(super) fn visible_open_error() -> &'static str {
     if cfg!(any(target_os = "ios", target_os = "android")) {
         "std.ui mobile backend is not available"
+    } else if requested_name() == "gpui" && !compiled_backend("gpui") {
+        "ui backend gpui is not available; build rg with --features ui-gpui"
     } else {
         "cannot create window"
     }

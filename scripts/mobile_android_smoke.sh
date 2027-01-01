@@ -30,20 +30,9 @@ GRADLE="${GRADLE:-gradle}"
 APK="$WORK/SampleApp/android/app/build/outputs/apk/debug/app-debug.apk"
 test -f "$APK"
 
-if ! command -v adb >/dev/null 2>&1; then
-  echo "adb not found; assembleDebug succeeded"
-  exit 0
+echo "assembleDebug succeeded: $APK"
+if command -v adb >/dev/null 2>&1 && adb get-state >/dev/null 2>&1; then
+  bash "$(dirname "$0")/mobile_android_launch.sh"
+else
+  echo "no Android device or emulator attached; launch runs in the emulator CI step"
 fi
-if ! adb get-state >/dev/null 2>&1; then
-  echo "no Android device or emulator; assembleDebug succeeded"
-  exit 0
-fi
-
-adb install -r "$APK"
-adb shell am start -n com.rosegold.sampleapp/.MainActivity
-sleep 4
-OUT="$(adb shell run-as com.rosegold.sampleapp cat files/rosegold-output.txt | tr -d '\r')"
-echo "$OUT"
-echo "$OUT" | grep -q "hello from RoseGold"
-SHOT="${RG_MOBILE_SHOT:-$WORK/android-sample.png}"
-adb exec-out screencap -p > "$SHOT" || true

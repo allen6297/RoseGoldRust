@@ -945,7 +945,7 @@ Typechecks and executes a file, or the `project.json` entry when the file is omi
 
 `--fn name` calls one function instead of `main`. The function must take no required arguments; parameters with defaults are filled in. Nested module functions use a dotted name such as `util.ping`. `--fn main` keeps the usual `main` exit-code rules. Any other function prints a non-`Void` return value and exits 0 on success.
 
-`--ui name` selects the `std.ui` backend for this process (`win32`, `x11`, `cocoa`, or `none`). The same choice can come from `RG_UI_BACKEND` or `ui.use(name)`.
+`--ui name` selects the `std.ui` backend for this process (`win32`, `x11`, `cocoa`, `none`, or optional `gpui`). The same choice can come from `RG_UI_BACKEND` or `ui.use(name)`. `gpui` requires `cargo build -p rosegold-cli --features ui-gpui`.
 
 ### `rg repl`
 

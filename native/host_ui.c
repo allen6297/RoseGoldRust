@@ -2131,8 +2131,14 @@ static void rg_ui_call(RGValue *dest, const char *name, RGValue *args, int32_t a
         }
         if (want[0] == '\0'
                 || !(strcmp(want, "none") == 0 || strcmp(want, "win32") == 0 || strcmp(want, "x11") == 0
-                        || strcmp(want, "cocoa") == 0 || strcmp(want, "canvas") == 0)) {
+                        || strcmp(want, "cocoa") == 0 || strcmp(want, "canvas") == 0
+                        || strcmp(want, "gpui") == 0)) {
             rg_set_string(&err, "unknown ui backend");
+            rg_throw(&err);
+            return;
+        }
+        if (strcmp(want, "gpui") == 0) {
+            rg_set_string(&err, "ui backend gpui is not available; build rg with --features ui-gpui");
             rg_throw(&err);
             return;
         }
