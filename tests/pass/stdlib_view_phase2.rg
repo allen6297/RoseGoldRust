@@ -39,7 +39,7 @@ struct SettingsView {
         form.add(view.toggle(true, "Notify", fn () {
         }));
         form.add(view.text_field( "Ada", "Name"));
-        form.add(Image { kind: "image", path: "examples/assets/dot.png" });
+        form.add(view.image("examples/assets/dot.png"));
         form.add(view.foreach(model.items, fn (item: String): Node {
             return Text { text: item };
         }));

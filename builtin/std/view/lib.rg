@@ -67,6 +67,9 @@ class Node {
     var min_v: Int = 0;
     var max_v: Int = 100;
     var path: String = "";
+    var img_w: Int = 0;
+    var img_h: Int = 0;
+    @optional var pixels: Array[Int];
     var has_text_bind: Bool = false;
     var text_bind: BindingString = BindingString {};
     var has_bool_bind: Bool = false;
@@ -181,6 +184,11 @@ fn bind_slider(node: Node, binding: BindingInt): Node {
 
 fn image(path: String): Image {
     return Image { kind: "image", path: path };
+}
+
+/// Image from packed RGB pixels. Each pixel is `r * 65536 + g * 256 + b`.
+fn image_pixels(w: Int, h: Int, pixels: Array[Int]): Image {
+    return Image { kind: "image", img_w: w, img_h: h, pixels: pixels };
 }
 
 fn list(): List {
@@ -346,7 +354,10 @@ fn build(node: Node, redraw: fn(): Void): Widget {
         node.slider_w = control;
         widget = control;
     } elif (kind == "image") {
-        var picture = ui.load_image(node.path);
+        var picture = ui.make_image(node.img_w, node.img_h, node.pixels);
+        if (node.path != "") {
+            picture = ui.load_image(node.path);
+        }
         node.image_w = picture;
         widget = picture;
     } elif (kind == "spacer") {

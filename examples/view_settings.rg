@@ -1,7 +1,6 @@
 import view;
 from view import Node;
 from view import Text;
-from view import Image;
 from view import BindingString;
 from view import BindingBool;
 from view import BindingInt;
@@ -42,7 +41,13 @@ struct SettingsView {
         view.observe(model);
         var form = view.vstack(8);
         form.add(Text { text: "Settings" }.font(20));
-        form.add(Image { kind: "image", path: "examples/assets/dot.png" }.frame(16, 16));
+        var pixels: Array[Int] = [];
+        var p = 0;
+        while (p < 256) {
+            pixels.push(3093592);
+            p = p + 1;
+        }
+        form.add(view.image_pixels(16, 16, pixels).frame(16, 16));
         form.add(view.bind_text(view.text_field(model.name, "Name"), BindingString {
             get: fn (): String {
                 return model.name;
