@@ -96,7 +96,7 @@ fn rgb(r: Int, g: Int, b: Int): Color {
     return Color.Rgb(r, g, b);
 }
 
-fn build(node: Node): Widget {
+fn build(node: Node, redraw: fn(): Void): Widget {
     var kind = node.kind;
     if (kind == "") {
         if (node.has_action) {
@@ -125,7 +125,11 @@ fn build(node: Node): Widget {
             control.fill = node.bg;
         }
         if (node.has_action) {
-            control.clicked.connect(node.action);
+            var action = node.action;
+            control.clicked.connect(fn () {
+                action();
+                redraw();
+            });
         }
         widget = control;
     } elif (kind == "spacer") {
@@ -134,7 +138,7 @@ fn build(node: Node): Widget {
         var row = HStack { spacing: node.spacing };
         var i = 0;
         while (i < len(node.children)) {
-            row.add(build(node.children[i]));
+            row.add(build(node.children[i], redraw));
             i = i + 1;
         }
         widget = row;
@@ -142,7 +146,7 @@ fn build(node: Node): Widget {
         var stack = Stack {};
         var i = 0;
         while (i < len(node.children)) {
-            stack.add(build(node.children[i]));
+            stack.add(build(node.children[i], redraw));
             i = i + 1;
         }
         widget = stack;
@@ -150,7 +154,7 @@ fn build(node: Node): Widget {
         var col = VStack { spacing: node.spacing };
         var i = 0;
         while (i < len(node.children)) {
-            col.add(build(node.children[i]));
+            col.add(build(node.children[i], redraw));
             i = i + 1;
         }
         widget = col;
@@ -196,13 +200,30 @@ fn same_text(a: Node, b: Node): Bool {
 }
 
 /// Rebuild the window from `root.body()` when the tree changed.
+class Session[T] {
+    var win: Window;
+    var root: T;
+
+    fn redraw(self) {
+        var again = fn () {
+            redraw();
+        };
+        win.children = [build(__view.call_body(root), again)];
+        win.poll();
+    }
+}
+
 fn refresh[T](win: Window, root: T, previous: Node, ready: Bool): Node {
     var tree = __view.call_body(root);
     if (ready && same_shape(previous, tree) && same_text(previous, tree)) {
         win.poll();
         return previous;
     }
-    win.children = [build(tree)];
+    var session = Session { win: win, root: root };
+    var redraw = fn () {
+        session.redraw();
+    };
+    win.children = [build(tree, redraw)];
     win.poll();
     return tree;
 }
