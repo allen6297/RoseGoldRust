@@ -1011,6 +1011,8 @@ class MainActivity : Activity() {
     private lateinit var root: FrameLayout
     private var windowId = 0L
     private val handler = Handler(Looper.getMainLooper())
+    private val pending = ArrayList<String>()
+    private var shown = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -1052,10 +1054,28 @@ class MainActivity : Activity() {
     }
 
     fun onUiBegin(id: Long) {
-        root.removeAllViews()
+        pending.clear()
     }
 
     fun onUiWidget(kind: String, x: Int, y: Int, w: Int, h: Int, text: String, value: Int) {
+        pending.add(listOf(kind, x.toString(), y.toString(), w.toString(), h.toString(), text, value.toString()).joinToString("\u0001"))
+    }
+
+    fun onUiEnd(id: Long) {
+        val next = pending.joinToString("\n")
+        if (next == shown) {
+            return
+        }
+        shown = next
+        root.removeAllViews()
+        for (item in pending) {
+            val parts = item.split("\u0001")
+            if (parts.size < 7) continue
+            addNativeWidget(parts[0], parts[1].toInt(), parts[2].toInt(), parts[3].toInt(), parts[4].toInt(), parts[5], parts[6].toInt())
+        }
+    }
+
+    private fun addNativeWidget(kind: String, x: Int, y: Int, w: Int, h: Int, text: String, value: Int) {
         val view = when (kind) {
             "label" -> TextView(this).also {
                 it.text = text
@@ -1103,8 +1123,6 @@ class MainActivity : Activity() {
         params.topMargin = y + 24
         root.addView(view, params)
     }
-
-    fun onUiEnd(id: Long) {}
 
     private fun tap(x: Int, y: Int) {
         nativeEvent(1, windowId, x, y)

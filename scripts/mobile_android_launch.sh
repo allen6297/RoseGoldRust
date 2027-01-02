@@ -38,8 +38,20 @@ if ! echo "$OUT" | grep -q "ui ready"; then
   adb logcat -d -t 200 || true
   exit 1
 fi
-adb shell uiautomator dump /sdcard/rg-ui.xml >/dev/null
-UI="$(adb shell cat /sdcard/rg-ui.xml | tr -d '\r')"
+SHOT="${RG_MOBILE_SHOT:-$WORK/android-sample.png}"
+adb exec-out screencap -p > "$SHOT"
+test -s "$SHOT"
+UI=""
+for _ in $(seq 1 8); do
+  if adb shell uiautomator dump /sdcard/rg-ui.xml >/dev/null 2>&1; then
+    UI="$(adb shell cat /sdcard/rg-ui.xml | tr -d '\r')"
+    break
+  fi
+  sleep 1
+done
+if [[ -z "$UI" ]]; then
+  UI="$(adb shell dumpsys activity top | tr -d '\r')"
+fi
 echo "$UI" > "$WORK/android-ui.xml"
 if ! echo "$UI" | grep -q "Count 0"; then
   echo "native Android view did not show the counter" >&2
@@ -51,6 +63,3 @@ if ! echo "$UI" | grep -qi "Add"; then
   echo "native Android view did not show the Add button" >&2
   exit 1
 fi
-SHOT="${RG_MOBILE_SHOT:-$WORK/android-sample.png}"
-adb exec-out screencap -p > "$SHOT"
-test -s "$SHOT"
