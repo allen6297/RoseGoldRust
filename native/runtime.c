@@ -2321,6 +2321,28 @@ void rg_method(RGValue *dest, RGValue *base, int32_t argc, int32_t op) {
         rg_fail("String has no method");
         return;
     }
+    if (recv->kind == RG_STRUCT) {
+        const char *method = "";
+        if (op == RG_M_LEN) {
+            method = "len";
+        } else if (op == RG_M_PUSH) {
+            method = "push";
+        } else if (op == RG_M_POP) {
+            method = "pop";
+        } else if (op == RG_M_HAS) {
+            method = "has";
+        } else if (op == RG_M_KEYS) {
+            method = "keys";
+        } else if (op == RG_M_REMOVE) {
+            method = "remove";
+        } else if (op == RG_M_INSERT) {
+            method = "insert";
+        } else if (op == RG_M_VALUES) {
+            method = "values";
+        }
+        rg_call_method(dest, base, argc, method);
+        return;
+    }
     rg_fail("cannot call method on value");
     return;
 }
@@ -5481,6 +5503,60 @@ static void rg_path_call(RGValue *dest, const char *name, RGValue *args, int32_t
 #undef strdup
 #include "host_http.c"
 
+typedef struct RGViewSlot {
+    const void *key;
+    RGValue *pages;
+    int32_t n;
+    int32_t cap;
+    RGValue sheet;
+    int has_sheet;
+} RGViewSlot;
+
+static RGViewSlot *g_view_nav;
+static int32_t g_view_nav_n;
+static RGViewSlot *g_view_tabs;
+static int32_t g_view_tabs_n;
+static RGValue g_view_tab_focus;
+static int g_view_tab_focus_set;
+static int g_view_redrawing;
+
+static RGViewSlot *rg_view_slot(RGViewSlot **slots, int32_t *count, const void *key, int create) {
+    int32_t i;
+    for (i = 0; i < *count; i++) {
+        if ((*slots)[i].key == key) {
+            return &(*slots)[i];
+        }
+    }
+    if (!create) {
+        return NULL;
+    }
+    RGViewSlot *next = (RGViewSlot *) realloc(*slots, (size_t) (*count + 1) * sizeof(RGViewSlot));
+    if (next == NULL) {
+        rg_die("out of memory");
+    }
+    *slots = next;
+    RGViewSlot *slot = &(*slots)[*count];
+    memset(slot, 0, sizeof(RGViewSlot));
+    slot->key = key;
+    *count += 1;
+    return slot;
+}
+
+static void rg_view_push_page(RGViewSlot *slot, const RGValue *page) {
+    if (slot->n >= slot->cap) {
+        int32_t cap = slot->cap < 4 ? 4 : slot->cap * 2;
+        RGValue *next = (RGValue *) realloc(slot->pages, (size_t) cap * sizeof(RGValue));
+        if (next == NULL) {
+            rg_die("out of memory");
+        }
+        slot->pages = next;
+        slot->cap = cap;
+    }
+    memset(&slot->pages[slot->n], 0, sizeof(RGValue));
+    rg_copy(&slot->pages[slot->n], page);
+    slot->n += 1;
+}
+
 static void rg_view_call(RGValue *dest, const char *name, RGValue *args, int32_t argc) {
     if (name == NULL) {
         name = "";
@@ -5517,6 +5593,155 @@ static void rg_view_call(RGValue *dest, const char *name, RGValue *args, int32_t
         rg_drop(&g_view_redraw);
         rg_copy(&g_view_redraw, &args[0]);
         rg_set_void(dest);
+        return;
+    }
+    if (strcmp(name, "nav_push") == 0 && argc == 2 && args != NULL) {
+        RGStruct *s = rg_as_struct(&args[0]);
+        RGViewSlot *slot;
+        if (s == NULL) {
+            rg_fail("navigation stack must be a class");
+            return;
+        }
+        slot = rg_view_slot(&g_view_nav, &g_view_nav_n, s, 1);
+        rg_view_push_page(slot, &args[1]);
+        rg_set_void(dest);
+        return;
+    }
+    if (strcmp(name, "nav_pop") == 0 && argc == 1 && args != NULL) {
+        RGStruct *s = rg_as_struct(&args[0]);
+        RGViewSlot *slot = s == NULL ? NULL : rg_view_slot(&g_view_nav, &g_view_nav_n, s, 0);
+        if (slot != NULL && slot->n > 0) {
+            slot->n -= 1;
+            rg_drop(&slot->pages[slot->n]);
+        }
+        rg_set_void(dest);
+        return;
+    }
+    if (strcmp(name, "nav_len") == 0 && argc == 1 && args != NULL) {
+        RGStruct *s = rg_as_struct(&args[0]);
+        RGViewSlot *slot = s == NULL ? NULL : rg_view_slot(&g_view_nav, &g_view_nav_n, s, 0);
+        dest->kind = RG_INT;
+        dest->i = slot == NULL ? 0 : slot->n;
+        return;
+    }
+    if (strcmp(name, "nav_body") == 0 && argc == 2 && args != NULL && args[1].kind == RG_INT) {
+        RGStruct *s = rg_as_struct(&args[0]);
+        RGViewSlot *slot = s == NULL ? NULL : rg_view_slot(&g_view_nav, &g_view_nav_n, s, 0);
+        if (slot == NULL || args[1].i < 0 || args[1].i >= slot->n) {
+            rg_fail("navigation page is missing");
+            return;
+        }
+        rg_call_method(dest, &slot->pages[args[1].i], 1, "body");
+        return;
+    }
+    if (strcmp(name, "nav_sheet") == 0 && argc == 2 && args != NULL) {
+        RGStruct *s = rg_as_struct(&args[0]);
+        RGViewSlot *slot;
+        if (s == NULL) {
+            rg_fail("navigation stack must be a class");
+            return;
+        }
+        slot = rg_view_slot(&g_view_nav, &g_view_nav_n, s, 1);
+        if (slot->has_sheet) {
+            rg_drop(&slot->sheet);
+        }
+        memset(&slot->sheet, 0, sizeof(RGValue));
+        rg_copy(&slot->sheet, &args[1]);
+        slot->has_sheet = 1;
+        rg_set_void(dest);
+        return;
+    }
+    if (strcmp(name, "nav_dismiss") == 0 && argc == 1 && args != NULL) {
+        RGStruct *s = rg_as_struct(&args[0]);
+        RGViewSlot *slot = s == NULL ? NULL : rg_view_slot(&g_view_nav, &g_view_nav_n, s, 0);
+        if (slot != NULL && slot->has_sheet) {
+            rg_drop(&slot->sheet);
+            slot->has_sheet = 0;
+        }
+        rg_set_void(dest);
+        return;
+    }
+    if (strcmp(name, "nav_has_sheet") == 0 && argc == 1 && args != NULL) {
+        RGStruct *s = rg_as_struct(&args[0]);
+        RGViewSlot *slot = s == NULL ? NULL : rg_view_slot(&g_view_nav, &g_view_nav_n, s, 0);
+        dest->kind = RG_BOOL;
+        dest->i = slot != NULL && slot->has_sheet ? 1 : 0;
+        return;
+    }
+    if (strcmp(name, "nav_sheet_body") == 0 && argc == 1 && args != NULL) {
+        RGStruct *s = rg_as_struct(&args[0]);
+        RGViewSlot *slot = s == NULL ? NULL : rg_view_slot(&g_view_nav, &g_view_nav_n, s, 0);
+        if (slot == NULL || !slot->has_sheet) {
+            rg_fail("navigation sheet is missing");
+            return;
+        }
+        rg_call_method(dest, &slot->sheet, 1, "body");
+        return;
+    }
+    if (strcmp(name, "tab_add") == 0 && argc == 2 && args != NULL) {
+        RGStruct *s = rg_as_struct(&args[0]);
+        RGViewSlot *slot;
+        if (s == NULL) {
+            rg_fail("tab view must be a class");
+            return;
+        }
+        slot = rg_view_slot(&g_view_tabs, &g_view_tabs_n, s, 1);
+        rg_view_push_page(slot, &args[1]);
+        rg_set_void(dest);
+        return;
+    }
+    if (strcmp(name, "tab_len") == 0 && argc == 1 && args != NULL) {
+        RGStruct *s = rg_as_struct(&args[0]);
+        RGViewSlot *slot = s == NULL ? NULL : rg_view_slot(&g_view_tabs, &g_view_tabs_n, s, 0);
+        dest->kind = RG_INT;
+        dest->i = slot == NULL ? 0 : slot->n;
+        return;
+    }
+    if (strcmp(name, "redraw_begin") == 0 && argc == 0) {
+        dest->kind = RG_BOOL;
+        if (g_view_redrawing) {
+            dest->i = 0;
+        } else {
+            g_view_redrawing = 1;
+            dest->i = 1;
+        }
+        return;
+    }
+    if (strcmp(name, "redraw_end") == 0 && argc == 0) {
+        g_view_redrawing = 0;
+        rg_set_void(dest);
+        return;
+    }
+    if (strcmp(name, "tab_bind") == 0 && argc == 1 && args != NULL) {
+        if (g_view_tab_focus_set) {
+            rg_drop(&g_view_tab_focus);
+        }
+        memset(&g_view_tab_focus, 0, sizeof(RGValue));
+        rg_copy(&g_view_tab_focus, &args[0]);
+        g_view_tab_focus_set = 1;
+        rg_set_void(dest);
+        return;
+    }
+    if (strcmp(name, "tab_pick") == 0 && argc == 1 && args != NULL && args[0].kind == RG_INT) {
+        if (g_view_tab_focus_set) {
+            RGValue picked;
+            memset(&picked, 0, sizeof(RGValue));
+            picked.kind = RG_INT;
+            picked.i = args[0].i;
+            rg_field_set(&g_view_tab_focus, "tab_selected", &picked);
+            rg_drop(&picked);
+        }
+        rg_set_void(dest);
+        return;
+    }
+    if (strcmp(name, "tab_body") == 0 && argc == 2 && args != NULL && args[1].kind == RG_INT) {
+        RGStruct *s = rg_as_struct(&args[0]);
+        RGViewSlot *slot = s == NULL ? NULL : rg_view_slot(&g_view_tabs, &g_view_tabs_n, s, 0);
+        if (slot == NULL || args[1].i < 0 || args[1].i >= slot->n) {
+            rg_fail("tab page is missing");
+            return;
+        }
+        rg_call_method(dest, &slot->pages[args[1].i], 1, "body");
         return;
     }
     rg_fail("unknown function __view");

@@ -621,6 +621,16 @@ pub struct Interp {
     eq_depth: u32,
     /// Redraw callback registered by `std.view` for observable models.
     view_redraw: Option<Value>,
+    /// Pages pushed on each `NavigationStack`, keyed by the stack object.
+    view_nav: HashMap<usize, Vec<Value>>,
+    /// Sheet page for each `NavigationStack`, when one is presented.
+    view_sheet: HashMap<usize, Value>,
+    /// Tab pages for each `TabView`, keyed by the tab object.
+    view_tabs: HashMap<usize, Vec<Value>>,
+    /// `TabView` currently being expanded, used by tab button actions.
+    view_tab_focus: Option<Value>,
+    /// True while a view redraw is running, so lifecycle callbacks cannot recurse.
+    view_redrawing: bool,
 }
 
 pub fn run_source(source: &str, path: &str, argv: &[String]) -> Outcome {
@@ -1910,6 +1920,11 @@ impl Interp {
             eq_seen: HashSet::new(),
             eq_depth: 0,
             view_redraw: None,
+            view_nav: HashMap::new(),
+            view_sheet: HashMap::new(),
+            view_tabs: HashMap::new(),
+            view_tab_focus: None,
+            view_redrawing: false,
         }
     }
 
@@ -3525,6 +3540,132 @@ impl Interp {
                 rec.borrow_mut()
                     .fields
                     .insert(field.clone(), args[2].clone());
+                Ok(Value::Void)
+            }
+            "nav_push" if args.len() == 2 => {
+                let key = debug_ptr(&args[0])
+                    .ok_or_else(|| self.runtime("navigation stack must be a class", line, col))?;
+                self.view_nav.entry(key).or_default().push(args[1].clone());
+                Ok(Value::Void)
+            }
+            "nav_pop" if args.len() == 1 => {
+                let key = debug_ptr(&args[0])
+                    .ok_or_else(|| self.runtime("navigation stack must be a class", line, col))?;
+                if let Some(pages) = self.view_nav.get_mut(&key) {
+                    pages.pop();
+                }
+                Ok(Value::Void)
+            }
+            "nav_len" if args.len() == 1 => {
+                let key = debug_ptr(&args[0])
+                    .ok_or_else(|| self.runtime("navigation stack must be a class", line, col))?;
+                let n = self
+                    .view_nav
+                    .get(&key)
+                    .map(|pages| pages.len())
+                    .unwrap_or(0);
+                Ok(Value::Int(n as i64))
+            }
+            "nav_body" if args.len() == 2 => {
+                let key = debug_ptr(&args[0])
+                    .ok_or_else(|| self.runtime("navigation stack must be a class", line, col))?;
+                let index = match &args[1] {
+                    Value::Int(n) => *n,
+                    _ => return Err(self.runtime("navigation index must be an int", line, col)),
+                };
+                let page = self
+                    .view_nav
+                    .get(&key)
+                    .and_then(|pages| pages.get(index as usize))
+                    .cloned()
+                    .ok_or_else(|| self.runtime("navigation page is missing", line, col))?;
+                self.call_method(page, "body", Vec::new(), line, col)
+            }
+            "nav_sheet" if args.len() == 2 => {
+                let key = debug_ptr(&args[0])
+                    .ok_or_else(|| self.runtime("navigation stack must be a class", line, col))?;
+                self.view_sheet.insert(key, args[1].clone());
+                Ok(Value::Void)
+            }
+            "nav_dismiss" if args.len() == 1 => {
+                let key = debug_ptr(&args[0])
+                    .ok_or_else(|| self.runtime("navigation stack must be a class", line, col))?;
+                self.view_sheet.remove(&key);
+                Ok(Value::Void)
+            }
+            "nav_has_sheet" if args.len() == 1 => {
+                let key = debug_ptr(&args[0])
+                    .ok_or_else(|| self.runtime("navigation stack must be a class", line, col))?;
+                Ok(Value::Bool(self.view_sheet.contains_key(&key)))
+            }
+            "nav_sheet_body" if args.len() == 1 => {
+                let key = debug_ptr(&args[0])
+                    .ok_or_else(|| self.runtime("navigation stack must be a class", line, col))?;
+                let page = self
+                    .view_sheet
+                    .get(&key)
+                    .cloned()
+                    .ok_or_else(|| self.runtime("navigation sheet is missing", line, col))?;
+                self.call_method(page, "body", Vec::new(), line, col)
+            }
+            "tab_add" if args.len() == 2 => {
+                let key = debug_ptr(&args[0])
+                    .ok_or_else(|| self.runtime("tab view must be a class", line, col))?;
+                self.view_tabs.entry(key).or_default().push(args[1].clone());
+                Ok(Value::Void)
+            }
+            "tab_len" if args.len() == 1 => {
+                let key = debug_ptr(&args[0])
+                    .ok_or_else(|| self.runtime("tab view must be a class", line, col))?;
+                let n = self
+                    .view_tabs
+                    .get(&key)
+                    .map(|pages| pages.len())
+                    .unwrap_or(0);
+                Ok(Value::Int(n as i64))
+            }
+            "tab_body" if args.len() == 2 => {
+                let key = debug_ptr(&args[0])
+                    .ok_or_else(|| self.runtime("tab view must be a class", line, col))?;
+                let index = match &args[1] {
+                    Value::Int(n) => *n,
+                    _ => return Err(self.runtime("tab index must be an int", line, col)),
+                };
+                let page = self
+                    .view_tabs
+                    .get(&key)
+                    .and_then(|pages| pages.get(index as usize))
+                    .cloned()
+                    .ok_or_else(|| self.runtime("tab page is missing", line, col))?;
+                self.call_method(page, "body", Vec::new(), line, col)
+            }
+            "redraw_begin" if args.is_empty() => {
+                if self.view_redrawing {
+                    Ok(Value::Bool(false))
+                } else {
+                    self.view_redrawing = true;
+                    Ok(Value::Bool(true))
+                }
+            }
+            "redraw_end" if args.is_empty() => {
+                self.view_redrawing = false;
+                Ok(Value::Void)
+            }
+            "tab_bind" if args.len() == 1 => {
+                self.view_tab_focus = Some(args[0].clone());
+                Ok(Value::Void)
+            }
+            "tab_pick" if args.len() == 1 => {
+                let index = match &args[0] {
+                    Value::Int(n) => *n,
+                    _ => return Err(self.runtime("tab index must be an int", line, col)),
+                };
+                let Some(Value::Struct(rec)) = self.view_tab_focus.clone() else {
+                    return Ok(Value::Void);
+                };
+                rec.borrow_mut()
+                    .fields
+                    .insert("tab_selected".to_string(), Value::Int(index));
                 Ok(Value::Void)
             }
             "watch" if args.len() == 1 => {

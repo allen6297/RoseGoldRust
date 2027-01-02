@@ -87,6 +87,16 @@ class Node {
     @optional var toggle_w: Toggle;
     @optional var slider_w: Slider;
     @optional var image_w: ImageView;
+    var node_id: String = "";
+    var has_appear: Bool = false;
+    var appear: fn():Void = fn () {
+    };
+    var has_disappear: Bool = false;
+    var disappear: fn():Void = fn () {
+    };
+    var appeared: Bool = false;
+    var tab_titles: Array[String] = [];
+    var tab_selected: Int = 0;
 
     fn add(self, child: Node): Node {
         children.push(child);
@@ -119,6 +129,106 @@ class Node {
         frame_w = w;
         frame_h = h;
         return self;
+    }
+
+    fn id(self, value: String): Node {
+        node_id = value;
+        return self;
+    }
+
+    fn onAppear(self, action: fn(): Void): Node {
+        has_appear = true;
+        appear = action;
+        return self;
+    }
+
+    fn onDisappear(self, action: fn(): Void): Node {
+        has_disappear = true;
+        disappear = action;
+        return self;
+    }
+}
+
+/// Page stack. Hold one on the view so `push` and `pop` survive redraws.
+class NavigationStack {
+    var titles: Array[String] = [];
+    var sheet_title: String = "";
+    signal changed();
+
+    fn push[T](self, page: T) {
+        __view.nav_push(self, page);
+        titles.push("");
+        changed.emit();
+    }
+
+    fn push_titled[T](self, title: String, page: T) {
+        __view.nav_push(self, page);
+        titles.push(title);
+        changed.emit();
+    }
+
+    fn pop(self) {
+        if (__view.nav_len(self) > 0) {
+            __view.nav_pop(self);
+            if (len(titles) > 0) {
+                titles.pop();
+            }
+            changed.emit();
+        }
+    }
+
+    fn sheet[T](self, page: T) {
+        __view.nav_sheet(self, page);
+        changed.emit();
+    }
+
+    fn dismiss(self) {
+        __view.nav_dismiss(self);
+        changed.emit();
+    }
+
+    fn root(self, content: Node): Node {
+        var page = content;
+        var depth = __view.nav_len(self);
+        if (depth > 0) {
+            page = __view.nav_body(self, depth - 1);
+        }
+        var col = vstack(8);
+        if (depth > 0) {
+            var bar = hstack(8);
+            var stack = self;
+            bar.add(button("Back", fn () {
+                stack.pop();
+            }));
+            if (depth - 1 < len(titles) && titles[depth - 1] != "") {
+                bar.add(Text { kind: "text", text: titles[depth - 1] });
+            }
+            col.add(bar);
+        }
+        col.add(page);
+        if (__view.nav_has_sheet(self)) {
+            var stack = self;
+            var sheet_col = vstack(8);
+            sheet_col.add(button("Close", fn () {
+                stack.dismiss();
+            }));
+            sheet_col.add(__view.nav_sheet_body(self));
+            return sheet_col.padding(12).background(rgb(255, 255, 255));
+        }
+        return col;
+    }
+}
+
+/// Tab roots. Hold one on the view so the selected tab survives redraws.
+class TabView extends Node {
+
+    fn add_tab[T](self, title: String, page: T) {
+        tab_titles.push(title);
+        __view.tab_add(self, page);
+    }
+
+    fn select(self, index: Int) {
+        tab_selected = index;
     }
 }
 
@@ -239,7 +349,130 @@ fn observe[T](model: T) {
     __view.watch(model);
 }
 
+fn tabs(): TabView {
+    return TabView { kind: "tabs" };
+}
+
+fn tab_count(tabs: TabView): Int {
+    return __view.tab_len(tabs);
+}
+
+fn has_id(node: Node, id: String): Bool {
+    if (id != "" && node.node_id == id) {
+        return true;
+    }
+    var i = 0;
+    while (i < len(node.children)) {
+        if (has_id(node.children[i], id)) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn fire_appear(node: Node) {
+    if (node.has_appear && !node.appeared) {
+        node.appeared = true;
+        var action = node.appear;
+        action();
+    }
+    var i = 0;
+    while (i < len(node.children)) {
+        fire_appear(node.children[i]);
+        i = i + 1;
+    }
+}
+
+fn fire_disappear(node: Node) {
+    if (node.has_disappear && node.appeared) {
+        var action = node.disappear;
+        action();
+    }
+    node.appeared = false;
+    var i = 0;
+    while (i < len(node.children)) {
+        fire_disappear(node.children[i]);
+        i = i + 1;
+    }
+}
+
+fn appeared_id(node: Node, id: String): Bool {
+    if (id != "" && node.node_id == id && node.appeared) {
+        return true;
+    }
+    var i = 0;
+    while (i < len(node.children)) {
+        if (appeared_id(node.children[i], id)) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn keep_appeared(previous: Node, next: Node) {
+    if (next.node_id != "" && appeared_id(previous, next.node_id)) {
+        next.appeared = true;
+    }
+    var i = 0;
+    while (i < len(next.children)) {
+        keep_appeared(previous, next.children[i]);
+        i = i + 1;
+    }
+}
+
+fn sync_lifecycle(previous: Node, next: Node) {
+    leave_missing(previous, next);
+    keep_appeared(previous, next);
+}
+
+fn leave_missing(node: Node, next: Node) {
+    if (node.node_id != "" && has_id(next, node.node_id)) {
+        node.appeared = false;
+    } else {
+        if (node.has_disappear && node.appeared) {
+            var action = node.disappear;
+            action();
+        }
+        node.appeared = false;
+    }
+    var i = 0;
+    while (i < len(node.children)) {
+        leave_missing(node.children[i], next);
+        i = i + 1;
+    }
+}
+
+fn choose_tab(tabs: Node, index: Int) {
+    tabs.tab_selected = index;
+}
+
+fn choose_tab_index(index: Int) {
+}
+
 fn expand(node: Node): Node {
+    if (node.kind == "tabs") {
+        var tabs = node;
+        __view.tab_bind(tabs);
+        var col = vstack(8);
+        var bar = hstack(8);
+        var i = 0;
+        while (i < len(tabs.tab_titles)) {
+            var index = i;
+            var title = tabs.tab_titles[i];
+            bar.add(button(title, fn () {
+                __view.tab_pick(index);
+            }));
+            i = i + 1;
+        }
+        col.add(bar);
+        if (tabs.tab_selected >= 0 && tabs.tab_selected < __view.tab_len(tabs)) {
+            col.add(expand(__view.tab_body(tabs, tabs.tab_selected)));
+        }
+        col.pad = node.pad;
+        return col;
+    }
     if (node.kind == "foreach") {
         var col = vstack(node.spacing);
         var i = 0;
@@ -409,7 +642,7 @@ fn build(node: Node, redraw: fn(): Void): Widget {
 }
 
 fn same_shape(a: Node, b: Node): Bool {
-    if (a.kind != b.kind) {
+    if (a.kind != b.kind || a.node_id != b.node_id) {
         return false;
     }
     if (len(a.children) != len(b.children)) {
@@ -480,6 +713,9 @@ class Session[T] {
     var mounted: Node = Node {};
 
     fn redraw(self) {
+        if (!__view.redraw_begin()) {
+            return;
+        }
         var again = fn () {
             redraw();
         };
@@ -487,20 +723,31 @@ class Session[T] {
         if (same_shape(mounted, tree)) {
             patch(mounted, tree);
             win.poll();
+            __view.redraw_end();
             return;
         }
+        sync_lifecycle(mounted, tree);
         mounted = tree;
         win.children = [build(tree, again)];
+        fire_appear(tree);
         win.poll();
+        __view.redraw_end();
     }
 }
 
 fn refresh[T](win: Window, root: T, previous: Node, ready: Bool): Node {
+    if (!__view.redraw_begin()) {
+        return previous;
+    }
     var tree = expand(__view.call_body(root));
     if (ready && same_shape(previous, tree)) {
         patch(previous, tree);
         win.poll();
+        __view.redraw_end();
         return previous;
+    }
+    if (ready) {
+        sync_lifecycle(previous, tree);
     }
     var session = Session { win: win, root: root, mounted: tree };
     var redraw = fn () {
@@ -508,7 +755,9 @@ fn refresh[T](win: Window, root: T, previous: Node, ready: Bool): Node {
     };
     __view.set_redraw(redraw);
     win.children = [build(tree, redraw)];
+    fire_appear(tree);
     win.poll();
+    __view.redraw_end();
     return tree;
 }
 

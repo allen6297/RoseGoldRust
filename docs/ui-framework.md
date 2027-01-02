@@ -1,6 +1,6 @@
 # Declarative UI framework
 
-This document is the design for `std.view`. Phase 1 and Phase 2 are implemented. The goal is a SwiftUI-style layer on top of the unified `std.ui` backends: Win32, AppKit, X11, web, and optional GPUI. The same view tree will later target the iOS UIKit and Android View backends from Unified UI step 5.
+This document is the design for `std.view`. Phases 1 through 3 are implemented, and the lifecycle calls from Phase 4 are implemented with navigation. The goal is a SwiftUI-style layer on top of the unified `std.ui` backends: Win32, AppKit, X11, web, and optional GPUI. The same view tree will later target the iOS UIKit and Android View backends from Unified UI step 5.
 
 Phase 1 ships `Node`, `Text`, `view.vstack`, `view.hstack`, `view.zstack`, `view.button`, `view.spacer`, the modifiers `padding`, `font`, `foreground`, `background`, and `frame`, and `view.run`. Phase 2 adds `view.text_field`, `view.toggle`, `view.slider`, `Image`, `List`, `ForEach`, `BindingString`, `BindingBool`, `BindingInt`, `view.bind_text`, `view.bind_toggle`, `view.bind_slider`, `view.set_int`, `view.set_string`, `view.set_bool`, and `view.observe`. A view is a struct with `body(self): Node`. Fields on that struct are the state. A button action assigns those fields. `view.run` calls `body` again. When the tree shape matches, it patches the existing `std.ui` widgets in place. When the shape changes, it rebuilds them. `import ui` already defines `Button`, `VStack`, `HStack`, `Spacer`, `TextField`, `Toggle`, and `Slider`, so those views are built with module functions. `Text { text: "Hi" }`, `Image { kind: "image", path: "dot.png" }`, `List {}`, and `ForEach { kind: "foreach", items: items, row: ... }` are class literals. No new language syntax was required.
 
@@ -344,6 +344,7 @@ fn main(): Int {
 `TabView` takes titles and roots:
 
 ```rg
+import view;
 from view import Node;
 from view import TabView;
 
@@ -354,9 +355,9 @@ struct SettingsView {
 }
 
 fn body(): Node {
-    var tabs = TabView {};
-    tabs.add("Home", HomeView {});
-    tabs.add("Settings", SettingsView {});
+    var tabs = view.tabs();
+    tabs.add_tab("Home", HomeView {});
+    tabs.add_tab("Settings", SettingsView {});
     return tabs;
 }
 
@@ -500,18 +501,17 @@ fn main(): Int {
 
 ## Example: todo list with navigation
 
+The runnable form is `examples/view_todos.rg`. `import ui` already owns `Button` and `VStack`, so the list uses `view.button`, `view.vstack`, and `view.foreach`. `push_titled` sets the title beside Back. `nav.sheet` shows a modal, and `nav.dismiss` closes it.
+
 ```rg
 import view;
 from view import Node;
 from view import Text;
-from view import Button;
-from view import VStack;
-from view import ForEach;
 from view import NavigationStack;
 
 class TodoStore {
+    var items: Array[String] = ["Inbox"];
     signal changed();
-    var items: Array[String] = [];
 
     fn add_item(self, title: String) {
         items.push(title);
@@ -523,9 +523,9 @@ struct TodoDetailView {
     title: String;
 
     fn body(self): Node {
-        var col = VStack { spacing: 8 };
-        col.add(Text { text: title }.font(20));
-        col.add(Text { text: "Detail" });
+        var col = view.vstack(8);
+        col.add(Text { kind: "text", text: title }.font(20));
+        col.add(Text { kind: "text", text: "Detail" });
         return col.padding(12)
             .onAppear(fn () {
                 print(f"show {title}");
@@ -541,25 +541,18 @@ struct TodoListView {
     nav: NavigationStack;
 
     fn body(self): Node {
-        var col = VStack { spacing: 8 };
-        col.add(Text { text: "Todos" }.font(20));
-        col.add(ForEach {
-            items: store.items,
-            row: fn (item: String): Node {
-                return Button {
-                    text: item,
-                    action: fn () {
-                        nav.push(TodoDetailView { title: item });
-                    }
-                };
-            }
-        });
-        col.add(Button {
-            text: "Add sample",
-            action: fn () {
-                store.add_item("New todo");
-            }
-        });
+        view.observe(store);
+        view.observe(nav);
+        var col = view.vstack(8);
+        col.add(Text { kind: "text", text: "Todos" }.font(20));
+        col.add(view.foreach(store.items, fn (item: String): Node {
+            return view.button(item, fn () {
+                nav.push_titled(item, TodoDetailView { title: item });
+            }).id(item);
+        }));
+        col.add(view.button("Add sample", fn () {
+            store.add_item("New todo");
+        }));
         return nav.root(col.padding(12));
     }
 }
@@ -572,7 +565,7 @@ fn main(): Int {
 }
 ```
 
-`ForEach` here captures `nav`. Current lambdas capture locals by value at creation, and heap objects are shared. `nav` is a class instance, so `push` from the row action reaches the same stack. The store is also a class, so `add_item` is visible on the next redraw after `changed`.
+`view.foreach` captures `nav`. Current lambdas capture locals by value at creation, and heap objects are shared. `nav` is a class instance, so `push_titled` from the row action reaches the same stack. The store is also a class, so `add_item` is visible on the next redraw after `changed`. A lifecycle callback may emit `changed`. The redraw already in progress finishes, and the next refresh shows the new state.
 
 ## Example: settings form
 
@@ -661,7 +654,9 @@ fn main(): Int {
 5. **Language sugar.** Add trailing closures, then `@State` / `@Binding` / `$name`, then result-builder blocks. Each step keeps the method-and-`add` spelling working.
 6. **Native mobile views.** Implement the host trait with UIKit and Android Views. The view source stays the same. Until that lands, mobile keeps the current hidden-window behavior.
 
-Phase 1 and Phase 2 are in `builtin/std/view/lib.rg`. The counter in `examples/view_counter.rg` is the Phase 1 runnable form. The settings form in `examples/view_settings.rg` is the Phase 2 runnable form: text field, toggle, slider, image, list, `ForEach`, bindings, and an observable model. Navigation stays in Phase 3.
+Phases 1 through 3 are in `builtin/std/view/lib.rg`. The counter in `examples/view_counter.rg` is the Phase 1 runnable form. The settings form in `examples/view_settings.rg` is the Phase 2 runnable form. The todo list in `examples/view_todos.rg` is the Phase 3 runnable form: `NavigationStack`, a detail page, a sheet, tabs, `.id`, `onAppear`, and `onDisappear`.
+
+The implementation plan listed `List` and `ForEach` under Phase 3. Those shipped in Phase 2. The plan listed `onAppear` and `onDisappear` under Phase 4. They ship with Phase 3 because popping a page has to leave the tree. `NavigationStack` and `TabView` stay on the view struct so the path and the selected tab survive redraws. `TabView` uses `add_tab` because `Node.add` already takes one child. A backend with no back gesture still gets the Back button. A backend with no native sheet shows the sheet in the same window, with Close, in place of the page underneath.
 
 ```rg
 import ui;

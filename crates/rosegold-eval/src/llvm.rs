@@ -1820,7 +1820,27 @@ fn is_host_call(module: &str, name: &str) -> bool {
         ),
         "__view" => matches!(
             name,
-            "call_body" | "write_int" | "write_string" | "write_bool" | "watch" | "set_redraw"
+            "call_body"
+                | "write_int"
+                | "write_string"
+                | "write_bool"
+                | "watch"
+                | "set_redraw"
+                | "nav_push"
+                | "nav_pop"
+                | "nav_len"
+                | "nav_body"
+                | "nav_sheet"
+                | "nav_dismiss"
+                | "nav_has_sheet"
+                | "nav_sheet_body"
+                | "tab_add"
+                | "tab_len"
+                | "tab_body"
+                | "tab_bind"
+                | "tab_pick"
+                | "redraw_begin"
+                | "redraw_end"
         ),
         "__ui" => matches!(
             name,

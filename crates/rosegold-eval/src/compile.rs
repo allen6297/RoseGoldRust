@@ -1375,14 +1375,14 @@ impl<'a> Compiler<'a> {
         let mut names: Vec<String> = free.into_iter().collect();
         names.sort();
         for name in names {
-            if self.skip_lambda_capture(&name) {
-                continue;
-            }
             if self.slots.contains_key(&name) {
                 if name == "self" {
                     captured_self = true;
                 }
                 cap_names.push(name);
+                continue;
+            }
+            if self.skip_lambda_capture(&name) {
                 continue;
             }
             if let Some(ty) = self.self_type() {
