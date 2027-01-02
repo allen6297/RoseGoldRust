@@ -191,6 +191,12 @@ impl Interp {
                         native::gpui_backend::scene_begin(id, 0x00f4f6f8);
                     }
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    if crate::mobile_ui::active_backend(&native::backend_name()) {
+                        crate::mobile_ui::begin(id);
+                    }
+                }
                 let _ = id;
                 Ok(Value::Void)
             }
@@ -214,6 +220,12 @@ impl Interp {
                         native::gpui_backend::scene_widget(id, &kind, x, y, w, h, &text, value);
                     }
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    if crate::mobile_ui::active_backend(&native::backend_name()) {
+                        crate::mobile_ui::widget(id, &kind, x, y, w, h, &text, value);
+                    }
+                }
                 let _ = (id, kind, x, y, w, h, text, value);
                 Ok(Value::Void)
             }
@@ -223,6 +235,12 @@ impl Interp {
                 #[cfg(target_arch = "wasm32")]
                 {
                     crate::wasm_host::ui_dom_end(id);
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    if crate::mobile_ui::active_backend(&native::backend_name()) {
+                        crate::mobile_ui::end(id);
+                    }
                 }
                 let _ = id;
                 Ok(Value::Void)

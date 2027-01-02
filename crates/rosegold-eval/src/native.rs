@@ -3,9 +3,8 @@
 //! (including XWayland when `DISPLAY` is set), and macOS uses AppKit through
 //! the Objective-C host in `native/host_cocoa.m`. Headless sessions keep
 //! software windows and refuse a visible open. The browser/wasm build uses the
-//! web backend: a window is a panel in the page. iOS and Android use a mobile
-//! stub: `ui.backend()` is `none`, `ui.supports("visible")` is false, and a
-//! visible `open` throws.
+//! web backend: a window is a panel in the page. iOS and Android use a UIKit
+//! or Android View host when the embed C ABI registers native callbacks.
 
 use std::sync::Mutex;
 
@@ -85,7 +84,7 @@ pub(super) trait UiBackend {
 
 struct HeadlessBackend;
 struct WebBackend;
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(not(target_arch = "wasm32"))]
 struct MobileBackend;
 
 #[cfg(windows)]
@@ -155,28 +154,69 @@ impl UiBackend for HeadlessBackend {
     }
 }
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(not(target_arch = "wasm32"))]
 impl UiBackend for MobileBackend {
     fn name(&self) -> &'static str {
-        "none"
+        crate::mobile_ui::backend_name()
     }
     fn available(&self) -> bool {
-        false
+        crate::mobile_ui::host_ready()
     }
     fn supports(&self, feature: &str) -> bool {
-        software_supports(feature)
+        if software_supports(feature) {
+            return true;
+        }
+        self.available() && matches!(feature, "visible" | "windows" | "cursor")
     }
-    fn open(&self, _id: i64, _title: &str, _w: i32, _h: i32, _visible: bool) -> Option<isize> {
-        None
+    fn open(&self, id: i64, title: &str, w: i32, h: i32, visible: bool) -> Option<isize> {
+        if !visible || !self.available() {
+            return None;
+        }
+        crate::mobile_ui::open(id, title, w, h);
+        Some(id as isize)
     }
-    fn destroy(&self, _hwnd: isize) {}
+    fn destroy(&self, hwnd: isize) {
+        if hwnd != 0 {
+            crate::mobile_ui::close(hwnd as i64);
+        }
+    }
     fn show(&self, _hwnd: isize, _visible: bool) {}
     fn set_title(&self, _hwnd: isize, _title: &str) {}
     fn set_client_size(&self, _hwnd: isize, _w: i32, _h: i32) {}
     fn present(&self, _hwnd: isize, _fb: &[u32], _w: i32, _h: i32) {}
     fn set_cursor(&self, _hwnd: isize, _kind: i32) {}
     fn pump(&self) -> Vec<NativeEvent> {
-        Vec::new()
+        let mut events = Vec::new();
+        for (kind, id, a, b, text) in crate::mobile_ui::take_events() {
+            match kind {
+                1 => events.push(NativeEvent::Mouse {
+                    id,
+                    x: a,
+                    y: b,
+                    kind: MouseKind::Move,
+                }),
+                2 => events.push(NativeEvent::Mouse {
+                    id,
+                    x: a,
+                    y: b,
+                    kind: MouseKind::LeftDown,
+                }),
+                3 => events.push(NativeEvent::Mouse {
+                    id,
+                    x: a,
+                    y: b,
+                    kind: MouseKind::LeftUp,
+                }),
+                5 => events.push(NativeEvent::Key {
+                    id,
+                    code: a,
+                    text,
+                }),
+                8 => events.push(NativeEvent::Close { id }),
+                _ => {}
+            }
+        }
+        events
     }
 }
 
@@ -502,6 +542,7 @@ fn normalize_name(name: &str) -> String {
         "appkit" | "macos" => "cocoa".to_string(),
         "windows" | "gdi" => "win32".to_string(),
         "canvas" => "web".to_string(),
+        "ios" | "iphone" => "uikit".to_string(),
         other => other.to_string(),
     }
 }
@@ -509,8 +550,10 @@ fn normalize_name(name: &str) -> String {
 fn platform_default_name() -> &'static str {
     if cfg!(target_arch = "wasm32") {
         "web"
-    } else if cfg!(any(target_os = "ios", target_os = "android")) {
-        "none"
+    } else if cfg!(target_os = "ios") {
+        "uikit"
+    } else if cfg!(target_os = "android") {
+        "android"
     } else if cfg!(windows) {
         "win32"
     } else if cfg!(target_os = "macos") {
@@ -537,7 +580,8 @@ fn requested_name() -> String {
 fn known_backend(name: &str) -> bool {
     matches!(
         name,
-        "none" | "headless" | "canvas" | "win32" | "x11" | "cocoa" | "web" | "gpui"
+        "none" | "headless" | "canvas" | "win32" | "x11" | "cocoa" | "web" | "gpui" | "uikit"
+            | "android"
     )
 }
 
@@ -555,6 +599,7 @@ fn compiled_backend(name: &str) -> bool {
         )),
         "cocoa" => cfg!(target_os = "macos"),
         "gpui" => cfg!(all(feature = "ui-gpui", not(target_arch = "wasm32"))),
+        "uikit" | "android" => cfg!(not(target_arch = "wasm32")),
         _ => false,
     }
 }
@@ -567,9 +612,12 @@ fn with_backend<T>(f: impl FnOnce(&dyn UiBackend) -> T) -> T {
     if cfg!(target_arch = "wasm32") || requested == "canvas" || requested == "web" {
         return f(&WebBackend);
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if requested == "uikit" || requested == "android" {
+        return f(&MobileBackend);
+    }
     #[cfg(any(target_os = "ios", target_os = "android"))]
     {
-        let _ = requested;
         return f(&MobileBackend);
     }
     #[cfg(windows)]
@@ -650,7 +698,7 @@ pub(super) fn reset_backend_override() {
 }
 
 pub(super) fn visible_open_error() -> &'static str {
-    if cfg!(any(target_os = "ios", target_os = "android")) {
+    if cfg!(any(target_os = "ios", target_os = "android")) && !crate::mobile_ui::host_ready() {
         "std.ui mobile backend is not available"
     } else if requested_name() == "gpui" && !compiled_backend("gpui") {
         "ui backend gpui is not available; build rg with --features ui-gpui"

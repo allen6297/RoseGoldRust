@@ -33,6 +33,24 @@ if ! echo "$OUT" | grep -q "hello from RoseGold"; then
   adb logcat -d -t 200 || true
   exit 1
 fi
+if ! echo "$OUT" | grep -q "ui ready"; then
+  echo "sample app did not mount a native view" >&2
+  adb logcat -d -t 200 || true
+  exit 1
+fi
+adb shell uiautomator dump /sdcard/rg-ui.xml >/dev/null
+UI="$(adb shell cat /sdcard/rg-ui.xml | tr -d '\r')"
+echo "$UI" > "$WORK/android-ui.xml"
+if ! echo "$UI" | grep -q "Count 0"; then
+  echo "native Android view did not show the counter" >&2
+  echo "$UI" >&2
+  adb logcat -d -t 200 || true
+  exit 1
+fi
+if ! echo "$UI" | grep -q "Add"; then
+  echo "native Android view did not show the Add button" >&2
+  exit 1
+fi
 SHOT="${RG_MOBILE_SHOT:-$WORK/android-sample.png}"
 adb exec-out screencap -p > "$SHOT"
 test -s "$SHOT"

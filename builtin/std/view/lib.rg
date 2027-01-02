@@ -777,7 +777,7 @@ fn run[T](title: String, root: T) throws {
     }
     var tree = Node {};
     tree = refresh(win, root, tree, false);
-    if (!ui.supports("visible") || ui.platform() == "web") {
+    if (!ui.supports("visible") || ui.platform() == "web" || ui.platform() == "ios" || ui.platform() == "android" || ui.backend() == "uikit" || ui.backend() == "android") {
         return;
     }
     while (win.alive()) {

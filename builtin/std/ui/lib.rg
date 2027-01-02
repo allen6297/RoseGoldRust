@@ -2776,7 +2776,7 @@ class Window {
     /// Throws: none
     /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
     fn run(self) {
-        if (__ui.platform() == "web") {
+        if (__ui.platform() == "web" || __ui.platform() == "ios" || __ui.platform() == "android" || __ui.backend() == "uikit" || __ui.backend() == "android") {
             poll();
             return;
         }
@@ -2955,7 +2955,7 @@ fn web_panel(win_id: Int): Bool {
 /// True when this window is drawn by the web panel or the GPUI widget host.
 fn panel_ui(win_id: Int): Bool {
     var backend = __ui.backend();
-    return (backend == "web" || backend == "gpui") && __ui.mapped(win_id);
+    return (backend == "web" || backend == "gpui" || backend == "uikit" || backend == "android") && __ui.mapped(win_id);
 }
 
 /// True when this window is drawn by the GPUI widget host.
@@ -3030,7 +3030,7 @@ fn count(): Int {
 }
 
 /// Window backend name.
-/// Returns: `win32`, `x11`, `cocoa`, `web`, or `none`. This is not `sys.backend()`, which reports the language runtime (`vm`, `interpreter`, `llvm`, or `wasm`).
+/// Returns: `win32`, `x11`, `cocoa`, `web`, `gpui`, `uikit`, `android`, or `none`. This is not `sys.backend()`, which reports the language runtime (`vm`, `interpreter`, `llvm`, or `wasm`).
 /// Throws: none
 /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
 fn backend(): String {
@@ -3049,7 +3049,7 @@ fn supports(feature: String): Bool {
 }
 
 /// Select a backend by name. Call before opening windows.
-/// Names: `win32`, `x11`, `cocoa`, `none` (`headless`), `web`, and optional `gpui`.
+/// Names: `win32`, `x11`, `cocoa`, `none` (`headless`), `web`, optional `gpui`, `uikit`, and `android`.
 /// CLI `--ui name` and `RG_UI_BACKEND` set the same choice. `ui.use` wins over both.
 /// Parameters:
 /// - `name`: backend name.
