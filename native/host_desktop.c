@@ -258,12 +258,40 @@ void rg_desk_pump(void) {
     }
 }
 
+static int32_t rg_desk_tray_available(void) {
+    NOTIFYICONDATAW nid;
+    static int32_t probed = -1;
+    if (probed >= 0) {
+        return probed;
+    }
+    if (!rg_desk_tray_window()) {
+        probed = 0;
+        return 0;
+    }
+    memset(&nid, 0, sizeof(nid));
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = g_tray_hwnd;
+    nid.uID = 99;
+    nid.uFlags = NIF_ICON;
+    nid.hIcon = LoadIconW(NULL, IDI_APPLICATION);
+    if (!Shell_NotifyIconW(NIM_ADD, &nid)) {
+        probed = 0;
+        return 0;
+    }
+    Shell_NotifyIconW(NIM_DELETE, &nid);
+    probed = 1;
+    return 1;
+}
+
 int32_t rg_desk_supports(const char *feature) {
     if (feature == NULL || rg_desk_headless()) {
         return 0;
     }
-    return strcmp(feature, "tray") == 0 || strcmp(feature, "taskbar") == 0
-            || strcmp(feature, "toast_action") == 0 || strcmp(feature, "jump_list") == 0;
+    if (strcmp(feature, "tray") == 0) {
+        return rg_desk_tray_available();
+    }
+    return strcmp(feature, "taskbar") == 0 || strcmp(feature, "toast_action") == 0
+            || strcmp(feature, "jump_list") == 0;
 }
 
 int32_t rg_desk_tray(const char *tooltip) {
