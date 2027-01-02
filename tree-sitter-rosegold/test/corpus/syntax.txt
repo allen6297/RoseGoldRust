@@ -269,3 +269,79 @@ fn main(): Int {
         (postfix_expression
           (primary_expression
             (integer)))))))
+
+===
+view sugar
+===
+
+struct CounterView {
+    @State count: Int = 0;
+
+    fn body(self): Node {
+        return view.vstack(8) {
+            view.button("Add") fn () {
+                count = count + 1;
+            };
+        };
+    }
+}
+
+---
+
+(source_file
+  (struct_declaration
+    (identifier)
+    (struct_body
+      (struct_field
+        (attribute
+          (identifier))
+        (identifier)
+        (type
+          (identifier))
+        (postfix_expression
+          (primary_expression
+            (integer))))
+      (method_declaration
+        (identifier)
+        (parameters
+          (parameter
+            (identifier)))
+        (type
+          (identifier))
+        (block
+          (return_statement
+            (postfix_expression
+              (primary_expression
+                (identifier))
+              (member_suffix
+                (identifier))
+              (call_suffix
+                (arguments
+                  (postfix_expression
+                    (primary_expression
+                      (integer))))
+                (builder_block
+                  (postfix_expression
+                    (primary_expression
+                      (identifier))
+                    (member_suffix
+                      (identifier))
+                    (call_suffix
+                      (arguments
+                        (postfix_expression
+                          (primary_expression
+                            (string))))
+                      (lambda
+                        (parameters)
+                        (block
+                          (assignment_statement
+                            (postfix_expression
+                              (primary_expression
+                                (identifier)))
+                            (binary_expression
+                              (postfix_expression
+                                (primary_expression
+                                  (identifier)))
+                              (postfix_expression
+                                (primary_expression
+                                  (integer))))))))))))))))))

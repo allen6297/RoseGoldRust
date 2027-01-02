@@ -10,7 +10,7 @@ snippets = ["./snippets/rosegold.json"]
 [grammars.rosegold]
 repository = "https://github.com/allen6297/RoseGoldRust"
 path = "tree-sitter-rosegold"
-rev = "bfd0661a30430ec92acc8326621983577c15f859"
+rev = "d1c17bf8a521cabafe1cc9b7b88e03fab1e6256f"
 
 [language_servers.rosegold-lsp]
 name = "RoseGold"

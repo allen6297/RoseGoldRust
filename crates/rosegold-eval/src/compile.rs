@@ -1164,7 +1164,7 @@ impl<'a> Compiler<'a> {
             ExprKind::New => self.compile_new(e),
             ExprKind::NodePath => self.compile_node_path(e),
             ExprKind::Await => self.compile_await(e),
-            ExprKind::Macro | ExprKind::Hole | ExprKind::Repeat => Err(Skip),
+            ExprKind::Macro | ExprKind::Hole | ExprKind::Repeat | ExprKind::Builder => Err(Skip),
         }
     }
 

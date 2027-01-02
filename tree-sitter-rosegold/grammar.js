@@ -36,6 +36,7 @@ module.exports = grammar({
     [$.type, $.parameter],
     [$.function_type, $.parameters],
     [$.node_path, $.macro_hole],
+    [$.call_suffix],
     [
       $.function_declaration,
       $.struct_declaration,
@@ -243,8 +244,10 @@ module.exports = grammar({
     struct_field: ($) =>
       seq(
         repeat(choice($.attribute, $.visibility)),
+        optional("var"),
         field("name", $.identifier),
         optional(seq(":", $.type)),
+        optional(seq("=", $._expression)),
         ";",
       ),
 
@@ -545,27 +548,37 @@ module.exports = grammar({
     expression_statement: ($) => seq($._expression, ";"),
 
     if_statement: ($) =>
-      seq(
-        "if",
-        $._expression,
-        $.block,
-        repeat(seq("elif", $._expression, $.block)),
-        optional(seq("else", $.block)),
+      prec.dynamic(
+        1,
+        seq(
+          "if",
+          $._expression,
+          $.block,
+          repeat(seq("elif", $._expression, $.block)),
+          optional(seq("else", $.block)),
+        ),
       ),
 
-    while_statement: ($) => seq("while", $._expression, $.block),
+    while_statement: ($) =>
+      prec.dynamic(1, seq("while", $._expression, $.block)),
 
     for_statement: ($) =>
-      seq("for", field("name", $.identifier), "in", $._expression, $.block),
+      prec.dynamic(
+        1,
+        seq("for", field("name", $.identifier), "in", $._expression, $.block),
+      ),
 
     match_statement: ($) =>
-      seq(
-        choice("match", "switch"),
-        $._expression,
-        "{",
-        repeat($.match_arm),
-        "}",
-        optional(";"),
+      prec.dynamic(
+        1,
+        seq(
+          choice("match", "switch"),
+          $._expression,
+          "{",
+          repeat($.match_arm),
+          "}",
+          optional(";"),
+        ),
       ),
 
     match_arm: ($) => seq($.pattern, $.block),
@@ -678,7 +691,15 @@ module.exports = grammar({
         $.macro_suffix,
       ),
 
-    call_suffix: ($) => $.arguments,
+    call_suffix: ($) =>
+      seq(
+        $.arguments,
+        optional($.lambda),
+        optional(prec.dynamic(-1, $.builder_block)),
+      ),
+    trailing_closure: ($) => $.lambda,
+    builder_block: ($) =>
+      seq("{", repeat(seq($._expression, ";")), "}"),
     generic_call_suffix: ($) => seq($.type_arguments, $.arguments),
     generic_struct_suffix: ($) => seq($.type_arguments, $.struct_literal_suffix),
     arguments: ($) => seq("(", commaSep($._expression), ")"),

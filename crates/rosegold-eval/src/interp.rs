@@ -3367,6 +3367,7 @@ impl Interp {
             ExprKind::Macro | ExprKind::Hole | ExprKind::Repeat => {
                 Err(self.runtime("macro was not expanded", line, col))
             }
+            ExprKind::Builder => Err(self.runtime("view builder was not lowered", line, col)),
         }
     }
 }
@@ -3649,6 +3650,13 @@ impl Interp {
             }
             "redraw_end" if args.is_empty() => {
                 self.view_redrawing = false;
+                Ok(Value::Void)
+            }
+            "invalidate" if args.is_empty() => {
+                let Some(redraw) = self.view_redraw.clone() else {
+                    return Ok(Value::Void);
+                };
+                self.call_value(redraw, Vec::new())?;
                 Ok(Value::Void)
             }
             "tab_bind" if args.len() == 1 => {

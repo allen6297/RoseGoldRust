@@ -95,6 +95,7 @@ const expectOk = new Set([
   "native-ui",
   "view-settings",
   "view-todos",
+  "view-sugar",
 ]);
 
 let failed = 0;

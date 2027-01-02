@@ -1,12 +1,12 @@
 # Declarative UI framework
 
-This document is the design for `std.view`. Phases 1 through 3 are implemented, and the lifecycle calls from Phase 4 are implemented with navigation. The goal is a SwiftUI-style layer on top of the unified `std.ui` backends: Win32, AppKit, X11, web, and optional GPUI. The same view tree will later target the iOS UIKit and Android View backends from Unified UI step 5.
+This document is the design for `std.view`. Phases 1 through 5 are implemented. Phase 4 lifecycle shipped with navigation. The goal is a SwiftUI-style layer on top of the unified `std.ui` backends: Win32, AppKit, X11, web, and optional GPUI. The same view tree will later target the iOS UIKit and Android View backends from Unified UI step 5.
 
 Phase 1 ships `Node`, `Text`, `view.vstack`, `view.hstack`, `view.zstack`, `view.button`, `view.spacer`, the modifiers `padding`, `font`, `foreground`, `background`, and `frame`, and `view.run`. Phase 2 adds `view.text_field`, `view.toggle`, `view.slider`, `Image`, `List`, `ForEach`, `BindingString`, `BindingBool`, `BindingInt`, `view.bind_text`, `view.bind_toggle`, `view.bind_slider`, `view.set_int`, `view.set_string`, `view.set_bool`, and `view.observe`. A view is a struct with `body(self): Node`. Fields on that struct are the state. A button action assigns those fields. `view.run` calls `body` again. When the tree shape matches, it patches the existing `std.ui` widgets in place. When the shape changes, it rebuilds them. `import ui` already defines `Button`, `VStack`, `HStack`, `Spacer`, `TextField`, `Toggle`, and `Slider`, so those views are built with module functions. `Text { text: "Hi" }`, `Image { kind: "image", path: "dot.png" }`, `List {}`, and `ForEach { kind: "foreach", items: items, row: ... }` are class literals. No new language syntax was required.
 
 Existing `std.ui` programs stay valid. `std.view` builds those widgets. It does not replace `ui.open`, `Window`, `Label`, `Button`, or the current signals.
 
-RoseGold today has structs, classes, traits, signals, and `fn` lambdas. It does not have property wrappers, trailing closures, or result builders. Struct literals and return types use the imported name: `Text { text: "Hi" }`, not `view.Text { text: "Hi" }`. A qualified name such as `view.Node` is not valid in a return type. Module functions such as `view.run` stay qualified after `import view`.
+RoseGold has structs, classes, traits, signals, and `fn` lambdas. Phase 5 adds trailing closures, `@State`, `@Binding`, `$name`, and result-builder blocks. The method-and-`add` spelling still works. Struct literals and return types use the imported name: `Text { text: "Hi" }`, not `view.Text { text: "Hi" }`. A qualified name such as `view.Node` is not valid in a return type. Module functions such as `view.run` stay qualified after `import view`.
 
 Examples below use current syntax unless a block is marked **proposed syntax**.
 
@@ -56,18 +56,24 @@ fn main(): Int {
 }
 ```
 
-**Proposed syntax.** A result builder would let `body` list children without `add`:
+A result builder lists children after a call. `import ui` already owns `VStack`, so the stack call is `view.vstack`. Semicolons match the rest of the language.
 
 ```rg
-fn body(self): Node {
-    VStack(spacing: 8) {
-        Text("Hello")
-        Greeting { name: "Ada" }
-    }
+import view;
+from view import Node;
+from view import Text;
+
+fn body(): Node {
+    return view.vstack(8) {
+        view.text("Hello");
+        Text { text: "Ada" };
+    };
+}
+
+fn main(): Int {
+    return 0;
 }
 ```
-
-That block form is not current RoseGold. Until it exists, `add` is the supported spelling.
 
 ## Stacks and lists
 
@@ -131,7 +137,7 @@ fn main(): Int {
 }
 ```
 
-**Proposed syntax.** A trailing closure would write the same row as `ForEach(items) fn (item: String): Node { ... }`. Trailing closures are not current syntax.
+A trailing closure writes the same row as `view.foreach(items) fn (item: String): Node { ... };`. The lambda is the last argument.
 
 ## Controls
 
@@ -177,7 +183,7 @@ fn main(): Int {
 }
 ```
 
-`Button.action` is a `fn ()` value. That is current closure syntax. A trailing closure on `Button` is proposed, not current.
+`view.button("Save") fn () { ... };` passes the action as a trailing closure. `Button.action` is still a `fn ()` value.
 
 ## Modifiers
 
@@ -295,20 +301,31 @@ fn main(): Int {
 }
 ```
 
-**Proposed syntax.** Property wrappers would mark the storage:
+`@State` marks view storage. A write redraws the mounted view. `@Binding` marks a field that already holds a binding. `$name` passes that binding. For a `@State` field, `$name` builds a binding whose getter reads the field and whose setter writes it and redraws. `$name` stays a Godot node path when `name` is not a `@State` or `@Binding` field.
 
 ```rg
+import view;
+from view import Node;
+from view import BindingString;
+
 struct CounterView {
-    @State var count: Int = 0;
-    @Binding var name: String;
+    @State count: Int = 0;
+    @Binding name: BindingString;
 
     fn body(self): Node {
-        return TextField { text: $name };
+        return view.vstack(8) {
+            view.text(f"Count {count}");
+            view.text_field_bind($name, "Name");
+            view.bind_slider(view.slider(count, 0, 10, fn (value: Int) {
+            }), $count);
+        };
     }
 }
-```
 
-`@State`, `@Binding`, and `$name` are not current RoseGold. `@State` is an unknown attribute today. The field-name setters and `BindingString` are the syntax that can ship first.
+fn main(): Int {
+    return 0;
+}
+```
 
 ## Navigation
 
@@ -450,14 +467,14 @@ The diff talks to a small host trait: create, update, remove, and set frame. Des
 
 | Missing feature | Why the UI wants it | Current alternative | Proposed change |
 | --- | --- | --- | --- |
-| Property wrappers | `@State` and `@Binding` mark storage the runtime owns | Fields plus `view.set_int` / `view.set_string` | Allow `@State` and `@Binding` on view fields. The checker rewrites reads and writes to the stored view |
-| Bindings | `$name` passes a two-way value | `BindingString { get: ..., set: ... }` | Add `$name` as sugar for that binding value |
-| Trailing closures | A button or list row written as a following block | `action: fn () { ... }` and `row: fn (item: String): Node { ... }` | Allow a `fn` block after a call's closing parenthesis |
-| Result builders | A `body` that lists child views | `VStack` plus `add` | Allow a brace list of view expressions as the children of a stack |
+| Property wrappers | `@State` and `@Binding` mark storage the runtime owns | Fields plus `view.set_int` / `view.set_string` | Shipped. `@State` writes redraw. `@Binding` fields hold a binding |
+| Bindings | `$name` passes a two-way value | `BindingString { get: ..., set: ... }` | Shipped. `$name` is a binding when `name` is a `@State` or `@Binding` field |
+| Trailing closures | A button or list row written as a following block | `action: fn () { ... }` and `row: fn (item: String): Node { ... }` | Shipped. A `fn` after `)` is the last argument |
+| Result builders | A `body` that lists child views | `view.vstack` plus `add` | Shipped. A brace list after a call adds each child |
 | Qualified type names | `view.Node` in a return type, and `impl view.View` | `from view import Node` | Optional. Current imports already name the type |
 | Trait imports | `from view import View` so an app can write `impl View` | Recognize a view by its `body` method | Allow `from` to import a trait, and allow `impl view.View` |
 
-None of these language changes are required for the first `std.view` release. They are required only to make the source look like SwiftUI.
+Qualified type names and trait imports are still optional. Current imports already name the type, and a view is still recognized by its `body` method.
 
 ## Example: counter
 
@@ -654,7 +671,7 @@ fn main(): Int {
 5. **Language sugar.** Add trailing closures, then `@State` / `@Binding` / `$name`, then result-builder blocks. Each step keeps the method-and-`add` spelling working.
 6. **Native mobile views.** Implement the host trait with UIKit and Android Views. The view source stays the same. Until that lands, mobile keeps the current hidden-window behavior.
 
-Phases 1 through 3 are in `builtin/std/view/lib.rg`. The counter in `examples/view_counter.rg` is the Phase 1 runnable form. The settings form in `examples/view_settings.rg` is the Phase 2 runnable form. The todo list in `examples/view_todos.rg` is the Phase 3 runnable form: `NavigationStack`, a detail page, a sheet, tabs, `.id`, `onAppear`, and `onDisappear`.
+Phases 1 through 5 are in the compiler and `builtin/std/view/lib.rg`. The counter in `examples/view_counter.rg` is the Phase 1 runnable form. The settings form in `examples/view_settings.rg` is the Phase 2 runnable form. The todo list in `examples/view_todos.rg` is the Phase 3 runnable form. `examples/view_sugar.rg` is the Phase 5 runnable form: `@State`, `$volume`, a trailing closure, and a result builder. Phase 6, native mobile views, is still open.
 
 The implementation plan listed `List` and `ForEach` under Phase 3. Those shipped in Phase 2. The plan listed `onAppear` and `onDisappear` under Phase 4. They ship with Phase 3 because popping a page has to leave the tree. `NavigationStack` and `TabView` stay on the view struct so the path and the selected tab survive redraws. `TabView` uses `add_tab` because `Node.add` already takes one child. A backend with no back gesture still gets the Back button. A backend with no native sheet shows the sheet in the same window, with Close, in place of the page underneath.
 

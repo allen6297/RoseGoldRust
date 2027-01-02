@@ -12,6 +12,8 @@ struct FnAttrs {
     is_ufcs: bool,
     is_optional: bool,
     is_onready: bool,
+    is_state: bool,
+    is_binding: bool,
     derives: Vec<String>,
 }
 
@@ -27,6 +29,8 @@ impl FnAttrs {
             || self.is_ufcs
             || self.is_optional
             || self.is_onready
+            || self.is_state
+            || self.is_binding
     }
 
     fn fn_like(&self) -> bool {
@@ -72,6 +76,8 @@ struct Parser {
     i: usize,
     in_template: bool,
     repl: bool,
+    /// When true, `{` after a call starts a statement block, not a result builder.
+    no_builder: bool,
 }
 
 pub fn parse_source(source: &str, file: &str) -> (Program, Vec<Diagnostic>) {
@@ -87,6 +93,29 @@ pub fn parse_source(source: &str, file: &str) -> (Program, Vec<Diagnostic>) {
         i: 0,
         in_template: false,
         repl: false,
+        no_builder: false,
+    };
+    let mut program = parser.parse();
+    crate::desugar::desugar_program(&mut program);
+    (program, parser.errors)
+}
+
+/// Parse without rewriting trailing closures, result builders, or `$` bindings.
+/// The formatter uses this so the source keeps the spelling the author wrote.
+pub fn parse_source_raw(source: &str, file: &str) -> (Program, Vec<Diagnostic>) {
+    let prepared = crate::markdown::analysis_source(file, source);
+    let source = prepared.as_str();
+    let mut errors = Vec::new();
+    let tokens = tokenize(source, file, &mut errors);
+    let mut parser = Parser {
+        tokens,
+        source: source.to_string(),
+        file: file.to_string(),
+        errors,
+        i: 0,
+        in_template: false,
+        repl: false,
+        no_builder: false,
     };
     let program = parser.parse();
     (program, parser.errors)
@@ -118,6 +147,7 @@ pub fn parse_repl(source: &str, file: &str) -> (ReplInput, Vec<Diagnostic>) {
         i: 0,
         in_template: false,
         repl: true,
+        no_builder: false,
     };
     if decls {
         let program = parser.parse();
@@ -139,6 +169,7 @@ pub fn parse_expr_source(source: &str, file: &str) -> (Option<Expr>, Vec<Diagnos
         i: 0,
         in_template: false,
         repl: true,
+        no_builder: false,
     };
     if parser.check(Tok::Eof) {
         parser.record("expected expression");
@@ -285,6 +316,9 @@ fn blank_struct(name: &str, span: Span) -> StructDecl {
         field_types: Vec::new(),
         field_optional: Vec::new(),
         field_vis: Vec::new(),
+        field_state: Vec::new(),
+        field_binding: Vec::new(),
+        field_defaults: Vec::new(),
         field_leading_comments: Vec::new(),
         methods: Vec::new(),
         impl_traits: Vec::new(),
@@ -912,6 +946,34 @@ impl Parser {
         Ok(())
     }
 
+    fn attach_call_tail(&mut self, call: &mut Expr) -> Result<(), ParseError> {
+        if self.check(Tok::Function)
+            || (self.check(Tok::Async) && self.token_after(1) == Some(Tok::Function))
+        {
+            let lambda = self.parse_lambda()?;
+            call.kids.push(lambda);
+            call.trailing = true;
+        }
+        if !self.no_builder && self.check(Tok::LBrace) {
+            let mut builder = Expr::new(ExprKind::Builder, call.span);
+            builder.kids.push(call.clone());
+            self.expect(Tok::LBrace, "expected '{'")?;
+            loop {
+                if self.check(Tok::RBrace) || self.check(Tok::Eof) {
+                    break;
+                }
+                if self.match_tok(Tok::Semi) {
+                    continue;
+                }
+                builder.kids.push(self.parse_expr()?);
+                let _ = self.match_tok(Tok::Semi);
+            }
+            self.expect(Tok::RBrace, "expected '}' after view children")?;
+            *call = builder;
+        }
+        Ok(())
+    }
+
     fn parse_call(&mut self) -> Result<Expr, ParseError> {
         let mut expr = self.parse_primary()?;
         loop {
@@ -934,6 +996,7 @@ impl Parser {
                     call.type_args = targs;
                     call.kids.push(expr);
                     self.finish_call(&mut call)?;
+                    self.attach_call_tail(&mut call)?;
                     expr = call;
                 } else if !targs.is_empty() {
                     return Err(self.error_here("expected '(' after type arguments"));
@@ -960,6 +1023,7 @@ impl Parser {
                         call.kids.push(expr.clone());
                     }
                     self.finish_call(&mut call)?;
+                    self.attach_call_tail(&mut call)?;
                     expr = call;
                 } else {
                     return Err(self.error_here("expected '(' or '{' after type arguments"));
@@ -974,6 +1038,7 @@ impl Parser {
                     call.kids.push(expr.clone());
                 }
                 self.finish_call(&mut call)?;
+                self.attach_call_tail(&mut call)?;
                 expr = call;
             } else if self.match_tok(Tok::LBracket) {
                 let mut idx = Expr::new(ExprKind::Index, expr.span);
@@ -1200,9 +1265,17 @@ impl Parser {
         self.parse_range()
     }
 
+    fn parse_condition(&mut self) -> Result<Expr, ParseError> {
+        let prev = self.no_builder;
+        self.no_builder = true;
+        let expr = self.parse_expr();
+        self.no_builder = prev;
+        expr
+    }
+
     fn parse_if_expr(&mut self, if_tok: &Token) -> Result<Expr, ParseError> {
         let mut expr = Expr::new(ExprKind::If, if_tok.span);
-        expr.kids.push(self.parse_range()?);
+        expr.kids.push(self.parse_condition()?);
         self.expect(Tok::LBrace, "expected '{'")?;
         expr.kids.push(self.parse_expr()?);
         self.expect(Tok::RBrace, "expected '}'")?;
@@ -1263,7 +1336,7 @@ impl Parser {
 
     fn parse_if_at(&mut self, span: Span) -> Result<Stmt, ParseError> {
         let mut stmt = Stmt::new(StmtKind::If, span);
-        stmt.expr = Some(self.parse_expr()?);
+        stmt.expr = Some(self.parse_condition()?);
         stmt.body = self.parse_block()?;
         if self.match_ahead(Tok::Elif) {
             let el = self.prev();
@@ -1296,7 +1369,7 @@ impl Parser {
         }
         if self.match_tok(Tok::While) {
             let mut stmt = Stmt::new(StmtKind::While, token.span);
-            stmt.expr = Some(self.parse_expr()?);
+            stmt.expr = Some(self.parse_condition()?);
             stmt.body = self.parse_block()?;
             return Ok(stmt);
         }
@@ -1304,7 +1377,7 @@ impl Parser {
             let mut stmt = Stmt::new(StmtKind::For, token.span);
             stmt.name = self.expect(Tok::Identifier, "expected loop variable")?.text;
             self.expect(Tok::In, "expected 'in' after loop variable")?;
-            stmt.expr = Some(self.parse_expr()?);
+            stmt.expr = Some(self.parse_condition()?);
             stmt.body = self.parse_block()?;
             return Ok(stmt);
         }
@@ -1475,7 +1548,7 @@ impl Parser {
     fn parse_match_stmt(&mut self) -> Result<Stmt, ParseError> {
         let kw = self.advance();
         let mut stmt = Stmt::new(StmtKind::Match, kw.span);
-        stmt.expr = Some(self.parse_expr()?);
+        stmt.expr = Some(self.parse_condition()?);
         self.expect(Tok::LBrace, "expected '{' before match arms")?;
         while !self.check(Tok::RBrace) && !self.check(Tok::Eof) {
             stmt.arms.push(self.parse_match_arm()?);
@@ -1685,6 +1758,8 @@ impl Parser {
             "ufcs" => attrs.is_ufcs = true,
             "optional" => attrs.is_optional = true,
             "onready" => attrs.is_onready = true,
+            "State" => attrs.is_state = true,
+            "Binding" => attrs.is_binding = true,
             "derive" => self.parse_derive(attrs)?,
             other => self.error_note(&format!("unknown attribute @{other}")),
         }
@@ -2029,9 +2104,19 @@ impl Parser {
         if prefix.attrs.is_onready {
             self.error_note("@onready applies to a class var");
         }
+        if prefix.attrs.is_state && prefix.attrs.is_binding {
+            self.error_note("a field cannot be both @State and @Binding");
+        }
         self.forbid_derives(&prefix.attrs);
+        if prefix.attrs.is_state || prefix.attrs.is_binding {
+            let _ = self.match_tok(Tok::Variable);
+        }
         let field = self.expect(Tok::Identifier, "expected field name")?;
         let ty = self.parse_optional_type()?;
+        let mut default = None;
+        if self.match_tok(Tok::Eq) {
+            default = Some(self.parse_expr()?);
+        }
         self.expect(Tok::Semi, "expected ';'")?;
         if decl.fields.iter().any(|name| name == &field.text) {
             self.error_note(&format!("duplicate field '{}'", field.text));
@@ -2052,6 +2137,9 @@ impl Parser {
         decl.field_types.push(ty);
         decl.field_optional.push(prefix.attrs.is_optional);
         decl.field_vis.push(prefix.vis);
+        decl.field_state.push(prefix.attrs.is_state);
+        decl.field_binding.push(prefix.attrs.is_binding);
+        decl.field_defaults.push(default);
         decl.field_leading_comments.push(leading);
         Ok(())
     }

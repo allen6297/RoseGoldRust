@@ -1841,6 +1841,7 @@ fn is_host_call(module: &str, name: &str) -> bool {
                 | "tab_pick"
                 | "redraw_begin"
                 | "redraw_end"
+                | "invalidate"
         ),
         "__ui" => matches!(
             name,
