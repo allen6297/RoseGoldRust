@@ -55,6 +55,12 @@ extern "C" {
         value: i32,
     );
     fn rg_ui_web_dom_end(id: i32);
+    fn rg_ui_web_appearance_dark() -> i32;
+    fn rg_ui_web_notify_supported() -> i32;
+    fn rg_ui_web_notify(title_ptr: *const u8, title_len: usize, body_ptr: *const u8, body_len: usize) -> i32;
+    fn rg_ui_web_clipboard_set(ptr: *const u8, len: usize) -> i32;
+    fn rg_ui_web_clipboard_len() -> usize;
+    fn rg_ui_web_clipboard_copy(ptr: *mut u8);
 }
 
 pub fn now_ms() -> i64 {
@@ -218,4 +224,29 @@ pub fn ui_dom_widget(id: i64, kind: &str, x: i32, y: i32, w: i32, h: i32, text: 
 
 pub fn ui_dom_end(id: i64) {
     unsafe { rg_ui_web_dom_end(id as i32) }
+}
+
+pub fn ui_appearance_dark() -> bool {
+    unsafe { rg_ui_web_appearance_dark() != 0 }
+}
+
+pub fn ui_notify_supported() -> bool {
+    unsafe { rg_ui_web_notify_supported() != 0 }
+}
+
+pub fn ui_notify(title: &str, body: &str) -> bool {
+    unsafe { rg_ui_web_notify(title.as_ptr(), title.len(), body.as_ptr(), body.len()) != 0 }
+}
+
+pub fn ui_clipboard_set(text: &str) -> bool {
+    unsafe { rg_ui_web_clipboard_set(text.as_ptr(), text.len()) != 0 }
+}
+
+pub fn ui_clipboard_get() -> Option<String> {
+    let len = unsafe { rg_ui_web_clipboard_len() };
+    let mut buf = vec![0u8; len];
+    if len > 0 {
+        unsafe { rg_ui_web_clipboard_copy(buf.as_mut_ptr()) };
+    }
+    String::from_utf8(buf).ok()
 }

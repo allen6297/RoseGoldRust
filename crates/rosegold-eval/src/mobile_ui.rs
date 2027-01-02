@@ -2,7 +2,7 @@
 //! callbacks. The shared `std.ui` paint path then emits the same widget
 //! records the web panel uses, and the host creates real native controls.
 
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_void};
 use std::sync::Mutex;
 
@@ -31,8 +31,107 @@ struct Event {
     text: String,
 }
 
+pub type ClipGetFn = unsafe extern "C" fn(*mut c_void) -> *const c_char;
+pub type ClipSetFn = unsafe extern "C" fn(*const c_char, *mut c_void);
+pub type NotifyFn = unsafe extern "C" fn(*const c_char, *const c_char, *mut c_void);
+pub type AppearFn = unsafe extern "C" fn(*mut c_void) -> i32;
+
+#[derive(Clone, Copy)]
+struct PlatformHost {
+    clip_get: Option<ClipGetFn>,
+    clip_set: Option<ClipSetFn>,
+    notify: Option<NotifyFn>,
+    appearance: Option<AppearFn>,
+    user: usize,
+}
+
 static HOST: Mutex<Option<Host>> = Mutex::new(None);
+static PLATFORM: Mutex<Option<PlatformHost>> = Mutex::new(None);
 static EVENTS: Mutex<Vec<Event>> = Mutex::new(Vec::new());
+
+pub fn set_platform(
+    clip_get: Option<ClipGetFn>,
+    clip_set: Option<ClipSetFn>,
+    notify: Option<NotifyFn>,
+    appearance: Option<AppearFn>,
+    user: *mut c_void,
+) {
+    let host = if clip_get.is_none() && clip_set.is_none() && notify.is_none() && appearance.is_none()
+    {
+        None
+    } else {
+        Some(PlatformHost {
+            clip_get,
+            clip_set,
+            notify,
+            appearance,
+            user: user as usize,
+        })
+    };
+    if let Ok(mut slot) = PLATFORM.lock() {
+        *slot = host;
+    }
+}
+
+pub fn platform_ready() -> bool {
+    PLATFORM.lock().ok().and_then(|slot| *slot).is_some()
+}
+
+fn with_platform(f: impl FnOnce(PlatformHost)) {
+    let host = PLATFORM.lock().ok().and_then(|slot| *slot);
+    if let Some(host) = host {
+        f(host);
+    }
+}
+
+pub fn clipboard_get() -> String {
+    let mut text = String::new();
+    with_platform(|host| {
+        if let Some(get) = host.clip_get {
+            let ptr = unsafe { get(host.user as *mut c_void) };
+            if !ptr.is_null() {
+                text = unsafe { CStr::from_ptr(ptr) }
+                    .to_str()
+                    .unwrap_or("")
+                    .to_string();
+            }
+        }
+    });
+    text
+}
+
+pub fn clipboard_set(value: &str) {
+    with_platform(|host| {
+        if let Some(set) = host.clip_set {
+            let text = cstr(value);
+            unsafe { set(text.as_ptr(), host.user as *mut c_void) };
+        }
+    });
+}
+
+pub fn notify(title: &str, body: &str) {
+    with_platform(|host| {
+        if let Some(notify) = host.notify {
+            let title = cstr(title);
+            let body = cstr(body);
+            unsafe { notify(title.as_ptr(), body.as_ptr(), host.user as *mut c_void) };
+        }
+    });
+}
+
+pub fn appearance() -> String {
+    let mut dark = false;
+    with_platform(|host| {
+        if let Some(appearance) = host.appearance {
+            dark = unsafe { appearance(host.user as *mut c_void) } != 0;
+        }
+    });
+    if dark {
+        "dark".to_string()
+    } else {
+        "light".to_string()
+    }
+}
 
 pub fn set_host(
     open: Option<OpenFn>,

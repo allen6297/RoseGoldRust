@@ -52,6 +52,12 @@ const imports = {
     rg_ui_web_dom_begin: () => {},
     rg_ui_web_dom_widget: () => {},
     rg_ui_web_dom_end: () => {},
+    rg_ui_web_appearance_dark: () => 0,
+    rg_ui_web_notify_supported: () => 0,
+    rg_ui_web_notify: () => 0,
+    rg_ui_web_clipboard_set: () => 1,
+    rg_ui_web_clipboard_len: () => 0,
+    rg_ui_web_clipboard_copy: () => {},
   },
 };
 

@@ -622,6 +622,7 @@ struct RoseGoldCanvas: UIViewRepresentable {
 
 const IOS_HOST: &str = r#"import Foundation
 import UIKit
+import UserNotifications
 
 final class RoseGoldHostView: UIView {
     private var windowId: Int64 = 0
@@ -763,9 +764,24 @@ final class RoseGoldHostView: UIView {
 }
 
 enum RoseGoldHost {
+    static var clip = ""
     static weak var canvas: RoseGoldHostView?
 
     static func install() {
+        rosegold_ui_set_platform({ _ in
+            RoseGoldHost.clip = UIPasteboard.general.string ?? ""
+            return (RoseGoldHost.clip as NSString).utf8String
+        }, { text, _ in
+            UIPasteboard.general.string = text.map { String(cString: $0) } ?? ""
+        }, { title, body, _ in
+            let content = UNMutableNotificationContent()
+            content.title = title.map { String(cString: $0) } ?? ""
+            content.body = body.map { String(cString: $0) } ?? ""
+            let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+            UNUserNotificationCenter.current().add(request)
+        }, { _ in
+            RoseGoldHost.canvas?.traitCollection.userInterfaceStyle == .dark ? 1 : 0
+        }, nil)
         rosegold_ui_set_host({ id, _, _, _, _ in
             RoseGoldHost.canvas?.openWindow(id: id)
         }, { _, _ in
@@ -888,8 +904,8 @@ const IOS_PBXPROJ: &str = r#"// !$*UTF8*$!
 		A10000000000000000000050 /* Project object */ = {isa = PBXProject; attributes = { LastUpgradeCheck = 1500; }; buildConfigurationList = A10000000000000000000021; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = A10000000000000000000041; productRefGroup = A10000000000000000000042; projectDirPath = ""; projectRoot = ""; targets = (A10000000000000000000001); };
 		A10000000000000000000022 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = { ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; IPHONEOS_DEPLOYMENT_TARGET = 15.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; }; name = Debug; };
 		A10000000000000000000023 /* Release */ = {isa = XCBuildConfiguration; buildSettings = { ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; IPHONEOS_DEPLOYMENT_TARGET = 15.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; }; name = Release; };
-		A10000000000000000000024 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = { CODE_SIGNING_ALLOWED = NO; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = {{NAME}}/Info.plist; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; LIBRARY_SEARCH_PATHS = "$(PROJECT_DIR)/libs"; OTHER_LDFLAGS = ("$(inherited)", "-lc++", "-liconv", "-framework", "Foundation"); "OTHER_LDFLAGS[sdk=iphonesimulator*]" = ("$(inherited)", "-lrosegold-sim", "-lc++", "-liconv", "-framework", "Foundation", "-framework", "UIKit"); "OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-lrosegold-device", "-lc++", "-liconv", "-framework", "Foundation", "-framework", "UIKit"); PRODUCT_BUNDLE_IDENTIFIER = com.rosegold.{{NAME_LOWER}}; PRODUCT_NAME = "{{NAME}}"; SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; SWIFT_OBJC_BRIDGING_HEADER = "{{NAME}}/{{NAME}}-Bridging-Header.h"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/libs"; }; name = Debug; };
-		A10000000000000000000025 /* Release */ = {isa = XCBuildConfiguration; buildSettings = { CODE_SIGNING_ALLOWED = NO; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = {{NAME}}/Info.plist; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; LIBRARY_SEARCH_PATHS = "$(PROJECT_DIR)/libs"; OTHER_LDFLAGS = ("$(inherited)", "-lc++", "-liconv", "-framework", "Foundation"); "OTHER_LDFLAGS[sdk=iphonesimulator*]" = ("$(inherited)", "-lrosegold-sim", "-lc++", "-liconv", "-framework", "Foundation", "-framework", "UIKit"); "OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-lrosegold-device", "-lc++", "-liconv", "-framework", "Foundation", "-framework", "UIKit"); PRODUCT_BUNDLE_IDENTIFIER = com.rosegold.{{NAME_LOWER}}; PRODUCT_NAME = "{{NAME}}"; SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; SWIFT_OBJC_BRIDGING_HEADER = "{{NAME}}/{{NAME}}-Bridging-Header.h"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/libs"; }; name = Release; };
+		A10000000000000000000024 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = { CODE_SIGNING_ALLOWED = NO; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = {{NAME}}/Info.plist; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; LIBRARY_SEARCH_PATHS = "$(PROJECT_DIR)/libs"; OTHER_LDFLAGS = ("$(inherited)", "-lc++", "-liconv", "-framework", "Foundation"); "OTHER_LDFLAGS[sdk=iphonesimulator*]" = ("$(inherited)", "-lrosegold-sim", "-lc++", "-liconv", "-framework", "Foundation", "-framework", "UIKit", "-framework", "UserNotifications"); "OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-lrosegold-device", "-lc++", "-liconv", "-framework", "Foundation", "-framework", "UIKit", "-framework", "UserNotifications"); PRODUCT_BUNDLE_IDENTIFIER = com.rosegold.{{NAME_LOWER}}; PRODUCT_NAME = "{{NAME}}"; SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; SWIFT_OBJC_BRIDGING_HEADER = "{{NAME}}/{{NAME}}-Bridging-Header.h"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/libs"; }; name = Debug; };
+		A10000000000000000000025 /* Release */ = {isa = XCBuildConfiguration; buildSettings = { CODE_SIGNING_ALLOWED = NO; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = {{NAME}}/Info.plist; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; LIBRARY_SEARCH_PATHS = "$(PROJECT_DIR)/libs"; OTHER_LDFLAGS = ("$(inherited)", "-lc++", "-liconv", "-framework", "Foundation"); "OTHER_LDFLAGS[sdk=iphonesimulator*]" = ("$(inherited)", "-lrosegold-sim", "-lc++", "-liconv", "-framework", "Foundation", "-framework", "UIKit", "-framework", "UserNotifications"); "OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-lrosegold-device", "-lc++", "-liconv", "-framework", "Foundation", "-framework", "UIKit", "-framework", "UserNotifications"); PRODUCT_BUNDLE_IDENTIFIER = com.rosegold.{{NAME_LOWER}}; PRODUCT_NAME = "{{NAME}}"; SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; SWIFT_OBJC_BRIDGING_HEADER = "{{NAME}}/{{NAME}}-Bridging-Header.h"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/libs"; }; name = Release; };
 		A10000000000000000000020 /* {{NAME}} */ = {isa = XCConfigurationList; buildConfigurations = (A10000000000000000000024, A10000000000000000000025); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 		A10000000000000000000021 /* Project */ = {isa = XCConfigurationList; buildConfigurations = (A10000000000000000000022, A10000000000000000000023); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 	};
@@ -1059,6 +1075,29 @@ class MainActivity : Activity() {
 
     fun onUiWidget(kind: String, x: Int, y: Int, w: Int, h: Int, text: String, value: Int) {
         pending.add(listOf(kind, x.toString(), y.toString(), w.toString(), h.toString(), text, value.toString()).joinToString("\u0001"))
+    }
+
+    fun platformClipGet(): String {
+        val clip = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        val item = clip.primaryClip
+        if (item == null || item.itemCount == 0) {
+            return ""
+        }
+        return item.getItemAt(0).coerceToText(this).toString()
+    }
+
+    fun platformClipSet(text: String) {
+        val clip = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        clip.setPrimaryClip(android.content.ClipData.newPlainText("RoseGold", text))
+    }
+
+    fun platformNotify(title: String, body: String) {
+        android.widget.Toast.makeText(this, title + ": " + body, android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    fun platformDark(): Boolean {
+        val night = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+        return night == android.content.res.Configuration.UI_MODE_NIGHT_YES
     }
 
     fun onUiEnd(id: Long) {
@@ -1245,6 +1284,98 @@ static void call_void(const char *name, const char *sig, jlong id) {
     }
 }
 
+static char g_clip[4096];
+
+static const char *ui_clip_get(void *user) {
+    JNIEnv *env = jni_env();
+    jclass cls;
+    jmethodID method;
+    jstring text;
+    const char *chars;
+    (void) user;
+    g_clip[0] = '\0';
+    if (env == NULL || g_activity == NULL) {
+        return g_clip;
+    }
+    cls = (*env)->GetObjectClass(env, g_activity);
+    method = (*env)->GetMethodID(env, cls, "platformClipGet", "()Ljava/lang/String;");
+    if (method == NULL) {
+        (*env)->ExceptionClear(env);
+        return g_clip;
+    }
+    text = (jstring) (*env)->CallObjectMethod(env, g_activity, method);
+    if (text == NULL) {
+        return g_clip;
+    }
+    chars = (*env)->GetStringUTFChars(env, text, NULL);
+    if (chars != NULL) {
+        strncpy(g_clip, chars, sizeof(g_clip) - 1);
+        g_clip[sizeof(g_clip) - 1] = '\0';
+        (*env)->ReleaseStringUTFChars(env, text, chars);
+    }
+    return g_clip;
+}
+
+static void ui_clip_set(const char *text, void *user) {
+    JNIEnv *env = jni_env();
+    jclass cls;
+    jmethodID method;
+    jstring value;
+    (void) user;
+    if (env == NULL || g_activity == NULL) {
+        return;
+    }
+    cls = (*env)->GetObjectClass(env, g_activity);
+    method = (*env)->GetMethodID(env, cls, "platformClipSet", "(Ljava/lang/String;)V");
+    if (method == NULL) {
+        (*env)->ExceptionClear(env);
+        return;
+    }
+    value = (*env)->NewStringUTF(env, text == NULL ? "" : text);
+    (*env)->CallVoidMethod(env, g_activity, method, value);
+    (*env)->DeleteLocalRef(env, value);
+}
+
+static void ui_notify(const char *title, const char *body, void *user) {
+    JNIEnv *env = jni_env();
+    jclass cls;
+    jmethodID method;
+    jstring title_s;
+    jstring body_s;
+    (void) user;
+    if (env == NULL || g_activity == NULL) {
+        return;
+    }
+    cls = (*env)->GetObjectClass(env, g_activity);
+    method = (*env)->GetMethodID(env, cls, "platformNotify", "(Ljava/lang/String;Ljava/lang/String;)V");
+    if (method == NULL) {
+        (*env)->ExceptionClear(env);
+        return;
+    }
+    title_s = (*env)->NewStringUTF(env, title == NULL ? "" : title);
+    body_s = (*env)->NewStringUTF(env, body == NULL ? "" : body);
+    (*env)->CallVoidMethod(env, g_activity, method, title_s, body_s);
+    (*env)->DeleteLocalRef(env, title_s);
+    (*env)->DeleteLocalRef(env, body_s);
+}
+
+static int32_t ui_appearance(void *user) {
+    JNIEnv *env = jni_env();
+    jclass cls;
+    jmethodID method;
+    (void) user;
+    if (env == NULL || g_activity == NULL) {
+        return 0;
+    }
+    cls = (*env)->GetObjectClass(env, g_activity);
+    method = (*env)->GetMethodID(env, cls, "platformDark", "()Z");
+    if (method == NULL) {
+        (*env)->ExceptionClear(env);
+        return 0;
+    }
+    return (*env)->CallBooleanMethod(env, g_activity, method) ? 1 : 0;
+}
+
 static void ui_open(int64_t id, const char *title, int32_t w, int32_t h, void *user) {
     (void)title;
     (void)w;
@@ -1365,6 +1496,7 @@ Java_{{JNI}}_MainActivity_nativeSetHost(JNIEnv *env, jobject thiz) {
     }
     g_activity = (*env)->NewGlobalRef(env, thiz);
     rosegold_ui_set_host(ui_open, ui_close, ui_begin, ui_widget, ui_end, NULL);
+    rosegold_ui_set_platform(ui_clip_get, ui_clip_set, ui_notify, ui_appearance, NULL);
 }
 
 JNIEXPORT jint JNICALL

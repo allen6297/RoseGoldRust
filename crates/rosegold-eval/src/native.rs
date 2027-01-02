@@ -127,6 +127,15 @@ fn desktop_supports(feature: &str, available: bool) -> bool {
     if software_supports(feature) {
         return true;
     }
+    if feature == "appearance" {
+        return true;
+    }
+    if feature == "file_dialog" {
+        return crate::platform_api::file_dialog_supported();
+    }
+    if feature == "notify" {
+        return crate::platform_api::notify_supported();
+    }
     available && matches!(feature, "visible" | "windows" | "cursor")
 }
 
@@ -139,6 +148,9 @@ impl UiBackend for HeadlessBackend {
     }
     fn supports(&self, feature: &str) -> bool {
         software_supports(feature)
+            || feature == "appearance"
+            || (feature == "file_dialog" && crate::platform_api::file_dialog_supported())
+            || (feature == "notify" && crate::platform_api::notify_supported())
     }
     fn open(&self, _id: i64, _title: &str, _w: i32, _h: i32, _visible: bool) -> Option<isize> {
         None
@@ -163,8 +175,11 @@ impl UiBackend for MobileBackend {
         crate::mobile_ui::host_ready()
     }
     fn supports(&self, feature: &str) -> bool {
-        if software_supports(feature) {
+        if software_supports(feature) || feature == "appearance" {
             return true;
+        }
+        if feature == "notify" {
+            return crate::platform_api::notify_supported();
         }
         self.available() && matches!(feature, "visible" | "windows" | "cursor")
     }
@@ -235,8 +250,11 @@ impl UiBackend for WebBackend {
         }
     }
     fn supports(&self, feature: &str) -> bool {
-        if software_supports(feature) || feature == "web" {
+        if software_supports(feature) || feature == "web" || feature == "appearance" {
             return true;
+        }
+        if feature == "notify" {
+            return crate::platform_api::notify_supported();
         }
         self.available() && matches!(feature, "visible" | "windows" | "cursor")
     }
@@ -501,8 +519,14 @@ impl UiBackend for GpuiBackend {
         gpui_backend::available()
     }
     fn supports(&self, feature: &str) -> bool {
-        if software_supports(feature) {
+        if software_supports(feature) || feature == "appearance" {
             return true;
+        }
+        if feature == "file_dialog" {
+            return crate::platform_api::file_dialog_supported();
+        }
+        if feature == "notify" {
+            return crate::platform_api::notify_supported();
         }
         self.available() && matches!(feature, "visible" | "windows" | "cursor")
     }

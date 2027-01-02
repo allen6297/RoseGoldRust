@@ -249,6 +249,23 @@ pub extern "C" fn rosegold_ui_tick() -> i32 {
     alive
 }
 
+type UiClipGetFn = unsafe extern "C" fn(*mut c_void) -> *const c_char;
+type UiClipSetFn = unsafe extern "C" fn(*const c_char, *mut c_void);
+type UiNotifyFn = unsafe extern "C" fn(*const c_char, *const c_char, *mut c_void);
+type UiAppearanceFn = unsafe extern "C" fn(*mut c_void) -> i32;
+
+/// Register clipboard, notification, and appearance callbacks for a mobile host.
+#[no_mangle]
+pub extern "C" fn rosegold_ui_set_platform(
+    clip_get: Option<UiClipGetFn>,
+    clip_set: Option<UiClipSetFn>,
+    notify: Option<UiNotifyFn>,
+    appearance: Option<UiAppearanceFn>,
+    user: *mut c_void,
+) {
+    rosegold_eval::mobile_ui::set_platform(clip_get, clip_set, notify, appearance, user);
+}
+
 /// 1 when a mobile window is still open.
 #[no_mangle]
 pub extern "C" fn rosegold_ui_alive() -> i32 {

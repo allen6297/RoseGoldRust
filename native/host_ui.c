@@ -1952,6 +1952,9 @@ typedef struct RgUiBackend {
     void (*pump)(void);
 } RgUiBackend;
 
+static int32_t rg_plat_dialog_supported(void);
+static int32_t rg_plat_notify_supported(void);
+
 static int32_t rg_ui_software_supports(const char *feature) {
     if (feature == NULL) {
         return 0;
@@ -1961,7 +1964,8 @@ static int32_t rg_ui_software_supports(const char *feature) {
             || strcmp(feature, "layout") == 0 || strcmp(feature, "clipboard") == 0
             || strcmp(feature, "events") == 0 || strcmp(feature, "keys") == 0
             || strcmp(feature, "mouse") == 0 || strcmp(feature, "resize") == 0
-            || strcmp(feature, "close") == 0 || strcmp(feature, "list") == 0;
+            || strcmp(feature, "close") == 0 || strcmp(feature, "list") == 0
+            || strcmp(feature, "appearance") == 0;
 }
 
 static int32_t rg_ui_headless_available(void) {
@@ -1969,6 +1973,12 @@ static int32_t rg_ui_headless_available(void) {
 }
 
 static int32_t rg_ui_headless_supports(const char *feature) {
+    if (feature != NULL && strcmp(feature, "file_dialog") == 0) {
+        return rg_plat_dialog_supported();
+    }
+    if (feature != NULL && strcmp(feature, "notify") == 0) {
+        return rg_plat_notify_supported();
+    }
     return rg_ui_software_supports(feature);
 }
 
@@ -2014,6 +2024,12 @@ static int32_t rg_ui_native_supports(const char *feature) {
     if (!rg_ui_native_available()) {
         return 0;
     }
+    if (feature != NULL && strcmp(feature, "file_dialog") == 0) {
+        return rg_plat_dialog_supported();
+    }
+    if (feature != NULL && strcmp(feature, "notify") == 0) {
+        return rg_plat_notify_supported();
+    }
     return feature != NULL
             && (strcmp(feature, "visible") == 0 || strcmp(feature, "windows") == 0
                     || strcmp(feature, "cursor") == 0);
@@ -2055,6 +2071,7 @@ static const RgUiBackend *rg_ui_active_backend(void) {
 }
 
 #include "host_img.c"
+#include "host_platform.c"
 
 static int32_t g_ui_in_frame;
 
@@ -2082,6 +2099,7 @@ static void rg_ui_run_frames(void) {
         rg_drop(&out);
         free(base);
     }
+    rg_plat_poll_appearance();
     g_ui_in_frame = 0;
 }
 
@@ -2180,6 +2198,35 @@ static void rg_ui_call(RGValue *dest, const char *name, RGValue *args, int32_t a
     }
     if (strcmp(name, "clipboard_get") == 0) {
         rg_set_string(dest, g_clip != NULL ? g_clip : "");
+        return;
+    }
+    if (strcmp(name, "appearance") == 0) {
+        rg_set_string(dest, rg_plat_appearance());
+        return;
+    }
+    if (strcmp(name, "open_file") == 0) {
+        rg_plat_dialog(dest, rg_ui_str(args, 0, argc), "", 0);
+        return;
+    }
+    if (strcmp(name, "save_file") == 0) {
+        rg_plat_dialog(dest, rg_ui_str(args, 0, argc), rg_ui_str(args, 1, argc), 1);
+        return;
+    }
+    if (strcmp(name, "notify") == 0) {
+        rg_plat_notify(rg_ui_str(args, 0, argc), rg_ui_str(args, 1, argc));
+        rg_set_void(dest);
+        return;
+    }
+    if (strcmp(name, "on_appearance") == 0) {
+        if (argc > 0) {
+            rg_plat_on_appearance(&args[0]);
+        }
+        rg_set_void(dest);
+        return;
+    }
+    if (strcmp(name, "poll_appearance") == 0) {
+        rg_plat_poll_appearance();
+        rg_set_void(dest);
         return;
     }
     if (strcmp(name, "clipboard_set") == 0) {
