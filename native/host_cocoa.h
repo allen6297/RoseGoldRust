@@ -41,5 +41,14 @@ void rg_cocoa_present(void *hwnd, const uint32_t *fb, int32_t w, int32_t h);
 void rg_cocoa_set_cursor(void *hwnd, int32_t kind);
 int32_t rg_cocoa_pump(RgCocoaEvent *out, int32_t cap);
 void rg_cocoa_clipboard_set(const char *s);
+int rg_cocoa_menu_bar(const char *title);
+int rg_cocoa_menu_item(const char *label);
+void rg_cocoa_menu_clear(void);
+int rg_cocoa_dock_badge(const char *text);
+int rg_cocoa_dock_menu(const char *items);
+int rg_cocoa_titlebar(int on);
+int rg_cocoa_vibrancy(int on);
+void rg_cocoa_desk_pump(void);
+int rg_cocoa_desk_take(char *kind, int kind_cap, char *text, int text_cap);
 
 #endif

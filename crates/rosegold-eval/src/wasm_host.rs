@@ -57,10 +57,52 @@ extern "C" {
     fn rg_ui_web_dom_end(id: i32);
     fn rg_ui_web_appearance_dark() -> i32;
     fn rg_ui_web_notify_supported() -> i32;
-    fn rg_ui_web_notify(title_ptr: *const u8, title_len: usize, body_ptr: *const u8, body_len: usize) -> i32;
+    fn rg_ui_web_notify(
+        title_ptr: *const u8,
+        title_len: usize,
+        body_ptr: *const u8,
+        body_len: usize,
+    ) -> i32;
     fn rg_ui_web_clipboard_set(ptr: *const u8, len: usize) -> i32;
     fn rg_ui_web_clipboard_len() -> usize;
     fn rg_ui_web_clipboard_copy(ptr: *mut u8);
+    fn rg_ui_web_storage_supported() -> i32;
+    fn rg_ui_web_storage_get(ptr: *const u8, len: usize);
+    fn rg_ui_web_storage_set(
+        key_ptr: *const u8,
+        key_len: usize,
+        val_ptr: *const u8,
+        val_len: usize,
+    ) -> i32;
+    fn rg_ui_web_storage_remove(ptr: *const u8, len: usize) -> i32;
+    fn rg_ui_web_text_len() -> usize;
+    fn rg_ui_web_text_copy(ptr: *mut u8);
+    fn rg_ui_web_route_supported() -> i32;
+    fn rg_ui_web_path();
+    fn rg_ui_web_go(ptr: *const u8, len: usize, replace: i32) -> i32;
+    fn rg_ui_web_take_route() -> i32;
+    fn rg_ui_web_dom_supported() -> i32;
+    fn rg_ui_web_dom_create(
+        tag_ptr: *const u8,
+        tag_len: usize,
+        id_ptr: *const u8,
+        id_len: usize,
+    ) -> i32;
+    fn rg_ui_web_dom_text(
+        id_ptr: *const u8,
+        id_len: usize,
+        text_ptr: *const u8,
+        text_len: usize,
+    ) -> i32;
+    fn rg_ui_web_dom_attr(
+        id_ptr: *const u8,
+        id_len: usize,
+        name_ptr: *const u8,
+        name_len: usize,
+        val_ptr: *const u8,
+        val_len: usize,
+    ) -> i32;
+    fn rg_ui_web_dom_remove(ptr: *const u8, len: usize) -> i32;
 }
 
 pub fn now_ms() -> i64 {
@@ -249,4 +291,79 @@ pub fn ui_clipboard_get() -> Option<String> {
         unsafe { rg_ui_web_clipboard_copy(buf.as_mut_ptr()) };
     }
     String::from_utf8(buf).ok()
+}
+
+fn ui_web_take_text() -> String {
+    let len = unsafe { rg_ui_web_text_len() };
+    let mut buf = vec![0u8; len];
+    if len > 0 {
+        unsafe { rg_ui_web_text_copy(buf.as_mut_ptr()) };
+    }
+    String::from_utf8(buf).unwrap_or_default()
+}
+
+pub fn ui_web_storage_supported() -> bool {
+    unsafe { rg_ui_web_storage_supported() != 0 }
+}
+
+pub fn ui_web_storage_get(key: &str) -> String {
+    unsafe { rg_ui_web_storage_get(key.as_ptr(), key.len()) };
+    ui_web_take_text()
+}
+
+pub fn ui_web_storage_set(key: &str, value: &str) -> bool {
+    unsafe { rg_ui_web_storage_set(key.as_ptr(), key.len(), value.as_ptr(), value.len()) != 0 }
+}
+
+pub fn ui_web_storage_remove(key: &str) -> bool {
+    unsafe { rg_ui_web_storage_remove(key.as_ptr(), key.len()) != 0 }
+}
+
+pub fn ui_web_route_supported() -> bool {
+    unsafe { rg_ui_web_route_supported() != 0 }
+}
+
+pub fn ui_web_path() -> String {
+    unsafe { rg_ui_web_path() };
+    ui_web_take_text()
+}
+
+pub fn ui_web_go(path: &str, replace: bool) -> bool {
+    unsafe { rg_ui_web_go(path.as_ptr(), path.len(), i32::from(replace)) != 0 }
+}
+
+pub fn ui_web_take_route() -> Option<String> {
+    if unsafe { rg_ui_web_take_route() } == 0 {
+        return None;
+    }
+    Some(ui_web_take_text())
+}
+
+pub fn ui_web_dom_supported() -> bool {
+    unsafe { rg_ui_web_dom_supported() != 0 }
+}
+
+pub fn ui_web_dom_create(tag: &str, id: &str) -> bool {
+    unsafe { rg_ui_web_dom_create(tag.as_ptr(), tag.len(), id.as_ptr(), id.len()) != 0 }
+}
+
+pub fn ui_web_dom_text(id: &str, text: &str) -> bool {
+    unsafe { rg_ui_web_dom_text(id.as_ptr(), id.len(), text.as_ptr(), text.len()) != 0 }
+}
+
+pub fn ui_web_dom_attr(id: &str, name: &str, value: &str) -> bool {
+    unsafe {
+        rg_ui_web_dom_attr(
+            id.as_ptr(),
+            id.len(),
+            name.as_ptr(),
+            name.len(),
+            value.as_ptr(),
+            value.len(),
+        ) != 0
+    }
+}
+
+pub fn ui_web_dom_remove(id: &str) -> bool {
+    unsafe { rg_ui_web_dom_remove(id.as_ptr(), id.len()) != 0 }
 }

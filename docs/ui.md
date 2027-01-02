@@ -38,7 +38,7 @@ fn main(): Int {
 | `ui.use(name)` | Select a backend. Throws when the name is unknown, the backend is not on this host, or a window is still open |
 | `ui.backends()` | Names this host can select |
 
-`ui.supports` accepts `hidden`, `visible`, `windows`, `widgets`, `canvas`, `images`, `layout`, `clipboard`, `cursor`, `web`, `events`, `keys`, `mouse`, `resize`, `close`, `list`, `appearance`, `file_dialog`, `notify`, `haptic`, `share`, `safe_area`, `permission`, `lifecycle`, and `back`.
+`ui.supports` accepts `hidden`, `visible`, `windows`, `widgets`, `canvas`, `images`, `layout`, `clipboard`, `cursor`, `web`, `events`, `keys`, `mouse`, `resize`, `close`, `list`, `appearance`, `file_dialog`, `notify`, `haptic`, `share`, `safe_area`, `permission`, `lifecycle`, `back`, `tray`, `taskbar`, `jump_list`, `toast_action`, `menu_bar`, `dock`, `vibrancy`, `window_style`, `web_storage`, `web_routing`, and `dom_escape`.
 
 ## Mobile extras
 
@@ -55,6 +55,23 @@ fn main(): Int {
 | `mobile.on_back(handler)` | Android back button. The handler returns true to consume the press |
 
 Unavailable calls throw `haptics are not available`, `share is not available`, `safe area is not available`, `permissions are not available`, `lifecycle events are not available`, or `back button is not available`.
+
+## Desktop and web modules
+
+Optional modules follow the same pattern as `ui.mobile`. Import the module for the host, check `ui.supports`, and catch the unavailable error on every other platform. `Window.poll` delivers tray, menu, Dock, toast, and route events.
+
+| Module | Calls | Available when |
+| --- | --- | --- |
+| `ui.windows` | `tray`, `tray_menu`, `on_tray`, `tray_clear`, `taskbar_progress`, `taskbar_state`, `taskbar_badge`, `toast`, `toast_actions`, `on_toast`, `jump_list` | Windows desktop. Taskbar progress needs a window |
+| `ui.macos` | `menu_bar`, `menu_item`, `on_menu`, `menu_clear`, `dock_badge`, `dock_menu`, `on_dock`, `titlebar_transparent`, `vibrancy` | macOS desktop. Titlebar and vibrancy need a window |
+| `ui.linux` | `tray`, `tray_menu`, `on_tray`, `tray_clear`, `notify` | Linux session bus. Tray needs `org.kde.StatusNotifierWatcher`. Notifications use `org.freedesktop.Notifications` |
+| `ui.web` | `path`, `go`, `replace`, `on_route`, `storage_get`, `storage_set`, `storage_remove`, `dom_create`, `dom_text`, `dom_attr`, `dom_remove` | Browser wasm host |
+
+Menu and jump-list labels are newline-separated strings. Windows toast actions are shown on the toast. A click is delivered only if the host can observe it. The DOM escape hatch creates elements under `#rg-ui-escape`, sets text with `textContent`, and accepts only a fixed tag list plus `class`, `title`, `role`, `hidden`, `aria-*`, and `data-*`. It rejects event-handler attributes and `javascript:` values.
+
+`view.bind_route(stack)` writes `#/depth` when a `NavigationStack` pushes or pops, and pops the stack when the browser goes back. It does nothing when `ui.supports("web_routing")` is false.
+
+The native Wayland window backend is still a remaining item. Linux windows continue to use X11, including XWayland.
 
 ## Clipboard, dialogs, notifications, and appearance
 

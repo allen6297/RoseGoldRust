@@ -19,6 +19,7 @@ fn main() {
     fs::write(dir.join("ffi_cb.rs"), generate()).expect("write ffi_cb.rs");
     fs::write(dir.join("ffi_call.rs"), generate_calls()).expect("write ffi_call.rs");
     compile_macos_ui();
+    compile_desktop_ui();
     compile_http();
     compile_audio();
     compile_aarch64_sret();
@@ -104,7 +105,38 @@ fn compile_aarch64_sret() {
     let native = Path::new(&manifest).join("../../native");
     let source = native.join("ffi_sret.c");
     println!("cargo:rerun-if-changed={}", source.display());
-    cc::Build::new().file(&source).include(&native).compile("rg_ffi_sret");
+    cc::Build::new()
+        .file(&source)
+        .include(&native)
+        .compile("rg_ffi_sret");
+}
+
+fn compile_desktop_ui() {
+    if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") {
+        return;
+    }
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if target_os == "ios" || target_os == "android" {
+        return;
+    }
+    let manifest = env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+    let native = Path::new(&manifest).join("../../native");
+    let source = native.join("host_desktop.c");
+    let header = native.join("host_desktop.h");
+    println!("cargo:rerun-if-changed={}", source.display());
+    println!("cargo:rerun-if-changed={}", header.display());
+    cc::Build::new()
+        .file(&source)
+        .include(&native)
+        .flag_if_supported("-Wno-unused-parameter")
+        .compile("rg_desktop");
+    if target_os == "windows" {
+        println!("cargo:rustc-link-lib=shell32");
+        println!("cargo:rustc-link-lib=ole32");
+        println!("cargo:rustc-link-lib=uuid");
+        println!("cargo:rustc-link-lib=user32");
+        println!("cargo:rustc-link-lib=gdi32");
+    }
 }
 
 fn compile_macos_ui() {
