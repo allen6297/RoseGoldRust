@@ -295,7 +295,7 @@ static void rg_plat_dialog(RGValue *dest, const char *title, const char *suggest
         }
         rg_set_string(dest, out);
     }
-#else
+#elif defined(_WIN32)
     SetEnvironmentVariableA("RG_UI_DIALOG_TITLE", title == NULL ? "" : title);
     SetEnvironmentVariableA("RG_UI_DIALOG_NAME", suggested == NULL ? "" : suggested);
     if (save) {
@@ -310,6 +310,10 @@ static void rg_plat_dialog(RGValue *dest, const char *title, const char *suggest
         return;
     }
     rg_set_string(dest, out);
+#else
+    (void) title;
+    (void) save;
+    rg_set_string(dest, "");
 #endif
     (void) cmd;
 }
@@ -345,7 +349,7 @@ static void rg_plat_notify(const char *title, const char *body) {
     if (!rg_plat_run(cmd, NULL, 0)) {
         rg_plat_throw("notifications are not available");
     }
-#else
+#elif !RG_MOBILE
     {
         char *args[4];
         args[0] = "notify-send";
@@ -356,6 +360,10 @@ static void rg_plat_notify(const char *title, const char *body) {
             rg_plat_throw("notifications are not available");
         }
     }
+#else
+    (void) title;
+    (void) body;
+    rg_plat_throw("notifications are not available");
 #endif
     (void) cmd;
 }
