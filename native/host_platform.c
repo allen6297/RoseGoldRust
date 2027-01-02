@@ -51,6 +51,90 @@ static int32_t rg_plat_headless(void) {
     return rg_ui_forced_headless();
 }
 
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
+static void rg_plat_apple_escape(const char *in, char *out, size_t cap) {
+    size_t n = 0;
+    if (out == NULL || cap == 0) {
+        return;
+    }
+    if (in == NULL) {
+        out[0] = '\0';
+        return;
+    }
+    while (*in != '\0' && n + 2 < cap) {
+        if (*in == '\\' || *in == '"') {
+            out[n++] = '\\';
+        }
+        if (*in == '\n' || *in == '\r') {
+            out[n++] = ' ';
+            in++;
+            continue;
+        }
+        out[n++] = *in++;
+    }
+    out[n] = '\0';
+}
+
+static int32_t rg_plat_exec(char *const argv[], char *out, size_t cap) {
+#ifdef _WIN32
+    (void) argv;
+    (void) out;
+    (void) cap;
+    return 0;
+#else
+    int fds[2];
+    pid_t pid;
+    size_t n = 0;
+    int status = 0;
+    if (argv == NULL || argv[0] == NULL || pipe(fds) != 0) {
+        return 0;
+    }
+    pid = fork();
+    if (pid < 0) {
+        close(fds[0]);
+        close(fds[1]);
+        return 0;
+    }
+    if (pid == 0) {
+        int quiet = open("/dev/null", O_WRONLY);
+        dup2(fds[1], STDOUT_FILENO);
+        if (quiet >= 0) {
+            dup2(quiet, STDERR_FILENO);
+            close(quiet);
+        }
+        close(fds[0]);
+        close(fds[1]);
+        execvp(argv[0], argv);
+        _exit(127);
+    }
+    close(fds[1]);
+    if (out != NULL && cap > 0) {
+        ssize_t got;
+        while (n + 1 < cap && (got = read(fds[0], out + n, cap - 1 - n)) > 0) {
+            n += (size_t) got;
+        }
+        out[n] = '\0';
+        while (n > 0 && (out[n - 1] == '\n' || out[n - 1] == '\r')) {
+            out[--n] = '\0';
+        }
+    } else {
+        char sink[256];
+        while (read(fds[0], sink, sizeof(sink)) > 0) {
+        }
+    }
+    close(fds[0]);
+    if (waitpid(pid, &status, 0) < 0) {
+        return 0;
+    }
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+#endif
+}
+
 static int32_t rg_plat_run(const char *cmd, char *out, size_t cap) {
     char quiet[1200];
     FILE *pipe;
@@ -167,44 +251,67 @@ static void rg_plat_dialog(RGValue *dest, const char *title, const char *suggest
         return;
     }
 #if defined(__APPLE__) && !RG_MOBILE
+    {
+        char safe_title[256];
+        char safe_name[256];
+        char script[768];
+        char *args[4];
+        rg_plat_apple_escape(title, safe_title, sizeof(safe_title));
+        rg_plat_apple_escape(suggested == NULL ? "" : suggested, safe_name, sizeof(safe_name));
+        if (save) {
+            snprintf(script, sizeof(script),
+                    "POSIX path of (choose file name with prompt \"%s\" default name \"%s\")",
+                    safe_title, safe_name);
+        } else {
+            snprintf(script, sizeof(script), "POSIX path of (choose file with prompt \"%s\")", safe_title);
+        }
+        args[0] = "osascript";
+        args[1] = "-e";
+        args[2] = script;
+        args[3] = NULL;
+        if (!rg_plat_exec(args, out, sizeof(out))) {
+            rg_set_string(dest, "");
+            return;
+        }
+        rg_set_string(dest, out);
+    }
+#elif !defined(_WIN32) && !RG_MOBILE
+    {
+        char *zenity_open[] = {"zenity", "--file-selection", "--title", (char *) title, NULL};
+        char *zenity_save[] = {"zenity", "--file-selection", "--save", "--title", (char *) title,
+                "--filename", (char *) (suggested == NULL ? "" : suggested), NULL};
+        char *kdialog_open[] = {"kdialog", "--getopenfilename", ".", (char *) title, NULL};
+        char *kdialog_save[] = {"kdialog", "--getsavefilename", (char *) (suggested == NULL ? "" : suggested),
+                (char *) title, NULL};
+        char **args = NULL;
+        if (rg_plat_run("zenity --version", NULL, 0)) {
+            args = save ? zenity_save : zenity_open;
+        } else {
+            args = save ? kdialog_save : kdialog_open;
+        }
+        if (!rg_plat_exec(args, out, sizeof(out))) {
+            rg_set_string(dest, "");
+            return;
+        }
+        rg_set_string(dest, out);
+    }
+#else
+    SetEnvironmentVariableA("RG_UI_DIALOG_TITLE", title == NULL ? "" : title);
+    SetEnvironmentVariableA("RG_UI_DIALOG_NAME", suggested == NULL ? "" : suggested);
     if (save) {
         snprintf(cmd, sizeof(cmd),
-                "osascript -e 'POSIX path of (choose file name with prompt \"%s\" default name \"%s\")'",
-                title, suggested == NULL ? "" : suggested);
+                "powershell -NoProfile -Command \"Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.SaveFileDialog; $d.Title = $env:RG_UI_DIALOG_TITLE; $d.FileName = $env:RG_UI_DIALOG_NAME; if ($d.ShowDialog() -eq 'OK') { $d.FileName }\"");
     } else {
-        snprintf(cmd, sizeof(cmd), "osascript -e 'POSIX path of (choose file with prompt \"%s\")'", title);
+        snprintf(cmd, sizeof(cmd),
+                "powershell -NoProfile -Command \"Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = $env:RG_UI_DIALOG_TITLE; if ($d.ShowDialog() -eq 'OK') { $d.FileName }\"");
     }
-    if (!rg_plat_run(cmd, out, sizeof(out))) {
-        rg_set_string(dest, "");
-        return;
-    }
-    rg_set_string(dest, out);
-#elif !defined(_WIN32) && !RG_MOBILE
-    if (rg_plat_run("zenity --version", NULL, 0)) {
-        if (save) {
-            snprintf(cmd, sizeof(cmd), "zenity --file-selection --save --title \"%s\" --filename \"%s\"",
-                    title, suggested == NULL ? "" : suggested);
-        } else {
-            snprintf(cmd, sizeof(cmd), "zenity --file-selection --title \"%s\"", title);
-        }
-    } else {
-        snprintf(cmd, sizeof(cmd), "kdialog --getopenfilename . \"%s\"", title);
-    }
-    if (!rg_plat_run(cmd, out, sizeof(out))) {
-        rg_set_string(dest, "");
-        return;
-    }
-    rg_set_string(dest, out);
-#else
-    snprintf(cmd, sizeof(cmd),
-            "powershell -NoProfile -Command \"Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.%s; $d.Title = '%s'; if ($d.ShowDialog() -eq 'OK') { $d.FileName }\"",
-            save ? "SaveFileDialog" : "OpenFileDialog", title);
     if (!rg_plat_run(cmd, out, sizeof(out))) {
         rg_set_string(dest, "");
         return;
     }
     rg_set_string(dest, out);
 #endif
+    (void) cmd;
 }
 
 static void rg_plat_notify(const char *title, const char *body) {
@@ -214,15 +321,41 @@ static void rg_plat_notify(const char *title, const char *body) {
         return;
     }
 #if defined(__APPLE__) && !RG_MOBILE
-    snprintf(cmd, sizeof(cmd), "osascript -e 'display notification \"%s\" with title \"%s\"'", body, title);
+    {
+        char safe_title[256];
+        char safe_body[512];
+        char script[900];
+        char *args[4];
+        rg_plat_apple_escape(title, safe_title, sizeof(safe_title));
+        rg_plat_apple_escape(body, safe_body, sizeof(safe_body));
+        snprintf(script, sizeof(script), "display notification \"%s\" with title \"%s\"", safe_body, safe_title);
+        args[0] = "osascript";
+        args[1] = "-e";
+        args[2] = script;
+        args[3] = NULL;
+        if (!rg_plat_exec(args, NULL, 0)) {
+            rg_plat_throw("notifications are not available");
+        }
+    }
 #elif defined(_WIN32)
+    SetEnvironmentVariableA("RG_UI_NOTIFY_TITLE", title == NULL ? "" : title);
+    SetEnvironmentVariableA("RG_UI_NOTIFY_BODY", body == NULL ? "" : body);
     snprintf(cmd, sizeof(cmd),
-            "powershell -NoProfile -Command \"[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null\"");
-    (void) body;
-#else
-    snprintf(cmd, sizeof(cmd), "notify-send \"%s\" \"%s\"", title, body);
-#endif
+            "powershell -NoProfile -Command \"[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null; $xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); $xml.GetElementsByTagName('text').Item(0).AppendChild($xml.CreateTextNode($env:RG_UI_NOTIFY_TITLE)) > $null; $xml.GetElementsByTagName('text').Item(1).AppendChild($xml.CreateTextNode($env:RG_UI_NOTIFY_BODY)) > $null; $toast = [Windows.UI.Notifications.ToastNotification]::new($xml); [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('RoseGold').Show($toast)\"");
     if (!rg_plat_run(cmd, NULL, 0)) {
         rg_plat_throw("notifications are not available");
     }
+#else
+    {
+        char *args[4];
+        args[0] = "notify-send";
+        args[1] = (char *) (title == NULL ? "" : title);
+        args[2] = (char *) (body == NULL ? "" : body);
+        args[3] = NULL;
+        if (!rg_plat_exec(args, NULL, 0)) {
+            rg_plat_throw("notifications are not available");
+        }
+    }
+#endif
+    (void) cmd;
 }

@@ -145,6 +145,13 @@ pub fn notify(title: &str, body: &str) -> Result<(), String> {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn apple_escape(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace(['\n', '\r'], " ")
+}
+
 fn command_ok(program: &str, args: &[&str]) -> bool {
     Command::new(program)
         .args(args)
@@ -324,7 +331,7 @@ fn os_open_file(title: &str) -> Result<String, String> {
     {
         let script = format!(
             "POSIX path of (choose file with prompt \"{}\")",
-            title.replace('"', "")
+            apple_escape(title)
         );
             return Ok(command_stdout("osascript", &["-e", &script]).unwrap_or_default());
     }
@@ -351,8 +358,8 @@ fn os_save_file(title: &str, suggested: &str) -> Result<String, String> {
     {
         let script = format!(
             "POSIX path of (choose file name with prompt \"{}\" default name \"{}\")",
-            title.replace('"', ""),
-            suggested.replace('"', "")
+            apple_escape(title),
+            apple_escape(suggested)
         );
         return Ok(command_stdout("osascript", &["-e", &script]).unwrap_or_default());
     }
@@ -405,8 +412,8 @@ fn os_notify(title: &str, body: &str) -> Result<(), String> {
     {
         let script = format!(
             "display notification \"{}\" with title \"{}\"",
-            body.replace('"', ""),
-            title.replace('"', "")
+            apple_escape(body),
+            apple_escape(title)
         );
         if command_ok("osascript", &["-e", &script]) {
             return Ok(());
@@ -509,28 +516,36 @@ fn win_dark() -> bool {
 #[cfg(windows)]
 fn win_file_dialog(title: &str, suggested: &str, save: bool) -> Result<String, String> {
     let script = if save {
-        format!(
-            "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.SaveFileDialog; $d.Title = '{}'; $d.FileName = '{}'; if ($d.ShowDialog() -eq 'OK') {{ $d.FileName }}",
-            title.replace('\'', ""),
-            suggested.replace('\'', "")
-        )
+        "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.SaveFileDialog; $d.Title = $env:RG_UI_DIALOG_TITLE; $d.FileName = $env:RG_UI_DIALOG_NAME; if ($d.ShowDialog() -eq 'OK') { $d.FileName }"
     } else {
-        format!(
-            "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = '{}'; if ($d.ShowDialog() -eq 'OK') {{ $d.FileName }}",
-            title.replace('\'', "")
-        )
+        "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = $env:RG_UI_DIALOG_TITLE; if ($d.ShowDialog() -eq 'OK') { $d.FileName }"
     };
-    Ok(command_stdout("powershell", &["-NoProfile", "-Command", &script]).unwrap_or_default())
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-Command", script])
+        .env("RG_UI_DIALOG_TITLE", title)
+        .env("RG_UI_DIALOG_NAME", suggested)
+        .stderr(std::process::Stdio::null())
+        .output();
+    Ok(match out {
+        Ok(output) if output.status.success() => {
+            String::from_utf8_lossy(&output.stdout).trim_end().to_string()
+        }
+        _ => String::new(),
+    })
 }
 
 #[cfg(windows)]
 fn win_notify(title: &str, body: &str) -> Result<(), String> {
-    let script = format!(
-        "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null; $xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); $xml.GetElementsByTagName('text').Item(0).AppendChild($xml.CreateTextNode('{}')) > $null; $xml.GetElementsByTagName('text').Item(1).AppendChild($xml.CreateTextNode('{}')) > $null; $toast = [Windows.UI.Notifications.ToastNotification]::new($xml); [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('RoseGold').Show($toast)",
-        title.replace('\'', ""),
-        body.replace('\'', "")
-    );
-    if command_ok("powershell", &["-NoProfile", "-Command", &script]) {
+    let script = "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null; $xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); $xml.GetElementsByTagName('text').Item(0).AppendChild($xml.CreateTextNode($env:RG_UI_NOTIFY_TITLE)) > $null; $xml.GetElementsByTagName('text').Item(1).AppendChild($xml.CreateTextNode($env:RG_UI_NOTIFY_BODY)) > $null; $toast = [Windows.UI.Notifications.ToastNotification]::new($xml); [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('RoseGold').Show($toast)";
+    let ok = Command::new("powershell")
+        .args(["-NoProfile", "-Command", script])
+        .env("RG_UI_NOTIFY_TITLE", title)
+        .env("RG_UI_NOTIFY_BODY", body)
+        .stderr(std::process::Stdio::null())
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false);
+    if ok {
         Ok(())
     } else {
         Err("notifications are not available".to_string())
