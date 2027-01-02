@@ -1,6 +1,6 @@
 # Mobile support
 
-This page covers the embeddable iOS and Android runtime and the app templates from `rg mobile new`. Mobile UI backends for visible `std.ui` windows come later.
+This page covers the embeddable iOS and Android runtime and the app templates from `rg mobile new`. A generated app draws `std.view` and visible `std.ui` windows with UIKit on iOS and Android Views on Android.
 
 ## What works
 
@@ -15,9 +15,9 @@ This page covers the embeddable iOS and Android runtime and the app templates fr
 | `os.arch()` | `aarch64` or `x86_64` | `aarch64`, `x86_64`, or `arm` |
 | `ui.kind()` | `mobile` | `mobile` |
 | Hidden `std.ui` software windows | yes | yes |
-| `ui.backend()` | `none` | `none` |
-| `ui.supports("visible")` | false | false |
-| Visible desktop windows | throws `std.ui mobile backend is not available` | throws `std.ui mobile backend is not available` |
+| `ui.backend()` | `uikit` when the host is registered, otherwise `none` | `android` when the host is registered, otherwise `none` |
+| `ui.supports("visible")` | true when the host is registered | true when the host is registered |
+| Visible windows | UIKit controls | Android views |
 | `process.run` / `process.run_opts` | throws `process.run is not available on iOS` | throws `process.run is not available on Android` |
 | `std.audio` playback | throws `std.audio is not available on ios` | throws `std.audio is not available on android` |
 | `std.http` | Foundation | POSIX sockets |
@@ -97,6 +97,10 @@ int main(void) {
 | `rosegold_reset()` | Drop host-added files |
 | `rosegold_platform()` | `ios`, `android`, `linux`, `macos`, `windows`, or `web` |
 | `rosegold_version()` | Crate version |
+| `rosegold_ui_set_host(...)` | Register UIKit or Android View callbacks |
+| `rosegold_ui_event(...)` | Queue a pointer or key event |
+| `rosegold_ui_tick()` | Poll events and redraw. Returns 1 while a window stays open |
+| `rosegold_ui_alive()` | 1 while a native window stays open |
 
 The runtime embeds the standard library, so a mobile app does not need to ship `builtin/` next to the binary. Guest `std.io` stays on the virtual `/app` tree. `os.exit`, `os.chdir`, `os.set_env`, and `os.remove_env` throw while the C ABI is running a program. `os.env` is empty, and `os.get_env` / `os.has_env` (and `process.env` / `process.has_env`) do not read the host environment.
 
@@ -147,7 +151,7 @@ CI builds the iOS and Android libraries, runs this smoke on the host, and runs a
 
 ## App templates
 
-`rg mobile new <name>` writes a project with `main.rg`, an iOS Xcode app, and an Android Gradle app. Pass `--ios` or `--android` to scaffold only one host. Both hosts call the C ABI, load the project's `.rg` sources from app resources, run `main` at startup, and show `print` output in a scrolling text view. The runtime library already embeds `builtin/`; the templates also copy that tree into the app resources.
+`rg mobile new <name>` writes a project with `main.rg`, an iOS Xcode app, and an Android Gradle app. Pass `--ios` or `--android` to scaffold only one host. The sample `main.rg` is a `std.view` counter. Both hosts call the C ABI, load the project's `.rg` sources from app resources, register the native UI host, and run `main` at startup. Labels become `UILabel` or `TextView`, buttons become `UIButton` or `Button`, and text fields, switches, and sliders use the matching native controls. The runtime library already embeds `builtin/`; the templates also copy that tree into the app resources.
 
 ```bash
 rg mobile new Hello
@@ -171,10 +175,10 @@ rg mobile build --android
 cd android && gradle assembleDebug
 ```
 
-The sample hosts do not open visible `std.ui` windows. A failed run shows `rosegold_last_error` in the same text view.
+`view.run` mounts the tree and returns, the same way the web host does. The template then calls `rosegold_ui_tick` so taps redraw the native controls. A failed run shows `rosegold_last_error`. A host that does not register `rosegold_ui_set_host` still gets the earlier behavior: `ui.backend()` is `none` and a visible `ui.open` throws `std.ui mobile backend is not available`.
 
 ## Later steps
 
-- UIKit / Android View backends for visible `std.ui` windows
 - Mobile audio (AVAudioSession, AAudio)
 - Device packaging and store builds
+- LLVM-native mobile binaries still use the software framebuffer. The app templates run the interpreter through the C ABI.

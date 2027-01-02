@@ -9,6 +9,7 @@ mod ffi;
 mod http;
 pub(crate) mod interp;
 mod json;
+pub mod mobile_ui;
 mod os;
 mod process;
 mod repl;

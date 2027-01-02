@@ -48,6 +48,30 @@ const char *rosegold_platform(void);
 
 const char *rosegold_version(void);
 
+/* Native UI host. The iOS and Android templates register these before
+ * rosegold_run_source. Widget kinds match the web panel: label, button,
+ * textfield, checkbox, slider, image, canvas, column, row, stack, end. */
+typedef void (*rosegold_ui_open_fn)(int64_t id, const char *title, int32_t w, int32_t h, void *user);
+typedef void (*rosegold_ui_close_fn)(int64_t id, void *user);
+typedef void (*rosegold_ui_begin_fn)(int64_t id, void *user);
+typedef void (*rosegold_ui_widget_fn)(int64_t id, const char *kind, int32_t x, int32_t y, int32_t w, int32_t h, const char *text, int32_t value, void *user);
+typedef void (*rosegold_ui_end_fn)(int64_t id, void *user);
+
+void rosegold_ui_set_host(
+    rosegold_ui_open_fn open,
+    rosegold_ui_close_fn close,
+    rosegold_ui_begin_fn begin,
+    rosegold_ui_widget_fn widget,
+    rosegold_ui_end_fn end,
+    void *user);
+
+/* kind: 1 pointer move, 2 down, 3 up, 5 key, 8 close. */
+void rosegold_ui_event(int32_t kind, int64_t id, int32_t a, int32_t b, const char *text);
+
+/* Returns 1 while a native window stays open. */
+int32_t rosegold_ui_tick(void);
+int32_t rosegold_ui_alive(void);
+
 #ifdef __cplusplus
 }
 #endif

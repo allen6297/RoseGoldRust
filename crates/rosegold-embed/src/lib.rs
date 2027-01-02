@@ -18,6 +18,7 @@ struct State {
     last_exit: i32,
     callback: Option<OutputFn>,
     user: *mut c_void,
+    live: Option<rosegold_eval::Interp>,
 }
 
 impl State {
@@ -29,6 +30,7 @@ impl State {
             last_exit: 0,
             callback: None,
             user: std::ptr::null_mut(),
+            live: None,
         }
     }
 }
@@ -116,13 +118,48 @@ fn fail_now(message: &str) -> i32 {
     1
 }
 
+fn drop_live() {
+    STATE.with(|slot| slot.borrow_mut().live = None);
+}
+
 fn run_mounted(source: &str, path: &str, more: &[(String, String)]) -> i32 {
+    drop_live();
     mount_stdlib(path, source, more);
     install_callback();
     rosegold_eval::set_embedded(true);
-    let outcome = rosegold_eval::run_source(source, path, &[path.to_string()]);
+    let (outcome, live) = rosegold_eval::run_source_keep(source, path, &[path.to_string()]);
+    if live.is_some() {
+        STATE.with(|slot| slot.borrow_mut().live = live);
+        let rc = finish_keep(outcome);
+        return rc;
+    }
     rosegold_eval::set_embedded(false);
     finish(outcome)
+}
+
+fn finish_keep(outcome: rosegold_eval::Outcome) -> i32 {
+    STATE.with(|slot| {
+        let mut state = slot.borrow_mut();
+        set_cstring(&mut state.last_output, &outcome.out);
+        if outcome.ok {
+            set_cstring(&mut state.last_error, "");
+            state.last_exit = outcome.exit_code;
+            0
+        } else {
+            let message = if outcome.message.is_empty() {
+                "run failed"
+            } else {
+                outcome.message.as_str()
+            };
+            set_cstring(&mut state.last_error, message);
+            state.last_exit = if outcome.exit_code == 0 {
+                1
+            } else {
+                outcome.exit_code
+            };
+            1
+        }
+    })
 }
 
 #[no_mangle]
@@ -146,8 +183,81 @@ pub extern "C" fn rosegold_add_file(path: *const c_char, source: *const c_char) 
 
 #[no_mangle]
 pub extern "C" fn rosegold_reset() {
+    drop_live();
+    rosegold_eval::set_embedded(false);
+    rosegold_eval::set_print_hook(None);
     STATE.with(|slot| slot.borrow_mut().extra.clear());
     rosegold_check::unmount_vfs();
+}
+
+type UiOpenFn = unsafe extern "C" fn(i64, *const c_char, i32, i32, *mut c_void);
+type UiCloseFn = unsafe extern "C" fn(i64, *mut c_void);
+type UiBeginFn = unsafe extern "C" fn(i64, *mut c_void);
+type UiWidgetFn =
+    unsafe extern "C" fn(i64, *const c_char, i32, i32, i32, i32, *const c_char, i32, *mut c_void);
+type UiEndFn = unsafe extern "C" fn(i64, *mut c_void);
+
+/// Register the UIKit or Android View host. Pass null callbacks to clear it.
+#[no_mangle]
+pub extern "C" fn rosegold_ui_set_host(
+    open: Option<UiOpenFn>,
+    close: Option<UiCloseFn>,
+    begin: Option<UiBeginFn>,
+    widget: Option<UiWidgetFn>,
+    end: Option<UiEndFn>,
+    user: *mut c_void,
+) {
+    rosegold_eval::mobile_ui::set_host(open, close, begin, widget, end, user);
+}
+
+/// Queue a native event. Kinds match the web host: 1 move, 2 down, 3 up, 5 key, 8 close.
+#[no_mangle]
+pub extern "C" fn rosegold_ui_event(kind: i32, id: i64, a: i32, b: i32, text: *const c_char) {
+    rosegold_eval::mobile_ui::push_event(kind, id, a, b, cstr(text));
+}
+
+/// Poll native events and redraw. Returns 1 while a window stays open.
+#[no_mangle]
+pub extern "C" fn rosegold_ui_tick() -> i32 {
+    let mut alive = 0;
+    STATE.with(|slot| {
+        let mut state = slot.borrow_mut();
+        let mut extra = String::new();
+        let mut mapped = false;
+        if let Some(interp) = state.live.as_mut() {
+            interp.ui_tick();
+            extra = interp.take_ui_out();
+            mapped = interp.ui_has_mapped();
+        }
+        if !extra.is_empty() {
+            let mut out = state.last_output.to_string_lossy().into_owned();
+            out.push_str(&extra);
+            set_cstring(&mut state.last_output, &out);
+        }
+        if state.live.is_some() {
+            if mapped {
+                alive = 1;
+            } else {
+                state.live = None;
+            }
+        }
+    });
+    if alive == 0 {
+        rosegold_eval::set_embedded(false);
+        rosegold_eval::set_print_hook(None);
+    }
+    alive
+}
+
+/// 1 when a mobile window is still open.
+#[no_mangle]
+pub extern "C" fn rosegold_ui_alive() -> i32 {
+    STATE.with(|slot| {
+        slot.borrow()
+            .live
+            .as_ref()
+            .is_some_and(|interp| interp.ui_has_mapped()) as i32
+    })
 }
 
 #[no_mangle]
@@ -332,5 +442,115 @@ mod tests {
         });
         let out = unsafe { CStr::from_ptr(rosegold_last_output()) };
         assert_eq!(out.to_str().unwrap(), "false\ntrue\nfalse\ntrue\n");
+    }
+
+    #[test]
+    fn mobile_host_receives_native_widgets_and_clicks() {
+        use std::sync::Mutex;
+        static WIDGETS: Mutex<Vec<(String, String, i32, i32, i32, i32)>> = Mutex::new(Vec::new());
+        static WIN: Mutex<i64> = Mutex::new(0);
+
+        unsafe extern "C" fn on_open(id: i64, _title: *const c_char, _w: i32, _h: i32, _user: *mut c_void) {
+            *WIN.lock().unwrap() = id;
+        }
+        unsafe extern "C" fn on_close(_id: i64, _user: *mut c_void) {}
+        unsafe extern "C" fn on_begin(_id: i64, _user: *mut c_void) {
+            WIDGETS.lock().unwrap().clear();
+        }
+        unsafe extern "C" fn on_widget(
+            _id: i64,
+            kind: *const c_char,
+            x: i32,
+            y: i32,
+            w: i32,
+            h: i32,
+            text: *const c_char,
+            _value: i32,
+            _user: *mut c_void,
+        ) {
+            WIDGETS.lock().unwrap().push((
+                cstr(kind).to_string(),
+                cstr(text).to_string(),
+                x,
+                y,
+                w,
+                h,
+            ));
+        }
+        unsafe extern "C" fn on_end(_id: i64, _user: *mut c_void) {}
+
+        WIDGETS.lock().unwrap().clear();
+        rosegold_ui_set_host(
+            Some(on_open),
+            Some(on_close),
+            Some(on_begin),
+            Some(on_widget),
+            Some(on_end),
+            std::ptr::null_mut(),
+        );
+        let src = CString::new(
+            "import ui;\nimport view;\nfrom view import Node;\nfrom view import Text;\nstruct CounterView {\n    @State count: Int = 0;\n    fn body(self): Node {\n        return view.vstack(8) {\n            Text { text: f\"Count {count}\" };\n            view.button(\"Add\") fn () {\n                count = count + 1;\n            };\n        };\n    }\n}\nfn main(): Int {\n    try ui.use(\"uikit\");\n    try view.run(\"Counter\", CounterView {});\n    return 0;\n}\n",
+        )
+        .unwrap();
+        let rc = rosegold_run_source(src.as_ptr(), std::ptr::null());
+        assert_eq!(rc, 0, "{}", unsafe {
+            CStr::from_ptr(rosegold_last_error()).to_string_lossy()
+        });
+        assert_eq!(rosegold_ui_alive(), 1);
+        let button = {
+            let widgets = WIDGETS.lock().unwrap();
+            assert!(
+                widgets.iter().any(|item| item.0 == "label" && item.1.contains("Count 0")),
+                "{widgets:?}"
+            );
+            widgets
+                .iter()
+                .find(|item| item.0 == "button" && item.1 == "Add")
+                .cloned()
+                .expect("Add button")
+        };
+        let cx = button.2 + button.4 / 2;
+        let cy = button.3 + button.5 / 2;
+        let id = *WIN.lock().unwrap();
+        assert!(id > 0);
+        rosegold_ui_event(1, id, cx, cy, std::ptr::null());
+        rosegold_ui_event(2, id, cx, cy, std::ptr::null());
+        rosegold_ui_event(3, id, cx, cy, std::ptr::null());
+        assert_eq!(rosegold_ui_tick(), 1);
+        let widgets = WIDGETS.lock().unwrap();
+        assert!(
+            widgets.iter().any(|item| item.0 == "label" && item.1.contains("Count 1")),
+            "{widgets:?}"
+        );
+        drop(widgets);
+        rosegold_reset();
+
+        WIDGETS.lock().unwrap().clear();
+        rosegold_ui_set_host(
+            Some(on_open),
+            Some(on_close),
+            Some(on_begin),
+            Some(on_widget),
+            Some(on_end),
+            std::ptr::null_mut(),
+        );
+        let image_src = CString::new(
+            "import ui;\nfrom ui import ImageView;\nfn main(): Int {\n    try ui.use(\"uikit\");\n    var win = try ui.open(\"Image\", 200, 160);\n    var outside = ImageView {};\n    outside.path = \"/etc/passwd\";\n    var uri = ImageView {};\n    uri.path = \"content://media/external/images/1\";\n    win.add(outside);\n    win.add(uri);\n    win.poll();\n    return 0;\n}\n",
+        )
+        .unwrap();
+        let rc = rosegold_run_source(image_src.as_ptr(), std::ptr::null());
+        assert_eq!(rc, 0, "{}", unsafe {
+            CStr::from_ptr(rosegold_last_error()).to_string_lossy()
+        });
+        let widgets = WIDGETS.lock().unwrap();
+        let images: Vec<_> = widgets.iter().filter(|item| item.0 == "image").collect();
+        assert!(!images.is_empty(), "{widgets:?}");
+        assert!(
+            images.iter().all(|item| item.1.is_empty()),
+            "unsandboxed image path reached the host: {images:?}"
+        );
+        drop(widgets);
+        rosegold_reset();
+        rosegold_ui_set_host(None, None, None, None, None, std::ptr::null_mut());
     }
 }

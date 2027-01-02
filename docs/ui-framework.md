@@ -1,6 +1,6 @@
 # Declarative UI framework
 
-This document is the design for `std.view`. Phases 1 through 5 are implemented. Phase 4 lifecycle shipped with navigation. The goal is a SwiftUI-style layer on top of the unified `std.ui` backends: Win32, AppKit, X11, web, and optional GPUI. The same view tree will later target the iOS UIKit and Android View backends from Unified UI step 5.
+This document is the design for `std.view`. Phases 1 through 6 are implemented. Phase 4 lifecycle shipped with navigation. The goal is a SwiftUI-style layer on top of the unified `std.ui` backends: Win32, AppKit, X11, web, optional GPUI, UIKit, and Android Views.
 
 Phase 1 ships `Node`, `Text`, `view.vstack`, `view.hstack`, `view.zstack`, `view.button`, `view.spacer`, the modifiers `padding`, `font`, `foreground`, `background`, and `frame`, and `view.run`. Phase 2 adds `view.text_field`, `view.toggle`, `view.slider`, `Image`, `List`, `ForEach`, `BindingString`, `BindingBool`, `BindingInt`, `view.bind_text`, `view.bind_toggle`, `view.bind_slider`, `view.set_int`, `view.set_string`, `view.set_bool`, and `view.observe`. A view is a struct with `body(self): Node`. Fields on that struct are the state. A button action assigns those fields. `view.run` calls `body` again. When the tree shape matches, it patches the existing `std.ui` widgets in place. When the shape changes, it rebuilds them. `import ui` already defines `Button`, `VStack`, `HStack`, `Spacer`, `TextField`, `Toggle`, and `Slider`, so those views are built with module functions. `Text { text: "Hi" }`, `Image { kind: "image", path: "dot.png" }`, `List {}`, and `ForEach { kind: "foreach", items: items, row: ... }` are class literals. No new language syntax was required.
 
@@ -451,8 +451,8 @@ Backend notes:
 | Win32, AppKit, X11 | `std.ui` widgets and the software layout, presented by the native window |
 | web | The same widgets. The web host already turns labels, buttons, checkboxes, and sliders into DOM elements |
 | GPUI | The same widgets. The GPUI host already draws them with GPUI text and controls |
-| UIKit, later | `Text` becomes `UILabel`, `Button` becomes `UIButton`, stacks become nested `UIStackView` or manual frames, `List` becomes `UITableView` or a scrolling stack |
-| Android Views, later | `Text` becomes `TextView`, `Button` becomes `Button`, stacks become `LinearLayout`, overlay becomes `FrameLayout`, `List` becomes `RecyclerView` or a scrolling `LinearLayout` |
+| UIKit | `Text` becomes `UILabel`, `Button` becomes `UIButton`, `TextField` becomes `UITextField`, `Toggle` becomes `UISwitch`, and `Slider` becomes `UISlider`. The host places those controls at the frames `std.ui` already computed |
+| Android Views | `Text` becomes `TextView`, `Button` becomes `Button`, `TextField` becomes `EditText`, `Toggle` becomes `Switch`, and `Slider` becomes `SeekBar`, placed in a `FrameLayout` |
 
 The diff talks to a small host trait: create, update, remove, and set frame. Desktop, web, and GPUI implement that trait with today's widgets. UIKit and Android implement the same trait with native views, so `body` does not change per platform.
 
@@ -669,9 +669,9 @@ fn main(): Int {
 3. **Lists and navigation.** Add `List`, `ForEach`, `NavigationStack`, sheets, and `TabView`. Diff list rows by `.id` when present.
 4. **Lifecycle.** Call `onAppear` and `onDisappear` from mount and unmount, including navigation.
 5. **Language sugar.** Add trailing closures, then `@State` / `@Binding` / `$name`, then result-builder blocks. Each step keeps the method-and-`add` spelling working.
-6. **Native mobile views.** Implement the host trait with UIKit and Android Views. The view source stays the same. Until that lands, mobile keeps the current hidden-window behavior.
+6. **Native mobile views.** The UIKit and Android View hosts draw the same `std.ui` widget stream the web panel uses. `rg mobile new` writes a `std.view` counter, and the generated app shows native controls.
 
-Phases 1 through 5 are in the compiler and `builtin/std/view/lib.rg`. The counter in `examples/view_counter.rg` is the Phase 1 runnable form. The settings form in `examples/view_settings.rg` is the Phase 2 runnable form. The todo list in `examples/view_todos.rg` is the Phase 3 runnable form. `examples/view_sugar.rg` is the Phase 5 runnable form: `@State`, `$volume`, a trailing closure, and a result builder. Phase 6, native mobile views, is still open.
+Phases 1 through 5 are in the compiler and `builtin/std/view/lib.rg`. The counter in `examples/view_counter.rg` is the Phase 1 runnable form. The settings form in `examples/view_settings.rg` is the Phase 2 runnable form. The todo list in `examples/view_todos.rg` is the Phase 3 runnable form. `examples/view_sugar.rg` is the Phase 5 runnable form: `@State`, `$volume`, a trailing closure, and a result builder. Phase 6 is in the UIKit and Android hosts. The sample project from `rg mobile new` is the Phase 6 runnable form.
 
 The implementation plan listed `List` and `ForEach` under Phase 3. Those shipped in Phase 2. The plan listed `onAppear` and `onDisappear` under Phase 4. They ship with Phase 3 because popping a page has to leave the tree. `NavigationStack` and `TabView` stay on the view struct so the path and the selected tab survive redraws. `TabView` uses `add_tab` because `Node.add` already takes one child. A backend with no back gesture still gets the Back button. A backend with no native sheet shows the sheet in the same window, with Close, in place of the page underneath.
 

@@ -6840,6 +6840,10 @@ class ImageView impl Widget {
     /// Throws: none
     /// Platform: desktop windows on Windows (Win32), Linux (X11), and macOS (AppKit). Hidden windows work headless. A visible `open` throws `cannot create window` when no desktop is available or `RG_UI_HEADLESS=1`
     fn paint(self, win_id: Int, x: Int, y: Int, w: Int) {
+        if (panel_ui(win_id) && (__ui.backend() == "uikit" || __ui.backend() == "android")) {
+            __ui.dom_widget(win_id, "image", x, y, w, height(w), path, 0);
+            return;
+        }
         if (len(path) > 0) {
             __ui.image(win_id, x, y, path);
             return;

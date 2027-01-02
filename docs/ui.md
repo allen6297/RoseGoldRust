@@ -74,7 +74,7 @@ The wasm build uses the `web` backend. A visible `ui.open` creates a panel in th
 
 ## Mobile
 
-On iOS and Android the window backend is `none`. `ui.supports("hidden")` is true and `ui.supports("visible")` is false. A visible `ui.open` throws `std.ui mobile backend is not available`. UIKit and Android view backends are later steps.
+On iOS the window backend is `uikit`. On Android it is `android`. The `rg mobile new` host registers native callbacks, and a visible window is drawn with `UILabel`, `UIButton`, `UITextField`, `UISwitch`, and `UISlider`, or the matching Android views. `ui.supports("visible")` is true after that host is registered. `view.run` mounts the tree and returns so the host can deliver taps through `rosegold_ui_tick`. A process that never registers the host keeps `ui.backend()` as `none`, and a visible `ui.open` throws `std.ui mobile backend is not available`.
 
 ## Internals
 

@@ -1,22 +1,36 @@
 //! `rg mobile new` and `rg mobile build`.
 //!
 //! Scaffolds an iOS Swift host and an Android Kotlin/JNI host that embed the
-//! RoseGold runtime through the C ABI. Visible `std.ui` windows are a later step;
-//! the sample apps show `print` output in a scrolling text view.
+//! RoseGold runtime through the C ABI. The sample app is a small `std.view`
+//! counter drawn with UIKit or Android views.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const MAIN_RG: &str = "\
-fn main(): Int {
-    print(\"hello from RoseGold\");
-    print(os_line());
-    return 0;
+import view;
+from view import Node;
+from view import Text;
+
+struct CounterView {
+    @State count: Int = 0;
+
+    fn body(self): Node {
+        return view.vstack(12) {
+            Text { text: \"RoseGold\" }.font(22);
+            Text { text: f\"Count {count}\" }.font(20);
+            view.button(\"Add\") fn () {
+                count = count + 1;
+            };
+        }.padding(16);
+    }
 }
 
-fn os_line(): String {
-    return \"mobile template\";
+fn main(): Int {
+    print(\"hello from RoseGold\");
+    try view.run(\"Counter\", CounterView {});
+    return 0;
 }
 ";
 
@@ -205,7 +219,7 @@ fn subst(template: &str, name: &str) -> String {
 
 fn readme(name: &str, ios: bool, android: bool) -> String {
     let mut out = format!(
-        "# {name}\n\nRoseGold mobile app. The host runs `main.rg` at startup and shows `print` output in a scrolling text view. Visible `std.ui` windows are not available yet.\n\n"
+        "# {name}\n\nRoseGold mobile app. The host runs `main.rg` at startup and shows the `std.view` tree with UIKit or Android views.\n\n"
     );
     out.push_str("## Build the runtime\n\nFrom this directory, with the RoseGold toolchain on hand:\n\n```bash\nrg mobile build\n```\n\n`rg mobile build` compiles `librosegold` for the platforms in this project and copies the libraries plus `main.rg` and `builtin/` into the app resources.\n\n");
     if ios {
@@ -586,28 +600,186 @@ struct {{NAME}}App: App {
 "#;
 
 const IOS_VIEW: &str = r#"import SwiftUI
+import UIKit
 
 struct ContentView: View {
-    @State private var log = "starting…"
-
     var body: some View {
-        ScrollView {
-            Text(log)
-                .font(.system(.body, design: .monospaced))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding()
-                .textSelection(.enabled)
-        }
-        .onAppear {
-            log = RoseGoldHost.runBundledMain()
-        }
+        RoseGoldCanvas()
+            .ignoresSafeArea()
     }
+}
+
+struct RoseGoldCanvas: UIViewRepresentable {
+    func makeUIView(context: Context) -> RoseGoldHostView {
+        let view = RoseGoldHostView()
+        view.start()
+        return view
+    }
+
+    func updateUIView(_ uiView: RoseGoldHostView, context: Context) {}
 }
 "#;
 
 const IOS_HOST: &str = r#"import Foundation
+import UIKit
+
+final class RoseGoldHostView: UIView {
+    private var windowId: Int64 = 0
+    private var timer: Timer?
+    private var log = ""
+
+    func start() {
+        backgroundColor = .systemBackground
+        RoseGoldHost.canvas = self
+        RoseGoldHost.install()
+        let result = RoseGoldHost.runBundledMain()
+        if rosegold_ui_alive() == 0 {
+            let label = UILabel()
+            label.numberOfLines = 0
+            label.font = .monospacedSystemFont(ofSize: 14, weight: .regular)
+            label.text = result
+            label.frame = bounds.insetBy(dx: 16, dy: 48)
+            label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            addSubview(label)
+        }
+        timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            if rosegold_ui_alive() != 0 {
+                _ = rosegold_ui_tick()
+            }
+            self.persist()
+        }
+        persist()
+    }
+
+    func openWindow(id: Int64) {
+        windowId = id
+        subviews.forEach { $0.removeFromSuperview() }
+    }
+
+    func beginPaint() {
+        subviews.forEach { $0.removeFromSuperview() }
+    }
+
+    func addWidget(kind: String, x: Int32, y: Int32, w: Int32, h: Int32, text: String, value: Int32) {
+        let frame = CGRect(x: CGFloat(x), y: CGFloat(y) + 44, width: CGFloat(max(w, 1)), height: CGFloat(max(h, 1)))
+        let cx = x + w / 2
+        let cy = y + h / 2
+        switch kind {
+        case "label":
+            let label = UILabel(frame: frame)
+            label.text = text
+            label.numberOfLines = 0
+            label.textColor = color(value)
+            addSubview(label)
+        case "button":
+            let button = UIButton(type: .system)
+            button.frame = frame
+            button.setTitle(text, for: .normal)
+            button.backgroundColor = color(value)
+            button.setTitleColor(.white, for: .normal)
+            button.layer.cornerRadius = 8
+            button.addAction(UIAction { [weak self] _ in
+                self?.tap(x: cx, y: cy)
+            }, for: .touchUpInside)
+            addSubview(button)
+        case "textfield":
+            let field = UITextField(frame: frame)
+            field.borderStyle = .roundedRect
+            field.text = text
+            field.addAction(UIAction { [weak self] _ in
+                self?.tap(x: cx, y: cy)
+            }, for: .editingDidBegin)
+            addSubview(field)
+        case "checkbox":
+            let toggle = UISwitch(frame: frame)
+            toggle.isOn = value != 0
+            toggle.addAction(UIAction { [weak self] _ in
+                self?.tap(x: cx, y: cy)
+            }, for: .valueChanged)
+            addSubview(toggle)
+            if !text.isEmpty {
+                let label = UILabel(frame: frame.offsetBy(dx: 56, dy: 0))
+                label.text = text
+                addSubview(label)
+            }
+        case "slider":
+            let slider = UISlider(frame: frame)
+            slider.minimumValue = 0
+            slider.maximumValue = 100
+            slider.value = Float(value)
+            slider.addAction(UIAction { [weak self] action in
+                guard let slider = action.sender as? UISlider else { return }
+                let t = CGFloat(slider.value) / 100
+                let px = x + 6 + Int32(t * CGFloat(max(w - 12, 1)))
+                self?.tap(x: px, y: cy)
+            }, for: .valueChanged)
+            addSubview(slider)
+        case "image":
+            let image = UIImageView(frame: frame)
+            image.contentMode = .scaleAspectFit
+            if !text.isEmpty && !text.contains("://") {
+                image.image = UIImage(contentsOfFile: text)
+            }
+            addSubview(image)
+        default:
+            break
+        }
+    }
+
+    private func tap(x: Int32, y: Int32) {
+        rosegold_ui_event(1, windowId, x, y, nil)
+        rosegold_ui_event(2, windowId, x, y, nil)
+        rosegold_ui_event(3, windowId, x, y, nil)
+        _ = rosegold_ui_tick()
+        persist()
+    }
+
+    private func persist() {
+        var out = log
+        let printed = String(cString: rosegold_last_output())
+        if !printed.isEmpty {
+            out = printed
+        }
+        if rosegold_ui_alive() != 0 {
+            if !out.isEmpty && !out.hasSuffix("\n") {
+                out += "\n"
+            }
+            out += "ui ready\n"
+        }
+        RoseGoldHost.writeOutput(out)
+    }
+
+    private func color(_ value: Int32) -> UIColor {
+        let n = UInt32(bitPattern: value)
+        let r = CGFloat((n >> 16) & 255) / 255
+        let g = CGFloat((n >> 8) & 255) / 255
+        let b = CGFloat(n & 255) / 255
+        if n == 0 {
+            return .label
+        }
+        return UIColor(red: r, green: g, blue: b, alpha: 1)
+    }
+}
 
 enum RoseGoldHost {
+    static weak var canvas: RoseGoldHostView?
+
+    static func install() {
+        rosegold_ui_set_host({ id, _, _, _, _ in
+            RoseGoldHost.canvas?.openWindow(id: id)
+        }, { _, _ in
+            RoseGoldHost.canvas?.subviews.forEach { $0.removeFromSuperview() }
+        }, { _, _ in
+            RoseGoldHost.canvas?.beginPaint()
+        }, { _, kind, x, y, w, h, text, value, _ in
+            let kindText = kind.map { String(cString: $0) } ?? ""
+            let body = text.map { String(cString: $0) } ?? ""
+            RoseGoldHost.canvas?.addWidget(kind: kindText, x: x, y: y, w: w, h: h, text: body, value: value)
+        }, { _, _ in
+        }, nil)
+    }
+
     static func runBundledMain() -> String {
         guard let root = Bundle.main.resourceURL?.appendingPathComponent("rg") else {
             return "missing bundled rg sources"
@@ -617,20 +789,12 @@ enum RoseGoldHost {
             return "cannot read main.rg"
         }
         mountSources(root)
-        let box = LogBox()
-        let user = Unmanaged.passUnretained(box).toOpaque()
-        rosegold_set_output_callback({ text, user in
-            guard let text, let user else { return }
-            let box = Unmanaged<LogBox>.fromOpaque(user).takeUnretainedValue()
-            box.text += String(cString: text)
-        }, user)
         let rc = source.withCString { src in
             "main.rg".withCString { name in
                 rosegold_run_source(src, name)
             }
         }
-        rosegold_set_output_callback(nil, nil)
-        var out = box.text
+        var out = String(cString: rosegold_last_output())
         if rc != 0 {
             let err = String(cString: rosegold_last_error())
             if !err.isEmpty {
@@ -639,9 +803,6 @@ enum RoseGoldHost {
                 }
                 out += err
             }
-        }
-        if out.isEmpty {
-            out = String(cString: rosegold_last_output())
         }
         writeOutput(out)
         return out
@@ -664,7 +825,7 @@ enum RoseGoldHost {
         }
     }
 
-    private static func writeOutput(_ text: String) {
+    static func writeOutput(_ text: String) {
         guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
             return
         }
@@ -727,8 +888,8 @@ const IOS_PBXPROJ: &str = r#"// !$*UTF8*$!
 		A10000000000000000000050 /* Project object */ = {isa = PBXProject; attributes = { LastUpgradeCheck = 1500; }; buildConfigurationList = A10000000000000000000021; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = A10000000000000000000041; productRefGroup = A10000000000000000000042; projectDirPath = ""; projectRoot = ""; targets = (A10000000000000000000001); };
 		A10000000000000000000022 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = { ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; IPHONEOS_DEPLOYMENT_TARGET = 15.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; }; name = Debug; };
 		A10000000000000000000023 /* Release */ = {isa = XCBuildConfiguration; buildSettings = { ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; IPHONEOS_DEPLOYMENT_TARGET = 15.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; }; name = Release; };
-		A10000000000000000000024 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = { CODE_SIGNING_ALLOWED = NO; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = {{NAME}}/Info.plist; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; LIBRARY_SEARCH_PATHS = "$(PROJECT_DIR)/libs"; OTHER_LDFLAGS = ("$(inherited)", "-lc++", "-liconv", "-framework", "Foundation"); "OTHER_LDFLAGS[sdk=iphonesimulator*]" = ("$(inherited)", "-lrosegold-sim", "-lc++", "-liconv", "-framework", "Foundation"); "OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-lrosegold-device", "-lc++", "-liconv", "-framework", "Foundation"); PRODUCT_BUNDLE_IDENTIFIER = com.rosegold.{{NAME_LOWER}}; PRODUCT_NAME = "{{NAME}}"; SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; SWIFT_OBJC_BRIDGING_HEADER = "{{NAME}}/{{NAME}}-Bridging-Header.h"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/libs"; }; name = Debug; };
-		A10000000000000000000025 /* Release */ = {isa = XCBuildConfiguration; buildSettings = { CODE_SIGNING_ALLOWED = NO; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = {{NAME}}/Info.plist; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; LIBRARY_SEARCH_PATHS = "$(PROJECT_DIR)/libs"; OTHER_LDFLAGS = ("$(inherited)", "-lc++", "-liconv", "-framework", "Foundation"); "OTHER_LDFLAGS[sdk=iphonesimulator*]" = ("$(inherited)", "-lrosegold-sim", "-lc++", "-liconv", "-framework", "Foundation"); "OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-lrosegold-device", "-lc++", "-liconv", "-framework", "Foundation"); PRODUCT_BUNDLE_IDENTIFIER = com.rosegold.{{NAME_LOWER}}; PRODUCT_NAME = "{{NAME}}"; SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; SWIFT_OBJC_BRIDGING_HEADER = "{{NAME}}/{{NAME}}-Bridging-Header.h"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/libs"; }; name = Release; };
+		A10000000000000000000024 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = { CODE_SIGNING_ALLOWED = NO; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = {{NAME}}/Info.plist; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; LIBRARY_SEARCH_PATHS = "$(PROJECT_DIR)/libs"; OTHER_LDFLAGS = ("$(inherited)", "-lc++", "-liconv", "-framework", "Foundation"); "OTHER_LDFLAGS[sdk=iphonesimulator*]" = ("$(inherited)", "-lrosegold-sim", "-lc++", "-liconv", "-framework", "Foundation", "-framework", "UIKit"); "OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-lrosegold-device", "-lc++", "-liconv", "-framework", "Foundation", "-framework", "UIKit"); PRODUCT_BUNDLE_IDENTIFIER = com.rosegold.{{NAME_LOWER}}; PRODUCT_NAME = "{{NAME}}"; SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; SWIFT_OBJC_BRIDGING_HEADER = "{{NAME}}/{{NAME}}-Bridging-Header.h"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/libs"; }; name = Debug; };
+		A10000000000000000000025 /* Release */ = {isa = XCBuildConfiguration; buildSettings = { CODE_SIGNING_ALLOWED = NO; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = {{NAME}}/Info.plist; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; LIBRARY_SEARCH_PATHS = "$(PROJECT_DIR)/libs"; OTHER_LDFLAGS = ("$(inherited)", "-lc++", "-liconv", "-framework", "Foundation"); "OTHER_LDFLAGS[sdk=iphonesimulator*]" = ("$(inherited)", "-lrosegold-sim", "-lc++", "-liconv", "-framework", "Foundation", "-framework", "UIKit"); "OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-lrosegold-device", "-lc++", "-liconv", "-framework", "Foundation", "-framework", "UIKit"); PRODUCT_BUNDLE_IDENTIFIER = com.rosegold.{{NAME_LOWER}}; PRODUCT_NAME = "{{NAME}}"; SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; SWIFT_OBJC_BRIDGING_HEADER = "{{NAME}}/{{NAME}}-Bridging-Header.h"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/libs"; }; name = Release; };
 		A10000000000000000000020 /* {{NAME}} */ = {isa = XCConfigurationList; buildConfigurations = (A10000000000000000000024, A10000000000000000000025); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 		A10000000000000000000021 /* Project */ = {isa = XCConfigurationList; buildConfigurations = (A10000000000000000000022, A10000000000000000000023); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 	};
@@ -833,29 +994,158 @@ const ANDROID_MANIFEST: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 const ANDROID_ACTIVITY: &str = r#"package {{PACKAGE}}
 
 import android.app.Activity
+import android.graphics.Color
 import android.os.Bundle
-import android.widget.ScrollView
+import android.os.Handler
+import android.os.Looper
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.SeekBar
+import android.widget.Switch
 import android.widget.TextView
 import java.io.File
 
 class MainActivity : Activity() {
+    private lateinit var root: FrameLayout
+    private var windowId = 0L
+    private val handler = Handler(Looper.getMainLooper())
+    private val pending = ArrayList<String>()
+    private var shown = ""
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val text = TextView(this)
-        text.setPadding(32, 32, 32, 32)
-        text.typeface = android.graphics.Typeface.MONOSPACE
-        text.setTextIsSelectable(true)
-        val scroll = ScrollView(this)
-        scroll.addView(text)
-        setContentView(scroll)
+        root = FrameLayout(this)
+        root.setBackgroundColor(Color.WHITE)
+        setContentView(root)
         val output = try {
             ensureRuntime()
+            nativeSetHost()
             runRoseGold()
         } catch (err: Throwable) {
             err.stackTraceToString()
         }
-        text.text = output
-        File(filesDir, "rosegold-output.txt").writeText(output)
+        if (nativeAlive() == 0) {
+            val text = TextView(this)
+            text.setPadding(32, 48, 32, 32)
+            text.text = output
+            root.addView(text)
+        }
+        persist(output)
+        handler.post(object : Runnable {
+            override fun run() {
+                if (nativeAlive() != 0) {
+                    nativeTick()
+                    persist(nativeOutput())
+                }
+                handler.postDelayed(this, 50)
+            }
+        })
+    }
+
+    fun onUiOpen(id: Long) {
+        windowId = id
+        root.removeAllViews()
+    }
+
+    fun onUiClose(id: Long) {
+        root.removeAllViews()
+    }
+
+    fun onUiBegin(id: Long) {
+        pending.clear()
+    }
+
+    fun onUiWidget(kind: String, x: Int, y: Int, w: Int, h: Int, text: String, value: Int) {
+        pending.add(listOf(kind, x.toString(), y.toString(), w.toString(), h.toString(), text, value.toString()).joinToString("\u0001"))
+    }
+
+    fun onUiEnd(id: Long) {
+        val next = pending.joinToString("\n")
+        if (next == shown) {
+            return
+        }
+        shown = next
+        root.removeAllViews()
+        for (item in pending) {
+            val parts = item.split("\u0001")
+            if (parts.size < 7) continue
+            addNativeWidget(parts[0], parts[1].toInt(), parts[2].toInt(), parts[3].toInt(), parts[4].toInt(), parts[5], parts[6].toInt())
+        }
+    }
+
+    private fun addNativeWidget(kind: String, x: Int, y: Int, w: Int, h: Int, text: String, value: Int) {
+        val view = when (kind) {
+            "label" -> TextView(this).also {
+                it.text = text
+                it.setTextColor(color(value))
+                it.textSize = 18f
+            }
+            "button" -> Button(this).also {
+                it.text = text
+                it.isAllCaps = false
+                it.setBackgroundColor(color(value))
+                it.setTextColor(Color.WHITE)
+                it.setOnClickListener { tap(x + w / 2, y + h / 2) }
+            }
+            "textfield" -> EditText(this).also {
+                it.setText(text)
+                it.setOnFocusChangeListener { _, focused ->
+                    if (focused) tap(x + w / 2, y + h / 2)
+                }
+            }
+            "checkbox" -> Switch(this).also {
+                it.text = text
+                it.isChecked = value != 0
+                it.setOnClickListener { tap(x + w / 2, y + h / 2) }
+            }
+            "slider" -> SeekBar(this).also {
+                it.max = 100
+                it.progress = value
+                it.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                        if (!fromUser) return
+                        val px = x + 6 + progress * Math.max(w - 12, 1) / 100
+                        tap(px, y + h / 2)
+                    }
+                    override fun onStartTrackingTouch(bar: SeekBar?) {}
+                    override fun onStopTrackingTouch(bar: SeekBar?) {}
+                })
+            }
+            "image" -> ImageView(this).also {
+                if (text.isNotEmpty() && !text.contains("://")) {
+                    it.setImageBitmap(android.graphics.BitmapFactory.decodeFile(text))
+                }
+            }
+            else -> return
+        }
+        val params = FrameLayout.LayoutParams(Math.max(w, 1), Math.max(h, 1))
+        params.leftMargin = x
+        params.topMargin = y + 24
+        root.addView(view, params)
+    }
+
+    private fun tap(x: Int, y: Int) {
+        nativeEvent(1, windowId, x, y)
+        nativeEvent(2, windowId, x, y)
+        nativeEvent(3, windowId, x, y)
+        nativeTick()
+        persist(nativeOutput())
+    }
+
+    private fun persist(printed: String) {
+        var out = printed
+        if (nativeAlive() != 0) {
+            if (out.isNotEmpty() && !out.endsWith("\n")) out += "\n"
+            out += "ui ready\n"
+        }
+        File(filesDir, "rosegold-output.txt").writeText(out)
+    }
+
+    private fun color(value: Int): Int {
+        if (value == 0) return Color.BLACK
+        return Color.rgb((value shr 16) and 255, (value shr 8) and 255, value and 255)
     }
 
     private fun ensureRuntime() {
@@ -888,6 +1178,11 @@ class MainActivity : Activity() {
 
     private external fun nativeAddFile(path: String, source: String)
     private external fun nativeRun(source: String, filename: String): String
+    private external fun nativeSetHost()
+    private external fun nativeTick(): Int
+    private external fun nativeAlive(): Int
+    private external fun nativeOutput(): String
+    private external fun nativeEvent(kind: Int, id: Long, a: Int, b: Int)
 
     companion object {
         @JvmStatic
@@ -915,6 +1210,90 @@ const ANDROID_JNI: &str = r#"#include "rosegold.h"
 
 static char *g_log = NULL;
 static size_t g_log_len = 0;
+static JavaVM *g_vm = NULL;
+static jobject g_activity = NULL;
+
+static JNIEnv *jni_env(void) {
+    JNIEnv *env = NULL;
+    if (g_vm == NULL) {
+        return NULL;
+    }
+    if ((*g_vm)->GetEnv(g_vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) {
+        if ((*g_vm)->AttachCurrentThread(g_vm, &env, NULL) != JNI_OK) {
+            return NULL;
+        }
+    }
+    return env;
+}
+
+static void call_void(const char *name, const char *sig, jlong id) {
+    JNIEnv *env = jni_env();
+    jclass cls;
+    jmethodID method;
+    if (env == NULL || g_activity == NULL) {
+        return;
+    }
+    cls = (*env)->GetObjectClass(env, g_activity);
+    method = (*env)->GetMethodID(env, cls, name, sig);
+    if (method == NULL) {
+        (*env)->ExceptionClear(env);
+        return;
+    }
+    (*env)->CallVoidMethod(env, g_activity, method, id);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+    }
+}
+
+static void ui_open(int64_t id, const char *title, int32_t w, int32_t h, void *user) {
+    (void)title;
+    (void)w;
+    (void)h;
+    (void)user;
+    call_void("onUiOpen", "(J)V", (jlong)id);
+}
+
+static void ui_close(int64_t id, void *user) {
+    (void)user;
+    call_void("onUiClose", "(J)V", (jlong)id);
+}
+
+static void ui_begin(int64_t id, void *user) {
+    (void)user;
+    call_void("onUiBegin", "(J)V", (jlong)id);
+}
+
+static void ui_end(int64_t id, void *user) {
+    (void)user;
+    call_void("onUiEnd", "(J)V", (jlong)id);
+}
+
+static void ui_widget(int64_t id, const char *kind, int32_t x, int32_t y, int32_t w, int32_t h, const char *text, int32_t value, void *user) {
+    JNIEnv *env = jni_env();
+    jclass cls;
+    jmethodID method;
+    jstring kind_s;
+    jstring text_s;
+    (void)id;
+    (void)user;
+    if (env == NULL || g_activity == NULL) {
+        return;
+    }
+    cls = (*env)->GetObjectClass(env, g_activity);
+    method = (*env)->GetMethodID(env, cls, "onUiWidget", "(Ljava/lang/String;IIIILjava/lang/String;I)V");
+    if (method == NULL) {
+        (*env)->ExceptionClear(env);
+        return;
+    }
+    kind_s = (*env)->NewStringUTF(env, kind == NULL ? "" : kind);
+    text_s = (*env)->NewStringUTF(env, text == NULL ? "" : text);
+    (*env)->CallVoidMethod(env, g_activity, method, kind_s, x, y, w, h, text_s, value);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+    }
+    (*env)->DeleteLocalRef(env, kind_s);
+    (*env)->DeleteLocalRef(env, text_s);
+}
 
 static void append_log(const char *text, void *user) {
     size_t add;
@@ -976,5 +1355,42 @@ Java_{{JNI}}_MainActivity_nativeRun(JNIEnv *env, jobject thiz, jstring source, j
         result = (*env)->NewStringUTF(env, g_log);
     }
     return result;
+}
+
+JNIEXPORT void JNICALL
+Java_{{JNI}}_MainActivity_nativeSetHost(JNIEnv *env, jobject thiz) {
+    (*env)->GetJavaVM(env, &g_vm);
+    if (g_activity != NULL) {
+        (*env)->DeleteGlobalRef(env, g_activity);
+    }
+    g_activity = (*env)->NewGlobalRef(env, thiz);
+    rosegold_ui_set_host(ui_open, ui_close, ui_begin, ui_widget, ui_end, NULL);
+}
+
+JNIEXPORT jint JNICALL
+Java_{{JNI}}_MainActivity_nativeTick(JNIEnv *env, jobject thiz) {
+    (void)env;
+    (void)thiz;
+    return rosegold_ui_tick();
+}
+
+JNIEXPORT jint JNICALL
+Java_{{JNI}}_MainActivity_nativeAlive(JNIEnv *env, jobject thiz) {
+    (void)env;
+    (void)thiz;
+    return rosegold_ui_alive();
+}
+
+JNIEXPORT jstring JNICALL
+Java_{{JNI}}_MainActivity_nativeOutput(JNIEnv *env, jobject thiz) {
+    (void)thiz;
+    return (*env)->NewStringUTF(env, rosegold_last_output());
+}
+
+JNIEXPORT void JNICALL
+Java_{{JNI}}_MainActivity_nativeEvent(JNIEnv *env, jobject thiz, jint kind, jlong id, jint a, jint b) {
+    (void)env;
+    (void)thiz;
+    rosegold_ui_event(kind, id, a, b, NULL);
 }
 "#;
