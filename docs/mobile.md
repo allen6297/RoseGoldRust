@@ -101,6 +101,9 @@ int main(void) {
 | `rosegold_ui_event(...)` | Queue a pointer or key event |
 | `rosegold_ui_tick()` | Poll events and redraw. Returns 1 while a window stays open |
 | `rosegold_ui_alive()` | 1 while a native window stays open |
+| `rosegold_ui_set_mobile(...)` | Register mobile extras callbacks |
+| `rosegold_ui_lifecycle(state)` | Queue `background` or `foreground` |
+| `rosegold_ui_back()` | 1 when the back handler consumes the press |
 
 The runtime embeds the standard library, so a mobile app does not need to ship `builtin/` next to the binary. Guest `std.io` stays on the virtual `/app` tree. `os.exit`, `os.chdir`, `os.set_env`, and `os.remove_env` throw while the C ABI is running a program. `os.env` is empty, and `os.get_env` / `os.has_env` (and `process.env` / `process.has_env`) do not read the host environment.
 
@@ -176,6 +179,8 @@ cd android && gradle assembleDebug
 ```
 
 `view.run` mounts the tree and returns, the same way the web host does. The template then calls `rosegold_ui_tick` so taps redraw the native controls. A failed run shows `rosegold_last_error`. A host that does not register `rosegold_ui_set_host` still gets the earlier behavior: `ui.backend()` is `none` and a visible `ui.open` throws `std.ui mobile backend is not available`.
+
+The sample app imports `ui.mobile`, prints the top safe-area inset, and registers lifecycle and back handlers. `import ui.mobile` is optional. Calls throw when the host has not registered the mobile callbacks. iOS asks for notification, camera, and photo permission only when the program calls `request_permission`. Android declares those permissions and `VIBRATE`, and posts notifications on the `rosegold` channel.
 
 ## Later steps
 

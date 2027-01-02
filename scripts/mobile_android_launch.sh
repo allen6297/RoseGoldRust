@@ -38,6 +38,11 @@ if ! echo "$OUT" | grep -q "ui ready"; then
   adb logcat -d -t 200 || true
   exit 1
 fi
+if ! echo "$OUT" | grep -q "mobile ready"; then
+  echo "sample app did not report mobile extras" >&2
+  adb logcat -d -t 200 || true
+  exit 1
+fi
 SHOT="${RG_MOBILE_SHOT:-$WORK/android-sample.png}"
 adb exec-out screencap -p > "$SHOT"
 test -s "$SHOT"

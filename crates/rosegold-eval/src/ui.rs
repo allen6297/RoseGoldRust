@@ -73,6 +73,8 @@ pub(super) struct HostUi {
     in_frame: bool,
     appearance_handlers: Vec<Value>,
     appearance_last: String,
+    lifecycle_handlers: Vec<Value>,
+    back_handler: Option<Value>,
 }
 
 impl HostUi {
@@ -87,6 +89,8 @@ impl HostUi {
             in_frame: false,
             appearance_handlers: Vec::new(),
             appearance_last: String::new(),
+            lifecycle_handlers: Vec::new(),
+            back_handler: None,
         }
     }
 
@@ -725,6 +729,61 @@ impl Interp {
                 self.ui_poll_appearance();
                 Ok(Value::Void)
             }
+            "mobile_haptic" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                let kind = self.ui_str(name, args, 0, line, col)?;
+                crate::mobile_ui::haptic(&kind).map_err(|message| self.ui_throw(&message, line, col))?;
+                Ok(Value::Void)
+            }
+            "mobile_share" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                let text = self.ui_str(name, args, 0, line, col)?;
+                crate::mobile_ui::share(&text).map_err(|message| self.ui_throw(&message, line, col))?;
+                Ok(Value::Void)
+            }
+            "mobile_safe" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                let edge = self.ui_str(name, args, 0, line, col)?;
+                let value = crate::mobile_ui::safe_area(&edge)
+                    .map_err(|message| self.ui_throw(&message, line, col))?;
+                Ok(Value::Int(value as i64))
+            }
+            "mobile_permission" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                let perm = self.ui_str(name, args, 0, line, col)?;
+                let status = crate::mobile_ui::permission(&perm)
+                    .map_err(|message| self.ui_throw(&message, line, col))?;
+                Ok(Value::String(status))
+            }
+            "mobile_request_permission" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                let perm = self.ui_str(name, args, 0, line, col)?;
+                let status = crate::mobile_ui::request_permission(&perm)
+                    .map_err(|message| self.ui_throw(&message, line, col))?;
+                Ok(Value::String(status))
+            }
+            "mobile_on_lifecycle" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                if !matches!(args[0], Value::FnRef { .. }) {
+                    return Err(self.runtime("__ui.mobile_on_lifecycle expects a function", line, col));
+                }
+                if !crate::mobile_ui::mobile_supports("lifecycle") {
+                    return Err(self.ui_throw("lifecycle events are not available", line, col));
+                }
+                self.ui.lifecycle_handlers.push(args[0].clone());
+                Ok(Value::Void)
+            }
+            "mobile_on_back" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                if !matches!(args[0], Value::FnRef { .. }) {
+                    return Err(self.runtime("__ui.mobile_on_back expects a function", line, col));
+                }
+                if !crate::mobile_ui::mobile_supports("back") {
+                    return Err(self.ui_throw("back button is not available", line, col));
+                }
+                self.ui.back_handler = Some(args[0].clone());
+                Ok(Value::Void)
+            }
             "notify" => {
                 self.ui_arity(name, args, 2, line, col)?;
                 let title = self.ui_str(name, args, 0, line, col)?;
@@ -1135,6 +1194,27 @@ impl Interp {
             self.ui_run_frame(id);
         }
         self.ui_poll_appearance();
+        self.ui_deliver_mobile();
+    }
+
+    pub fn ui_deliver_mobile(&mut self) {
+        let events = crate::mobile_ui::take_mobile_events();
+        let handlers = self.ui.lifecycle_handlers.clone();
+        for event in events {
+            for handler in &handlers {
+                let _ = self.call_fn_value(handler.clone(), vec![Value::String(event.clone())], 1, 1);
+            }
+        }
+    }
+
+    pub fn ui_back(&mut self) -> bool {
+        let Some(handler) = self.ui.back_handler.clone() else {
+            return false;
+        };
+        match self.call_fn_value(handler, Vec::new(), 1, 1) {
+            Ok(Value::Bool(value)) => value,
+            _ => false,
+        }
     }
 
     fn ui_poll_appearance(&mut self) {

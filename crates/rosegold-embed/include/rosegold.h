@@ -85,6 +85,24 @@ void rosegold_ui_set_platform(
     rosegold_ui_appearance_fn appearance,
     void *user);
 
+typedef void (*rosegold_ui_mobile_text_fn)(const char *text, void *user);
+typedef const char *(*rosegold_ui_mobile_str_fn)(const char *name, void *user);
+typedef int32_t (*rosegold_ui_mobile_int_fn)(const char *edge, void *user);
+
+void rosegold_ui_set_mobile(
+    rosegold_ui_mobile_text_fn haptic,
+    rosegold_ui_mobile_text_fn share,
+    rosegold_ui_mobile_int_fn safe_area,
+    rosegold_ui_mobile_str_fn permission,
+    rosegold_ui_mobile_str_fn request_permission,
+    void *user);
+
+/* Queue a lifecycle event: "background" or "foreground". */
+void rosegold_ui_lifecycle(const char *state);
+
+/* Deliver the Android back button. Returns 1 when a handler consumes it. */
+int32_t rosegold_ui_back(void);
+
 #ifdef __cplusplus
 }
 #endif

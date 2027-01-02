@@ -266,6 +266,57 @@ pub extern "C" fn rosegold_ui_set_platform(
     rosegold_eval::mobile_ui::set_platform(clip_get, clip_set, notify, appearance, user);
 }
 
+type UiMobileTextFn = unsafe extern "C" fn(*const c_char, *mut c_void);
+type UiMobileStrFn = unsafe extern "C" fn(*const c_char, *mut c_void) -> *const c_char;
+type UiMobileIntFn = unsafe extern "C" fn(*const c_char, *mut c_void) -> i32;
+
+/// Register haptics, share, safe area, and permission callbacks for a mobile host.
+#[no_mangle]
+pub extern "C" fn rosegold_ui_set_mobile(
+    haptic: Option<UiMobileTextFn>,
+    share: Option<UiMobileTextFn>,
+    safe_area: Option<UiMobileIntFn>,
+    permission: Option<UiMobileStrFn>,
+    request_permission: Option<UiMobileStrFn>,
+    user: *mut c_void,
+) {
+    rosegold_eval::mobile_ui::set_mobile(
+        haptic,
+        share,
+        safe_area,
+        permission,
+        request_permission,
+        user,
+    );
+}
+
+/// Queue a `background` or `foreground` lifecycle event.
+#[no_mangle]
+pub extern "C" fn rosegold_ui_lifecycle(state: *const c_char) {
+    if state.is_null() {
+        return;
+    }
+    let state = cstr(state);
+    rosegold_eval::mobile_ui::push_mobile_event(&state);
+    STATE.with(|slot| {
+        if let Some(interp) = slot.borrow_mut().live.as_mut() {
+            interp.ui_deliver_mobile();
+        }
+    });
+}
+
+/// 1 when a back handler consumes the Android back button.
+#[no_mangle]
+pub extern "C" fn rosegold_ui_back() -> i32 {
+    STATE.with(|slot| {
+        slot.borrow_mut()
+            .live
+            .as_mut()
+            .map(|interp| interp.ui_back() as i32)
+            .unwrap_or(0)
+    })
+}
+
 /// 1 when a mobile window is still open.
 #[no_mangle]
 pub extern "C" fn rosegold_ui_alive() -> i32 {

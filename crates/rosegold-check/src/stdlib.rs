@@ -338,7 +338,19 @@ pub fn crate_dir(name: &str, from_file: &str) -> Option<PathBuf> {
     // `ui` ships with this compiler. Prefer the bundled copy over a sibling tree.
     if head == "ui" {
         if let Some(dir) = bundled_ui_dir() {
-            return Some(dir);
+            let rest = child.strip_prefix("ui.").unwrap_or("");
+            if rest.is_empty() {
+                return Some(dir);
+            }
+            let nested = stdlib_child_dir(&dir, rest);
+            if crate::vfs::is_file(nested.join("lib.rg")) {
+                return Some(nested);
+            }
+            let file = nested.with_extension("rg");
+            if crate::vfs::is_file(&file) {
+                return Some(file);
+            }
+            return None;
         }
     }
     if head == "TerraLite" || child.starts_with("TerraLite.") {
