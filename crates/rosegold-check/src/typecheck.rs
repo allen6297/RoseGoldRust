@@ -2336,9 +2336,18 @@ impl<'a> TypeChecker<'a> {
             },
             "__ui" => self.check_ui(name, n, line, col, &label),
             "__view" => match name {
-                "call_body" | "watch" => self.check_arity(&label, 1, n, line, col),
+                "call_body" | "watch" | "nav_pop" | "nav_len" | "nav_dismiss" | "nav_has_sheet"
+                | "nav_sheet_body" | "tab_len" | "tab_bind" | "tab_pick" => {
+                    self.check_arity(&label, 1, n, line, col)
+                }
+                "redraw_begin" | "redraw_end" => self.check_arity(&label, 0, n, line, col),
                 "set_redraw" => self.check_arity(&label, 1, n, line, col),
-                "write_int" | "write_string" | "write_bool" => self.check_arity(&label, 3, n, line, col),
+                "nav_push" | "nav_body" | "nav_sheet" | "tab_add" | "tab_body" => {
+                    self.check_arity(&label, 2, n, line, col)
+                }
+                "write_int" | "write_string" | "write_bool" => {
+                    self.check_arity(&label, 3, n, line, col)
+                }
                 _ => miss(self),
             },
             "__audio" => self.check_audio(name, n, line, col, &label),
@@ -5151,7 +5160,9 @@ fn host_return(module: &str, name: &str) -> String {
             _ => "Void".into(),
         },
         "__view" => match name {
-            "call_body" => "Node".into(),
+            "call_body" | "nav_body" | "nav_sheet_body" | "tab_body" => "Node".into(),
+            "nav_len" | "tab_len" => "Int".into(),
+            "nav_has_sheet" | "redraw_begin" => "Bool".into(),
             _ => "Void".into(),
         },
         "__ui" => match name {
