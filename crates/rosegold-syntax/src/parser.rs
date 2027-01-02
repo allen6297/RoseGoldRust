@@ -76,6 +76,8 @@ struct Parser {
     i: usize,
     in_template: bool,
     repl: bool,
+    /// When true, `{` after a call starts a statement block, not a result builder.
+    no_builder: bool,
 }
 
 pub fn parse_source(source: &str, file: &str) -> (Program, Vec<Diagnostic>) {
@@ -91,6 +93,7 @@ pub fn parse_source(source: &str, file: &str) -> (Program, Vec<Diagnostic>) {
         i: 0,
         in_template: false,
         repl: false,
+        no_builder: false,
     };
     let mut program = parser.parse();
     crate::desugar::desugar_program(&mut program);
@@ -112,6 +115,7 @@ pub fn parse_source_raw(source: &str, file: &str) -> (Program, Vec<Diagnostic>) 
         i: 0,
         in_template: false,
         repl: false,
+        no_builder: false,
     };
     let program = parser.parse();
     (program, parser.errors)
@@ -143,6 +147,7 @@ pub fn parse_repl(source: &str, file: &str) -> (ReplInput, Vec<Diagnostic>) {
         i: 0,
         in_template: false,
         repl: true,
+        no_builder: false,
     };
     if decls {
         let program = parser.parse();
@@ -164,6 +169,7 @@ pub fn parse_expr_source(source: &str, file: &str) -> (Option<Expr>, Vec<Diagnos
         i: 0,
         in_template: false,
         repl: true,
+        no_builder: false,
     };
     if parser.check(Tok::Eof) {
         parser.record("expected expression");
@@ -948,7 +954,7 @@ impl Parser {
             call.kids.push(lambda);
             call.trailing = true;
         }
-        if self.check(Tok::LBrace) {
+        if !self.no_builder && self.check(Tok::LBrace) {
             let mut builder = Expr::new(ExprKind::Builder, call.span);
             builder.kids.push(call.clone());
             self.expect(Tok::LBrace, "expected '{'")?;
@@ -1259,9 +1265,17 @@ impl Parser {
         self.parse_range()
     }
 
+    fn parse_condition(&mut self) -> Result<Expr, ParseError> {
+        let prev = self.no_builder;
+        self.no_builder = true;
+        let expr = self.parse_expr();
+        self.no_builder = prev;
+        expr
+    }
+
     fn parse_if_expr(&mut self, if_tok: &Token) -> Result<Expr, ParseError> {
         let mut expr = Expr::new(ExprKind::If, if_tok.span);
-        expr.kids.push(self.parse_range()?);
+        expr.kids.push(self.parse_condition()?);
         self.expect(Tok::LBrace, "expected '{'")?;
         expr.kids.push(self.parse_expr()?);
         self.expect(Tok::RBrace, "expected '}'")?;
@@ -1322,7 +1336,7 @@ impl Parser {
 
     fn parse_if_at(&mut self, span: Span) -> Result<Stmt, ParseError> {
         let mut stmt = Stmt::new(StmtKind::If, span);
-        stmt.expr = Some(self.parse_expr()?);
+        stmt.expr = Some(self.parse_condition()?);
         stmt.body = self.parse_block()?;
         if self.match_ahead(Tok::Elif) {
             let el = self.prev();
@@ -1355,7 +1369,7 @@ impl Parser {
         }
         if self.match_tok(Tok::While) {
             let mut stmt = Stmt::new(StmtKind::While, token.span);
-            stmt.expr = Some(self.parse_expr()?);
+            stmt.expr = Some(self.parse_condition()?);
             stmt.body = self.parse_block()?;
             return Ok(stmt);
         }
@@ -1363,7 +1377,7 @@ impl Parser {
             let mut stmt = Stmt::new(StmtKind::For, token.span);
             stmt.name = self.expect(Tok::Identifier, "expected loop variable")?.text;
             self.expect(Tok::In, "expected 'in' after loop variable")?;
-            stmt.expr = Some(self.parse_expr()?);
+            stmt.expr = Some(self.parse_condition()?);
             stmt.body = self.parse_block()?;
             return Ok(stmt);
         }
@@ -1534,7 +1548,7 @@ impl Parser {
     fn parse_match_stmt(&mut self) -> Result<Stmt, ParseError> {
         let kw = self.advance();
         let mut stmt = Stmt::new(StmtKind::Match, kw.span);
-        stmt.expr = Some(self.parse_expr()?);
+        stmt.expr = Some(self.parse_condition()?);
         self.expect(Tok::LBrace, "expected '{' before match arms")?;
         while !self.check(Tok::RBrace) && !self.check(Tok::Eof) {
             stmt.arms.push(self.parse_match_arm()?);
