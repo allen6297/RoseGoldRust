@@ -149,8 +149,7 @@ impl UiBackend for HeadlessBackend {
     fn supports(&self, feature: &str) -> bool {
         software_supports(feature)
             || feature == "appearance"
-            || (feature == "file_dialog" && crate::platform_api::file_dialog_supported())
-            || (feature == "notify" && crate::platform_api::notify_supported())
+            || (feature == "file_dialog" && crate::platform_api::dialog_override().is_some())
     }
     fn open(&self, _id: i64, _title: &str, _w: i32, _h: i32, _visible: bool) -> Option<isize> {
         None

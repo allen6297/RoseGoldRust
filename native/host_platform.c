@@ -160,7 +160,9 @@ static void rg_plat_dialog(RGValue *dest, const char *title, const char *suggest
         rg_set_string(dest, forced);
         return;
     }
-    if (!rg_plat_dialog_supported()) {
+    if (!rg_plat_dialog_supported()
+            || (forced == NULL && strcmp(rg_ui_active_backend()->name, "none") == 0
+                    && (getenv("RG_UI_DIALOG_PATH") == NULL || getenv("RG_UI_DIALOG_PATH")[0] == '\0'))) {
         rg_plat_throw("file dialogs are not available");
         return;
     }
@@ -207,7 +209,7 @@ static void rg_plat_dialog(RGValue *dest, const char *title, const char *suggest
 
 static void rg_plat_notify(const char *title, const char *body) {
     char cmd[1024];
-    if (!rg_plat_notify_supported()) {
+    if (!rg_plat_notify_supported() || strcmp(rg_ui_active_backend()->name, "none") == 0) {
         rg_plat_throw("notifications are not available");
         return;
     }

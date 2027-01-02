@@ -689,6 +689,9 @@ impl Interp {
             "open_file" => {
                 self.ui_arity(name, args, 1, line, col)?;
                 let title = self.ui_str(name, args, 0, line, col)?;
+                if !native::supports("file_dialog") {
+                    return Err(self.ui_throw("file dialogs are not available", line, col));
+                }
                 match platform_api::open_file(&title) {
                     Ok(path) => Ok(Value::String(path)),
                     Err(message) => Err(self.ui_throw(&message, line, col)),
@@ -698,6 +701,9 @@ impl Interp {
                 self.ui_arity(name, args, 2, line, col)?;
                 let title = self.ui_str(name, args, 0, line, col)?;
                 let suggested = self.ui_str(name, args, 1, line, col)?;
+                if !native::supports("file_dialog") {
+                    return Err(self.ui_throw("file dialogs are not available", line, col));
+                }
                 match platform_api::save_file(&title, &suggested) {
                     Ok(path) => Ok(Value::String(path)),
                     Err(message) => Err(self.ui_throw(&message, line, col)),
@@ -723,6 +729,9 @@ impl Interp {
                 self.ui_arity(name, args, 2, line, col)?;
                 let title = self.ui_str(name, args, 0, line, col)?;
                 let body = self.ui_str(name, args, 1, line, col)?;
+                if !native::supports("notify") {
+                    return Err(self.ui_throw("notifications are not available", line, col));
+                }
                 match platform_api::notify(&title, &body) {
                     Ok(()) => Ok(Value::Void),
                     Err(message) => Err(self.ui_throw(&message, line, col)),

@@ -1974,10 +1974,8 @@ static int32_t rg_ui_headless_available(void) {
 
 static int32_t rg_ui_headless_supports(const char *feature) {
     if (feature != NULL && strcmp(feature, "file_dialog") == 0) {
-        return rg_plat_dialog_supported();
-    }
-    if (feature != NULL && strcmp(feature, "notify") == 0) {
-        return rg_plat_notify_supported();
+        const char *forced = getenv("RG_UI_DIALOG_PATH");
+        return forced != NULL && forced[0] != '\0';
     }
     return rg_ui_software_supports(feature);
 }
