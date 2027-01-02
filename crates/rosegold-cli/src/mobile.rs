@@ -770,13 +770,13 @@ enum RoseGoldHost {
             RoseGoldHost.canvas?.openWindow(id: id)
         }, { _, _ in
             RoseGoldHost.canvas?.subviews.forEach { $0.removeFromSuperview() }
-        }, { _ in
+        }, { _, _ in
             RoseGoldHost.canvas?.beginPaint()
         }, { _, kind, x, y, w, h, text, value, _ in
             let kindText = kind.map { String(cString: $0) } ?? ""
             let body = text.map { String(cString: $0) } ?? ""
             RoseGoldHost.canvas?.addWidget(kind: kindText, x: x, y: y, w: w, h: h, text: body, value: value)
-        }, { _ in
+        }, { _, _ in
         }, nil)
     }
 
