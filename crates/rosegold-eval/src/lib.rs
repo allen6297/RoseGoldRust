@@ -9,7 +9,6 @@ mod ffi;
 mod http;
 pub(crate) mod interp;
 mod json;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod mobile_ui;
 mod os;
 mod process;
