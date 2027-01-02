@@ -208,8 +208,11 @@ impl Interp {
                 let y = self.ui_int(name, args, 3, line, col)? as i32;
                 let w = self.ui_int(name, args, 4, line, col)? as i32;
                 let h = self.ui_int(name, args, 5, line, col)? as i32;
-                let text = self.ui_str(name, args, 6, line, col)?;
+                let mut text = self.ui_str(name, args, 6, line, col)?;
                 let value = self.ui_int(name, args, 7, line, col)? as i32;
+                if kind == "image" {
+                    text = self.mobile_image_path(&text, line, col);
+                }
                 #[cfg(target_arch = "wasm32")]
                 {
                     crate::wasm_host::ui_dom_widget(id, &kind, x, y, w, h, &text, value);
@@ -807,6 +810,25 @@ impl Interp {
             .map(|img| if width { img.w } else { img.h })
             .unwrap_or(0);
         Ok(Value::Int(n as i64))
+    }
+
+    /// Resolve a guest image path for a native mobile host. Paths outside the
+    /// sandbox, and URI schemes, become an empty string so the host cannot open them.
+    fn mobile_image_path(&self, raw: &str, line: u32, col: u32) -> String {
+        if raw.is_empty() || raw.contains("://") {
+            return String::new();
+        }
+        match self.sandbox_path(raw, line, col) {
+            Ok(path) => {
+                let text = path.to_string_lossy().replace('\\', "/");
+                if text.contains("://") {
+                    String::new()
+                } else {
+                    text
+                }
+            }
+            Err(_) => String::new(),
+        }
     }
 
     fn ui_cached_image(&mut self, path: &Path) -> Option<&RgbImage> {

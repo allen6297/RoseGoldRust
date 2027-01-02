@@ -524,6 +524,33 @@ mod tests {
         );
         drop(widgets);
         rosegold_reset();
+
+        WIDGETS.lock().unwrap().clear();
+        rosegold_ui_set_host(
+            Some(on_open),
+            Some(on_close),
+            Some(on_begin),
+            Some(on_widget),
+            Some(on_end),
+            std::ptr::null_mut(),
+        );
+        let image_src = CString::new(
+            "import ui;\nfrom ui import ImageView;\nfn main(): Int {\n    try ui.use(\"uikit\");\n    var win = try ui.open(\"Image\", 200, 160);\n    var outside = ImageView {};\n    outside.path = \"/etc/passwd\";\n    var uri = ImageView {};\n    uri.path = \"content://media/external/images/1\";\n    win.add(outside);\n    win.add(uri);\n    win.poll();\n    return 0;\n}\n",
+        )
+        .unwrap();
+        let rc = rosegold_run_source(image_src.as_ptr(), std::ptr::null());
+        assert_eq!(rc, 0, "{}", unsafe {
+            CStr::from_ptr(rosegold_last_error()).to_string_lossy()
+        });
+        let widgets = WIDGETS.lock().unwrap();
+        let images: Vec<_> = widgets.iter().filter(|item| item.0 == "image").collect();
+        assert!(!images.is_empty(), "{widgets:?}");
+        assert!(
+            images.iter().all(|item| item.1.is_empty()),
+            "unsandboxed image path reached the host: {images:?}"
+        );
+        drop(widgets);
+        rosegold_reset();
         rosegold_ui_set_host(None, None, None, None, None, std::ptr::null_mut());
     }
 }

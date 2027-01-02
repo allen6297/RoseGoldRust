@@ -718,7 +718,7 @@ final class RoseGoldHostView: UIView {
         case "image":
             let image = UIImageView(frame: frame)
             image.contentMode = .scaleAspectFit
-            if !text.isEmpty {
+            if !text.isEmpty && !text.contains("://") {
                 image.image = UIImage(contentsOfFile: text)
             }
             addSubview(image)
@@ -1114,7 +1114,9 @@ class MainActivity : Activity() {
                 })
             }
             "image" -> ImageView(this).also {
-                if (text.isNotEmpty()) it.setImageURI(android.net.Uri.parse(text))
+                if (text.isNotEmpty() && !text.contains("://")) {
+                    it.setImageBitmap(android.graphics.BitmapFactory.decodeFile(text))
+                }
             }
             else -> return
         }
