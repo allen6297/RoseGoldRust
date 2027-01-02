@@ -749,6 +749,7 @@ impl<'a> TypeChecker<'a> {
             }
             ExprKind::NodePath => "Node".into(),
             ExprKind::Macro | ExprKind::Hole | ExprKind::Repeat => String::new(),
+            ExprKind::Builder => "Node".into(),
         }
     }
 
@@ -2340,7 +2341,9 @@ impl<'a> TypeChecker<'a> {
                 | "nav_sheet_body" | "tab_len" | "tab_bind" | "tab_pick" => {
                     self.check_arity(&label, 1, n, line, col)
                 }
-                "redraw_begin" | "redraw_end" => self.check_arity(&label, 0, n, line, col),
+                "redraw_begin" | "redraw_end" | "invalidate" => {
+                    self.check_arity(&label, 0, n, line, col)
+                }
                 "set_redraw" => self.check_arity(&label, 1, n, line, col),
                 "nav_push" | "nav_body" | "nav_sheet" | "tab_add" | "tab_body" => {
                     self.check_arity(&label, 2, n, line, col)

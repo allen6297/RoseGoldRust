@@ -963,6 +963,7 @@ impl Checker {
                 .insert(st.name.clone(), rc.clone());
             self.all_types.borrow_mut().insert(st.name.clone(), rc);
             self.record_field_access(&st.name, &st.fields, &st.field_vis);
+            self.record_struct_defaults(st);
             for method in &st.methods {
                 let mut m = method.clone();
                 stamp(&mut m, &at);
@@ -1026,6 +1027,7 @@ impl Checker {
                 .insert(st.name.clone(), rc.clone());
             self.all_types.borrow_mut().insert(st.name.clone(), rc);
             self.record_field_access(&st.name, &st.fields, &st.field_vis);
+            self.record_struct_defaults(st);
             for m in &st.methods {
                 self.type_methods
                     .borrow_mut()
@@ -1770,6 +1772,7 @@ impl Checker {
                 .borrow_mut()
                 .insert(st.name.clone(), rc.clone());
             self.record_field_access(&st.name, &st.fields, &st.field_vis);
+            self.record_struct_defaults(st);
             for method in &st.methods {
                 let mut method = method.clone();
                 method.module = mod_name.to_string();
@@ -2504,6 +2507,18 @@ impl Checker {
         set_bind(bind, key.clone());
         if im.path[0] == "std" || key == "std" || (key.len() > 4 && key.starts_with("std.")) {
             set_bind("std".into(), "std".into());
+        }
+    }
+
+    fn record_struct_defaults(&self, st: &StructDecl) {
+        for (i, field) in st.fields.iter().enumerate() {
+            if let Some(Some(expr)) = st.field_defaults.get(i) {
+                self.field_defaults
+                    .borrow_mut()
+                    .entry(st.name.clone())
+                    .or_default()
+                    .insert(field.clone(), expr.clone());
+            }
         }
     }
 

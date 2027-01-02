@@ -74,6 +74,8 @@ pub enum ExprKind {
     Hole,
     /// A `$($name),*` hole in a macro template.
     Repeat,
+    /// A result-builder block: `view.vstack(8) { child; }`.
+    Builder,
 }
 
 #[derive(Clone, Debug)]
@@ -88,6 +90,8 @@ pub struct Expr {
     pub type_args: Vec<String>,
     pub kids: Vec<Expr>,
     pub lambda: Option<Box<FnDecl>>,
+    /// True when the last call argument was written as a trailing `fn`.
+    pub trailing: bool,
     pub span: Span,
 }
 
@@ -104,6 +108,7 @@ impl Expr {
             type_args: Vec::new(),
             kids: Vec::new(),
             lambda: None,
+            trailing: false,
             span,
         }
     }
@@ -294,6 +299,12 @@ pub struct StructDecl {
     pub field_types: Vec<String>,
     pub field_optional: Vec<bool>,
     pub field_vis: Vec<Vis>,
+    /// `@State` on this field. Writes redraw the mounted view.
+    pub field_state: Vec<bool>,
+    /// `@Binding` on this field. `$name` passes the binding.
+    pub field_binding: Vec<bool>,
+    /// Default written after `=`, parallel to `fields`.
+    pub field_defaults: Vec<Option<Expr>>,
     /// Comments written immediately above each field, parallel to `fields`.
     pub field_leading_comments: Vec<Vec<String>>,
     pub methods: Vec<FnDecl>,

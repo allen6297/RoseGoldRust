@@ -27,7 +27,7 @@ pub struct FormatResult {
 }
 
 pub fn format_source(source: &str, path: &str, opts: &Options) -> FormatResult {
-    let (program, diags) = parse_source(source, path);
+    let (program, diags) = crate::parse_source_raw(source, path);
     if let Some(d) = diags.first() {
         return FormatResult {
             ok: false,
@@ -714,12 +714,22 @@ impl Printer {
             if s.field_optional.get(i).copied().unwrap_or(false) {
                 self.write("@optional ");
             }
+            if s.field_state.get(i).copied().unwrap_or(false) {
+                self.write("@State ");
+            }
+            if s.field_binding.get(i).copied().unwrap_or(false) {
+                self.write("@Binding ");
+            }
             self.write(&s.fields[i]);
             if let Some(ty) = s.field_types.get(i) {
                 if !ty.is_empty() {
                     self.write(": ");
                     self.write(ty);
                 }
+            }
+            if let Some(Some(default)) = s.field_defaults.get(i) {
+                self.write(" = ");
+                self.expr(Some(default), 0);
             }
             self.write(";\n");
         }
@@ -1399,13 +1409,27 @@ impl Printer {
                 }
                 self.type_args(&e.type_args);
                 self.write("(");
+                let end = if e.trailing && !e.kids.is_empty() {
+                    e.kids.len() - 1
+                } else {
+                    e.kids.len()
+                };
                 for (i, kid) in e.kids.iter().enumerate().skip(start) {
+                    if i >= end {
+                        break;
+                    }
                     if i > start {
                         self.write(", ");
                     }
                     self.expr(Some(kid), 0);
                 }
                 self.write(")");
+                if e.trailing {
+                    if let Some(lambda) = e.kids.last() {
+                        self.write(" ");
+                        self.expr(Some(lambda), 0);
+                    }
+                }
             }
             ExprKind::MethodCall => {
                 self.expr(e.kids.first(), POSTFIX);
@@ -1413,13 +1437,42 @@ impl Printer {
                 self.write(&e.text);
                 self.type_args(&e.type_args);
                 self.write("(");
+                let end = if e.trailing && e.kids.len() > 1 {
+                    e.kids.len() - 1
+                } else {
+                    e.kids.len()
+                };
                 for (i, kid) in e.kids.iter().enumerate().skip(1) {
+                    if i >= end {
+                        break;
+                    }
                     if i > 1 {
                         self.write(", ");
                     }
                     self.expr(Some(kid), 0);
                 }
                 self.write(")");
+                if e.trailing {
+                    if let Some(lambda) = e.kids.last() {
+                        self.write(" ");
+                        self.expr(Some(lambda), 0);
+                    }
+                }
+            }
+            ExprKind::Builder => {
+                if let Some(call) = e.kids.first() {
+                    self.expr(Some(call), POSTFIX);
+                }
+                self.write(" {\n");
+                self.indent += 1;
+                for child in e.kids.iter().skip(1) {
+                    self.pad();
+                    self.expr(Some(child), 0);
+                    self.write(";\n");
+                }
+                self.indent -= 1;
+                self.pad();
+                self.write("}");
             }
             ExprKind::Member => {
                 self.expr(e.kids.first(), POSTFIX);
@@ -1587,7 +1640,8 @@ fn expr_prec(e: &Expr) -> i32 {
         | ExprKind::Member
         | ExprKind::Index
         | ExprKind::Cast
-        | ExprKind::Is => POSTFIX,
+        | ExprKind::Is
+        | ExprKind::Builder => POSTFIX,
         _ => ATOM,
     }
 }

@@ -260,6 +260,12 @@ fn text_field(value: String, placeholder: String): Node {
     return Node { kind: "textfield", text: value, placeholder: placeholder };
 }
 
+/// Text field bound to a `BindingString`. `$name` produces that binding.
+fn text_field_bind(binding: BindingString, placeholder: String): Node {
+    var read = binding.get;
+    return bind_text(text_field(read(), placeholder), binding);
+}
+
 fn bind_text(node: Node, binding: BindingString): Node {
     node.has_text_bind = true;
     node.text_bind = binding;

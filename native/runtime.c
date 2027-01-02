@@ -5712,6 +5712,18 @@ static void rg_view_call(RGValue *dest, const char *name, RGValue *args, int32_t
         rg_set_void(dest);
         return;
     }
+    if (strcmp(name, "invalidate") == 0 && argc == 0) {
+        if (g_view_redraw.kind == RG_FN) {
+            RGValue frame;
+            memset(&frame, 0, sizeof(RGValue));
+            rg_copy(&frame, &g_view_redraw);
+            rg_call_val(dest, &frame, 1);
+            rg_drop(&frame);
+            return;
+        }
+        rg_set_void(dest);
+        return;
+    }
     if (strcmp(name, "tab_bind") == 0 && argc == 1 && args != NULL) {
         if (g_view_tab_focus_set) {
             rg_drop(&g_view_tab_focus);
