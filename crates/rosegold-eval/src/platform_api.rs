@@ -145,13 +145,6 @@ pub fn notify(title: &str, body: &str) -> Result<(), String> {
     }
 }
 
-#[cfg(target_os = "macos")]
-fn apple_escape(text: &str) -> String {
-    text.replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace(['\n', '\r'], " ")
-}
-
 fn command_ok(program: &str, args: &[&str]) -> bool {
     Command::new(program)
         .args(args)
@@ -329,11 +322,8 @@ fn os_open_file(title: &str) -> Result<String, String> {
     }
     #[cfg(target_os = "macos")]
     {
-        let script = format!(
-            "POSIX path of (choose file with prompt \"{}\")",
-            apple_escape(title)
-        );
-            return Ok(command_stdout("osascript", &["-e", &script]).unwrap_or_default());
+        let script = "on run argv\nif item 1 of argv is \"--\" then set argv to rest of argv\nreturn POSIX path of (choose file with prompt (item 1 of argv))\nend run";
+        return Ok(command_stdout("osascript", &["-e", script, "--", title]).unwrap_or_default());
     }
     #[cfg(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))]
     {
@@ -356,12 +346,8 @@ fn os_save_file(title: &str, suggested: &str) -> Result<String, String> {
     }
     #[cfg(target_os = "macos")]
     {
-        let script = format!(
-            "POSIX path of (choose file name with prompt \"{}\" default name \"{}\")",
-            apple_escape(title),
-            apple_escape(suggested)
-        );
-        return Ok(command_stdout("osascript", &["-e", &script]).unwrap_or_default());
+        let script = "on run argv\nif item 1 of argv is \"--\" then set argv to rest of argv\nreturn POSIX path of (choose file name with prompt (item 1 of argv) default name (item 2 of argv))\nend run";
+        return Ok(command_stdout("osascript", &["-e", script, "--", title, suggested]).unwrap_or_default());
     }
     #[cfg(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))]
     {
@@ -410,12 +396,8 @@ fn os_notify(title: &str, body: &str) -> Result<(), String> {
     }
     #[cfg(target_os = "macos")]
     {
-        let script = format!(
-            "display notification \"{}\" with title \"{}\"",
-            apple_escape(body),
-            apple_escape(title)
-        );
-        if command_ok("osascript", &["-e", &script]) {
+        let script = "on run argv\nif item 1 of argv is \"--\" then set argv to rest of argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run";
+        if command_ok("osascript", &["-e", script, "--", title, body]) {
             return Ok(());
         }
         return Err("notifications are not available".to_string());

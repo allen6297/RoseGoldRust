@@ -57,29 +57,6 @@ static int32_t rg_plat_headless(void) {
 #include <unistd.h>
 #endif
 
-static void rg_plat_apple_escape(const char *in, char *out, size_t cap) {
-    size_t n = 0;
-    if (out == NULL || cap == 0) {
-        return;
-    }
-    if (in == NULL) {
-        out[0] = '\0';
-        return;
-    }
-    while (*in != '\0' && n + 2 < cap) {
-        if (*in == '\\' || *in == '"') {
-            out[n++] = '\\';
-        }
-        if (*in == '\n' || *in == '\r') {
-            out[n++] = ' ';
-            in++;
-            continue;
-        }
-        out[n++] = *in++;
-    }
-    out[n] = '\0';
-}
-
 static int32_t rg_plat_exec(char *const argv[], char *out, size_t cap) {
 #ifdef _WIN32
     (void) argv;
@@ -252,24 +229,16 @@ static void rg_plat_dialog(RGValue *dest, const char *title, const char *suggest
     }
 #if defined(__APPLE__) && !RG_MOBILE
     {
-        char safe_title[256];
-        char safe_name[256];
-        char script[768];
-        char *args[4];
-        rg_plat_apple_escape(title, safe_title, sizeof(safe_title));
-        rg_plat_apple_escape(suggested == NULL ? "" : suggested, safe_name, sizeof(safe_name));
-        if (save) {
-            snprintf(script, sizeof(script),
-                    "POSIX path of (choose file name with prompt \"%s\" default name \"%s\")",
-                    safe_title, safe_name);
-        } else {
-            snprintf(script, sizeof(script), "POSIX path of (choose file with prompt \"%s\")", safe_title);
-        }
-        args[0] = "osascript";
-        args[1] = "-e";
-        args[2] = script;
-        args[3] = NULL;
-        if (!rg_plat_exec(args, out, sizeof(out))) {
+        char *open_args[] = {
+                "osascript", "-e",
+                "on run argv\nif item 1 of argv is \"--\" then set argv to rest of argv\nreturn POSIX path of (choose file with prompt (item 1 of argv))\nend run",
+                "--", (char *) (title == NULL ? "" : title), NULL};
+        char *save_args[] = {
+                "osascript", "-e",
+                "on run argv\nif item 1 of argv is \"--\" then set argv to rest of argv\nreturn POSIX path of (choose file name with prompt (item 1 of argv) default name (item 2 of argv))\nend run",
+                "--", (char *) (title == NULL ? "" : title),
+                (char *) (suggested == NULL ? "" : suggested), NULL};
+        if (!rg_plat_exec(save ? save_args : open_args, out, sizeof(out))) {
             rg_set_string(dest, "");
             return;
         }
@@ -326,17 +295,11 @@ static void rg_plat_notify(const char *title, const char *body) {
     }
 #if defined(__APPLE__) && !RG_MOBILE
     {
-        char safe_title[256];
-        char safe_body[512];
-        char script[900];
-        char *args[4];
-        rg_plat_apple_escape(title, safe_title, sizeof(safe_title));
-        rg_plat_apple_escape(body, safe_body, sizeof(safe_body));
-        snprintf(script, sizeof(script), "display notification \"%s\" with title \"%s\"", safe_body, safe_title);
-        args[0] = "osascript";
-        args[1] = "-e";
-        args[2] = script;
-        args[3] = NULL;
+        char *args[] = {
+                "osascript", "-e",
+                "on run argv\nif item 1 of argv is \"--\" then set argv to rest of argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run",
+                "--", (char *) (title == NULL ? "" : title),
+                (char *) (body == NULL ? "" : body), NULL};
         if (!rg_plat_exec(args, NULL, 0)) {
             rg_plat_throw("notifications are not available");
         }
