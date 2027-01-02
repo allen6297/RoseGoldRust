@@ -54,8 +54,13 @@ static int32_t rg_plat_headless(void) {
 static int32_t rg_plat_run(const char *cmd, char *out, size_t cap) {
     char quiet[1200];
     FILE *pipe;
+#ifdef _WIN32
+    snprintf(quiet, sizeof(quiet), "%s 2>nul", cmd);
+    pipe = _popen(quiet, "r");
+#else
     snprintf(quiet, sizeof(quiet), "%s 2>/dev/null", cmd);
     pipe = popen(quiet, "r");
+#endif
     size_t n = 0;
     int status;
     if (pipe == NULL) {
@@ -68,7 +73,11 @@ static int32_t rg_plat_run(const char *cmd, char *out, size_t cap) {
             out[--n] = '\0';
         }
     }
+#ifdef _WIN32
+    status = _pclose(pipe);
+#else
     status = pclose(pipe);
+#endif
     return status == 0;
 }
 
