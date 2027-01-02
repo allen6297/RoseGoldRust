@@ -7,6 +7,8 @@ const uiHost = {
   pending: {},
   clipboard: "",
   clipboardBytes: null,
+  textBytes: null,
+  routes: [],
 };
 
 function uiRoot() {
@@ -21,6 +23,53 @@ function uiRoot() {
   }
   uiHost.root = root;
   return root;
+}
+
+function uiTextBytes(text) {
+  uiHost.textBytes = new TextEncoder().encode(text || "");
+  return uiHost.textBytes.length;
+}
+
+function safeDomId(id) {
+  return typeof id === "string" && /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(id);
+}
+
+function safeDomTag(tag) {
+  return ["div", "span", "p", "button", "ul", "li", "section", "header", "footer", "nav", "h1", "h2", "h3", "label"].includes(tag);
+}
+
+function safeDomAttr(name, value) {
+  if (typeof name !== "string" || typeof value !== "string") {
+    return false;
+  }
+  const lower = name.toLowerCase();
+  if (lower.startsWith("on") || lower === "style" || lower === "srcdoc") {
+    return false;
+  }
+  if (!(lower === "class" || lower === "title" || lower === "role" || lower === "hidden" || lower.startsWith("aria-") || lower.startsWith("data-"))) {
+    return false;
+  }
+  if (/javascript:/i.test(value) || /data:/i.test(value)) {
+    return false;
+  }
+  return true;
+}
+
+function escapeRoot() {
+  let root = document.getElementById("rg-ui-escape");
+  if (!root) {
+    root = document.createElement("div");
+    root.id = "rg-ui-escape";
+    document.body.appendChild(root);
+  }
+  return root;
+}
+
+function currentPath() {
+  if (typeof location === "undefined") {
+    return "";
+  }
+  return (location.pathname || "") + (location.search || "") + (location.hash || "");
 }
 
 function readUiUtf8(ptr, len) {
@@ -139,6 +188,7 @@ export function resetUi() {
 }
 
 export function uiImports() {
+  bindRouteEvents();
   return {
     rg_ui_web_available: () => (typeof document !== "undefined" ? 1 : 0),
     rg_ui_web_open: (id, titlePtr, titleLen, w, h) => {
@@ -378,7 +428,130 @@ export function uiImports() {
       }
       new Uint8Array(uiHost.memory.buffer, ptr, uiHost.clipboardBytes.length).set(uiHost.clipboardBytes);
     },
+    rg_ui_web_storage_supported: () => {
+      try {
+        return typeof localStorage !== "undefined" ? 1 : 0;
+      } catch (err) {
+        return 0;
+      }
+    },
+    rg_ui_web_storage_get: (ptr, len) => {
+      let value = "";
+      try {
+        value = localStorage.getItem(readUiUtf8(ptr, len)) || "";
+      } catch (err) {
+        value = "";
+      }
+      uiTextBytes(value);
+    },
+    rg_ui_web_storage_set: (keyPtr, keyLen, valPtr, valLen) => {
+      try {
+        localStorage.setItem(readUiUtf8(keyPtr, keyLen), readUiUtf8(valPtr, valLen));
+        return 1;
+      } catch (err) {
+        return 0;
+      }
+    },
+    rg_ui_web_storage_remove: (ptr, len) => {
+      try {
+        localStorage.removeItem(readUiUtf8(ptr, len));
+        return 1;
+      } catch (err) {
+        return 0;
+      }
+    },
+    rg_ui_web_text_len: () => (uiHost.textBytes ? uiHost.textBytes.length : 0),
+    rg_ui_web_text_copy: (ptr) => {
+      if (!uiHost.memory || !uiHost.textBytes) {
+        return;
+      }
+      new Uint8Array(uiHost.memory.buffer, ptr, uiHost.textBytes.length).set(uiHost.textBytes);
+    },
+    rg_ui_web_route_supported: () => (typeof history !== "undefined" && typeof location !== "undefined" ? 1 : 0),
+    rg_ui_web_path: () => {
+      uiTextBytes(currentPath());
+    },
+    rg_ui_web_go: (ptr, len, replace) => {
+      if (typeof history === "undefined") {
+        return 0;
+      }
+      const path = readUiUtf8(ptr, len);
+      try {
+        if (replace) {
+          history.replaceState(null, "", path);
+        } else {
+          history.pushState(null, "", path);
+        }
+        return 1;
+      } catch (err) {
+        return 0;
+      }
+    },
+    rg_ui_web_take_route: () => {
+      if (!uiHost.routes.length) {
+        return 0;
+      }
+      uiTextBytes(uiHost.routes.shift());
+      return 1;
+    },
+    rg_ui_web_dom_supported: () => (typeof document !== "undefined" ? 1 : 0),
+    rg_ui_web_dom_create: (tagPtr, tagLen, idPtr, idLen) => {
+      const tag = readUiUtf8(tagPtr, tagLen);
+      const id = readUiUtf8(idPtr, idLen);
+      if (!safeDomTag(tag) || !safeDomId(id) || typeof document === "undefined") {
+        return 0;
+      }
+      let el = document.getElementById(id);
+      if (!el) {
+        el = document.createElement(tag);
+        el.id = id;
+        escapeRoot().appendChild(el);
+      }
+      return 1;
+    },
+    rg_ui_web_dom_text: (idPtr, idLen, textPtr, textLen) => {
+      const id = readUiUtf8(idPtr, idLen);
+      const el = safeDomId(id) ? document.getElementById(id) : null;
+      if (!el || !el.closest("#rg-ui-escape")) {
+        return 0;
+      }
+      el.textContent = readUiUtf8(textPtr, textLen);
+      return 1;
+    },
+    rg_ui_web_dom_attr: (idPtr, idLen, namePtr, nameLen, valPtr, valLen) => {
+      const id = readUiUtf8(idPtr, idLen);
+      const name = readUiUtf8(namePtr, nameLen);
+      const value = readUiUtf8(valPtr, valLen);
+      const el = safeDomId(id) ? document.getElementById(id) : null;
+      if (!el || !el.closest("#rg-ui-escape") || !safeDomAttr(name, value)) {
+        return 0;
+      }
+      el.setAttribute(name, value);
+      return 1;
+    },
+    rg_ui_web_dom_remove: (ptr, len) => {
+      const id = readUiUtf8(ptr, len);
+      const el = safeDomId(id) ? document.getElementById(id) : null;
+      if (!el || !el.closest("#rg-ui-escape")) {
+        return 0;
+      }
+      el.remove();
+      return 1;
+    },
   };
+}
+
+function bindRouteEvents() {
+  if (typeof window === "undefined" || uiHost.routeBound) {
+    return;
+  }
+  uiHost.routeBound = true;
+  window.addEventListener("popstate", () => {
+    uiHost.routes.push(currentPath());
+  });
+  window.addEventListener("hashchange", () => {
+    uiHost.routes.push(currentPath());
+  });
 }
 
 export function uiStubImports() {
@@ -406,6 +579,21 @@ export function uiStubImports() {
     rg_ui_web_clipboard_set: () => 1,
     rg_ui_web_clipboard_len: () => 0,
     rg_ui_web_clipboard_copy: () => {},
+    rg_ui_web_storage_supported: () => 0,
+    rg_ui_web_storage_get: () => {},
+    rg_ui_web_storage_set: () => 0,
+    rg_ui_web_storage_remove: () => 0,
+    rg_ui_web_text_len: () => 0,
+    rg_ui_web_text_copy: () => {},
+    rg_ui_web_route_supported: () => 0,
+    rg_ui_web_path: () => {},
+    rg_ui_web_go: () => 0,
+    rg_ui_web_take_route: () => 0,
+    rg_ui_web_dom_supported: () => 0,
+    rg_ui_web_dom_create: () => 0,
+    rg_ui_web_dom_text: () => 0,
+    rg_ui_web_dom_attr: () => 0,
+    rg_ui_web_dom_remove: () => 0,
   };
 }
 

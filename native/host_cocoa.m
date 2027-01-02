@@ -22,6 +22,7 @@ static int32_t g_event_n;
 static int32_t g_app_ready;
 static NSMutableDictionary *g_ids;
 static NSMutableSet *g_owned;
+static NSMenu *g_dock_menu;
 
 @interface RGCocoaView : NSView
 @property(nonatomic, assign) int64_t winId;
@@ -453,6 +454,11 @@ static void rg_cocoa_feed_key(int64_t win_id, NSEvent *event) {
     return NO;
 }
 
+- (NSMenu *)applicationDockMenu:(NSApplication *)sender {
+    (void) sender;
+    return g_dock_menu;
+}
+
 @end
 
 static int32_t rg_cocoa_boot(void) {
@@ -666,4 +672,205 @@ void rg_cocoa_clipboard_set(const char *s) {
         [board clearContents];
         [board setString:rg_cocoa_ns(s) forType:NSPasteboardTypeString];
     }
+}
+
+static NSStatusItem *g_status_item;
+static char g_desk_kind[16][32];
+static char g_desk_text[16][128];
+static int32_t g_desk_n;
+
+static void rg_cocoa_desk_push(const char *kind, const char *text) {
+    if (g_desk_n >= 16 || kind == NULL) {
+        return;
+    }
+    memset(g_desk_kind[g_desk_n], 0, sizeof(g_desk_kind[0]));
+    memset(g_desk_text[g_desk_n], 0, sizeof(g_desk_text[0]));
+    strncpy(g_desk_kind[g_desk_n], kind, sizeof(g_desk_kind[0]) - 1);
+    if (text != NULL) {
+        strncpy(g_desk_text[g_desk_n], text, sizeof(g_desk_text[0]) - 1);
+    }
+    g_desk_n++;
+}
+
+@interface RGCocoaDeskTarget : NSObject
+- (void)menuPicked:(id)sender;
+- (void)dockPicked:(id)sender;
+@end
+
+@implementation RGCocoaDeskTarget
+- (void)menuPicked:(id)sender {
+    NSMenuItem *item = (NSMenuItem *) sender;
+    const char *label = item.title.UTF8String;
+    rg_cocoa_desk_push("menu", label == NULL ? "" : label);
+}
+- (void)dockPicked:(id)sender {
+    NSMenuItem *item = (NSMenuItem *) sender;
+    const char *label = item.title.UTF8String;
+    rg_cocoa_desk_push("dock", label == NULL ? "" : label);
+}
+@end
+
+static RGCocoaDeskTarget *rg_cocoa_desk_target(void) {
+    static RGCocoaDeskTarget *target;
+    if (target == nil) {
+        target = [[RGCocoaDeskTarget alloc] init];
+    }
+    return target;
+}
+
+static NSWindow *rg_cocoa_front_window(void) {
+    NSWindow *key = [NSApp keyWindow];
+    if (key != nil) {
+        return key;
+    }
+    for (NSWindow *window in [NSApp windows]) {
+        if ([window isKindOfClass:[RGCocoaWindow class]]) {
+            return window;
+        }
+    }
+    return nil;
+}
+
+int rg_cocoa_menu_bar(const char *title) {
+    if (!rg_cocoa_available() || !rg_cocoa_boot()) {
+        return 0;
+    }
+    @autoreleasepool {
+        if (g_status_item == nil) {
+            g_status_item = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
+        }
+        g_status_item.button.title = rg_cocoa_ns(title);
+        if (g_status_item.menu == nil) {
+            g_status_item.menu = [[NSMenu alloc] initWithTitle:rg_cocoa_ns(title)];
+        }
+    }
+    return g_status_item != nil;
+}
+
+int rg_cocoa_menu_item(const char *label) {
+    if (g_status_item == nil || g_status_item.menu == nil) {
+        return 0;
+    }
+    @autoreleasepool {
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:rg_cocoa_ns(label)
+                                                      action:@selector(menuPicked:)
+                                               keyEquivalent:@""];
+        item.target = rg_cocoa_desk_target();
+        [g_status_item.menu addItem:item];
+    }
+    return 1;
+}
+
+void rg_cocoa_menu_clear(void) {
+    if (g_status_item != nil) {
+        [[NSStatusBar systemStatusBar] removeStatusItem:g_status_item];
+        g_status_item = nil;
+    }
+}
+
+int rg_cocoa_dock_badge(const char *text) {
+    if (!rg_cocoa_available() || !rg_cocoa_boot()) {
+        return 0;
+    }
+    @autoreleasepool {
+        NSString *label = rg_cocoa_ns(text);
+        [NSApp dockTile].badgeLabel = (text == NULL || text[0] == '\0') ? nil : label;
+        [[NSApp dockTile] display];
+    }
+    return 1;
+}
+
+int rg_cocoa_dock_menu(const char *items) {
+    if (!rg_cocoa_available() || !rg_cocoa_boot()) {
+        return 0;
+    }
+    @autoreleasepool {
+        NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Dock"];
+        NSString *all = rg_cocoa_ns(items);
+        for (NSString *line in [all componentsSeparatedByString:@"\n"]) {
+            if (line.length == 0) {
+                continue;
+            }
+            NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:line
+                                                          action:@selector(dockPicked:)
+                                                   keyEquivalent:@""];
+            item.target = rg_cocoa_desk_target();
+            [menu addItem:item];
+        }
+        g_dock_menu = menu;
+    }
+    return 1;
+}
+
+int rg_cocoa_titlebar(int on) {
+    NSWindow *window;
+    if (!rg_cocoa_available() || !rg_cocoa_boot()) {
+        return 0;
+    }
+    window = rg_cocoa_front_window();
+    if (window == nil) {
+        return 0;
+    }
+    if (on) {
+        window.styleMask |= NSWindowStyleMaskFullSizeContentView;
+        window.titlebarAppearsTransparent = YES;
+        window.titleVisibility = NSWindowTitleHidden;
+    } else {
+        window.styleMask &= ~NSWindowStyleMaskFullSizeContentView;
+        window.titlebarAppearsTransparent = NO;
+        window.titleVisibility = NSWindowTitleVisible;
+    }
+    return 1;
+}
+
+int rg_cocoa_vibrancy(int on) {
+    NSWindow *window;
+    if (!rg_cocoa_available() || !rg_cocoa_boot()) {
+        return 0;
+    }
+    window = rg_cocoa_front_window();
+    if (window == nil || window.contentView == nil) {
+        return 0;
+    }
+    @autoreleasepool {
+        NSView *content = window.contentView;
+        if (on) {
+            NSVisualEffectView *effect = [[NSVisualEffectView alloc] initWithFrame:content.bounds];
+            effect.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+            effect.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+            effect.state = NSVisualEffectStateActive;
+            window.contentView = effect;
+            content.frame = effect.bounds;
+            [effect addSubview:content];
+        } else if ([content isKindOfClass:[NSVisualEffectView class]] && content.subviews.count > 0) {
+            NSView *inner = content.subviews[0];
+            [inner removeFromSuperview];
+            window.contentView = inner;
+        }
+    }
+    return 1;
+}
+
+void rg_cocoa_desk_pump(void) {
+}
+
+int rg_cocoa_desk_take(char *kind, int kind_cap, char *text, int text_cap) {
+    int32_t i;
+    if (g_desk_n <= 0) {
+        return 0;
+    }
+    if (kind != NULL && kind_cap > 0) {
+        memset(kind, 0, (size_t) kind_cap);
+        strncpy(kind, g_desk_kind[0], (size_t) kind_cap - 1);
+    }
+    if (text != NULL && text_cap > 0) {
+        memset(text, 0, (size_t) text_cap);
+        strncpy(text, g_desk_text[0], (size_t) text_cap - 1);
+    }
+    for (i = 1; i < g_desk_n; i++) {
+        memcpy(g_desk_kind[i - 1], g_desk_kind[i], sizeof(g_desk_kind[0]));
+        memcpy(g_desk_text[i - 1], g_desk_text[i], sizeof(g_desk_text[0]));
+    }
+    g_desk_n--;
+    return 1;
 }

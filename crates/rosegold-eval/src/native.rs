@@ -136,6 +136,9 @@ fn desktop_supports(feature: &str, available: bool) -> bool {
     if feature == "notify" {
         return crate::platform_api::notify_supported();
     }
+    if crate::desktop_ui::supports(feature) {
+        return true;
+    }
     available && matches!(feature, "visible" | "windows" | "cursor")
 }
 
@@ -149,6 +152,7 @@ impl UiBackend for HeadlessBackend {
     fn supports(&self, feature: &str) -> bool {
         software_supports(feature)
             || feature == "appearance"
+            || crate::desktop_ui::supports(feature)
             || (feature == "file_dialog" && crate::platform_api::dialog_override().is_some())
     }
     fn open(&self, _id: i64, _title: &str, _w: i32, _h: i32, _visible: bool) -> Option<isize> {
@@ -181,6 +185,9 @@ impl UiBackend for MobileBackend {
             return crate::platform_api::notify_supported();
         }
         if crate::mobile_ui::mobile_supports(feature) {
+            return true;
+        }
+        if crate::desktop_ui::supports(feature) {
             return true;
         }
         self.available() && matches!(feature, "visible" | "windows" | "cursor")
@@ -224,11 +231,7 @@ impl UiBackend for MobileBackend {
                     y: b,
                     kind: MouseKind::LeftUp,
                 }),
-                5 => events.push(NativeEvent::Key {
-                    id,
-                    code: a,
-                    text,
-                }),
+                5 => events.push(NativeEvent::Key { id, code: a, text }),
                 8 => events.push(NativeEvent::Close { id }),
                 _ => {}
             }
@@ -257,6 +260,9 @@ impl UiBackend for WebBackend {
         }
         if feature == "notify" {
             return crate::platform_api::notify_supported();
+        }
+        if crate::desktop_ui::supports(feature) {
+            return true;
         }
         self.available() && matches!(feature, "visible" | "windows" | "cursor")
     }
@@ -530,6 +536,9 @@ impl UiBackend for GpuiBackend {
         if feature == "notify" {
             return crate::platform_api::notify_supported();
         }
+        if crate::desktop_ui::supports(feature) {
+            return true;
+        }
         self.available() && matches!(feature, "visible" | "windows" | "cursor")
     }
     fn open(&self, id: i64, title: &str, w: i32, h: i32, visible: bool) -> Option<isize> {
@@ -606,7 +615,15 @@ fn requested_name() -> String {
 fn known_backend(name: &str) -> bool {
     matches!(
         name,
-        "none" | "headless" | "canvas" | "win32" | "x11" | "cocoa" | "web" | "gpui" | "uikit"
+        "none"
+            | "headless"
+            | "canvas"
+            | "win32"
+            | "x11"
+            | "cocoa"
+            | "web"
+            | "gpui"
+            | "uikit"
             | "android"
     )
 }

@@ -1954,6 +1954,7 @@ typedef struct RgUiBackend {
 
 static int32_t rg_plat_dialog_supported(void);
 static int32_t rg_plat_notify_supported(void);
+int32_t rg_desk_supports(const char *feature);
 
 static int32_t rg_ui_software_supports(const char *feature) {
     if (feature == NULL) {
@@ -1976,6 +1977,9 @@ static int32_t rg_ui_headless_supports(const char *feature) {
     if (feature != NULL && strcmp(feature, "file_dialog") == 0) {
         const char *forced = getenv("RG_UI_DIALOG_PATH");
         return forced != NULL && forced[0] != '\0';
+    }
+    if (feature != NULL && rg_desk_supports(feature)) {
+        return 1;
     }
     return rg_ui_software_supports(feature);
 }
@@ -2028,6 +2032,9 @@ static int32_t rg_ui_native_supports(const char *feature) {
     if (feature != NULL && strcmp(feature, "notify") == 0) {
         return rg_plat_notify_supported();
     }
+    if (feature != NULL && rg_desk_supports(feature)) {
+        return 1;
+    }
     return feature != NULL
             && (strcmp(feature, "visible") == 0 || strcmp(feature, "windows") == 0
                     || strcmp(feature, "cursor") == 0);
@@ -2070,6 +2077,229 @@ static const RgUiBackend *rg_ui_active_backend(void) {
 
 #include "host_img.c"
 #include "host_platform.c"
+#include "host_desktop.c"
+
+static RGValue g_desk_tray_fn;
+static RGValue g_desk_toast_fn;
+static RGValue g_desk_menu_fn;
+static RGValue g_desk_dock_fn;
+static int32_t g_desk_tray_set;
+static int32_t g_desk_toast_set;
+static int32_t g_desk_menu_set;
+static int32_t g_desk_dock_set;
+
+static void rg_desk_throw(const char *message) {
+    RGValue err;
+    memset(&err, 0, sizeof(err));
+    rg_set_string(&err, message);
+    rg_throw(&err);
+}
+
+static void rg_desk_call_handler(RGValue *handler, const char *text) {
+    RGValue out;
+    RGValue *base;
+    if (handler == NULL || handler->kind != RG_FN) {
+        return;
+    }
+    base = (RGValue *) calloc(2, sizeof(RGValue));
+    if (base == NULL) {
+        rg_die("out of memory");
+    }
+    memset(&out, 0, sizeof(out));
+    rg_copy(&base[0], handler);
+    rg_set_string(&base[1], text == NULL ? "" : text);
+    rg_call_val(&out, base, 2);
+    rg_drop(&base[0]);
+    rg_drop(&base[1]);
+    rg_drop(&out);
+    free(base);
+}
+
+static void rg_desk_deliver(void) {
+    char kind[32];
+    char text[256];
+    rg_desk_pump();
+    while (rg_desk_take_event(kind, (int32_t) sizeof(kind), text, (int32_t) sizeof(text))) {
+        if (strcmp(kind, "tray") == 0 && g_desk_tray_set) {
+            rg_desk_call_handler(&g_desk_tray_fn, text);
+        } else if (strcmp(kind, "toast") == 0 && g_desk_toast_set) {
+            rg_desk_call_handler(&g_desk_toast_fn, text);
+        } else if (strcmp(kind, "menu") == 0 && g_desk_menu_set) {
+            rg_desk_call_handler(&g_desk_menu_fn, text);
+        } else if (strcmp(kind, "dock") == 0 && g_desk_dock_set) {
+            rg_desk_call_handler(&g_desk_dock_fn, text);
+        }
+    }
+}
+
+static int32_t rg_desk_ui_call(RGValue *dest, const char *name, RGValue *args, int32_t argc) {
+    if (strcmp(name, "win_tray") == 0 || strcmp(name, "linux_tray") == 0) {
+        if (!rg_desk_tray(rg_ui_str(args, 0, argc))) {
+            rg_desk_throw("tray is not available");
+        }
+        rg_set_void(dest);
+        return 1;
+    }
+    if (strcmp(name, "win_tray_menu") == 0 || strcmp(name, "linux_tray_menu") == 0) {
+        if (!rg_desk_tray_menu(rg_ui_str(args, 0, argc))) {
+            rg_desk_throw("tray is not available");
+        }
+        rg_set_void(dest);
+        return 1;
+    }
+    if (strcmp(name, "win_tray_clear") == 0 || strcmp(name, "linux_tray_clear") == 0) {
+        if (!rg_desk_supports("tray")) {
+            rg_desk_throw("tray is not available");
+        }
+        rg_desk_tray_clear();
+        rg_set_void(dest);
+        return 1;
+    }
+    if (strcmp(name, "win_on_tray") == 0 || strcmp(name, "linux_on_tray") == 0) {
+        if (!rg_desk_supports("tray") || argc < 1 || args[0].kind != RG_FN) {
+            rg_desk_throw("tray is not available");
+        }
+        rg_copy(&g_desk_tray_fn, &args[0]);
+        g_desk_tray_set = 1;
+        rg_set_void(dest);
+        return 1;
+    }
+    if (strcmp(name, "win_taskbar_progress") == 0) {
+        if (!rg_desk_taskbar_progress((int32_t) rg_ui_int(args, 0, argc))) {
+            rg_desk_throw("taskbar is not available");
+        }
+        rg_set_void(dest);
+        return 1;
+    }
+    if (strcmp(name, "win_taskbar_state") == 0) {
+        if (!rg_desk_taskbar_state(rg_ui_str(args, 0, argc))) {
+            rg_desk_throw("taskbar is not available");
+        }
+        rg_set_void(dest);
+        return 1;
+    }
+    if (strcmp(name, "win_taskbar_badge") == 0) {
+        if (!rg_desk_taskbar_badge(rg_ui_str(args, 0, argc))) {
+            rg_desk_throw("taskbar is not available");
+        }
+        rg_set_void(dest);
+        return 1;
+    }
+    if (strcmp(name, "win_toast") == 0) {
+        const char *actions = rg_ui_str(args, 2, argc);
+        if (!rg_desk_toast(rg_ui_str(args, 0, argc), rg_ui_str(args, 1, argc), actions)) {
+            rg_desk_throw(actions[0] == '\0' ? "notifications are not available" : "toast actions are not available");
+        }
+        rg_set_void(dest);
+        return 1;
+    }
+    if (strcmp(name, "win_on_toast") == 0) {
+        if (!rg_desk_supports("toast_action") || argc < 1 || args[0].kind != RG_FN) {
+            rg_desk_throw("toast actions are not available");
+        }
+        rg_copy(&g_desk_toast_fn, &args[0]);
+        g_desk_toast_set = 1;
+        rg_set_void(dest);
+        return 1;
+    }
+    if (strcmp(name, "win_jump_list") == 0) {
+        if (!rg_desk_jump_list(rg_ui_str(args, 0, argc))) {
+            rg_desk_throw("jump lists are not available");
+        }
+        rg_set_void(dest);
+        return 1;
+    }
+    if (strcmp(name, "linux_notify") == 0) {
+        if (!rg_desk_notify(rg_ui_str(args, 0, argc), rg_ui_str(args, 1, argc))) {
+            rg_desk_throw("notifications are not available");
+        }
+        rg_set_void(dest);
+        return 1;
+    }
+    if (strcmp(name, "mac_menu_bar") == 0) {
+        if (!rg_desk_menu_bar(rg_ui_str(args, 0, argc))) {
+            rg_desk_throw("menu bar is not available");
+        }
+        rg_set_void(dest);
+        return 1;
+    }
+    if (strcmp(name, "mac_menu_item") == 0) {
+        if (!rg_desk_menu_item(rg_ui_str(args, 0, argc))) {
+            rg_desk_throw("menu bar is not available");
+        }
+        rg_set_void(dest);
+        return 1;
+    }
+    if (strcmp(name, "mac_menu_clear") == 0) {
+        if (!rg_desk_supports("menu_bar")) {
+            rg_desk_throw("menu bar is not available");
+        }
+        rg_desk_menu_clear();
+        rg_set_void(dest);
+        return 1;
+    }
+    if (strcmp(name, "mac_on_menu") == 0) {
+        if (!rg_desk_supports("menu_bar") || argc < 1 || args[0].kind != RG_FN) {
+            rg_desk_throw("menu bar is not available");
+        }
+        rg_copy(&g_desk_menu_fn, &args[0]);
+        g_desk_menu_set = 1;
+        rg_set_void(dest);
+        return 1;
+    }
+    if (strcmp(name, "mac_dock_badge") == 0) {
+        if (!rg_desk_dock_badge(rg_ui_str(args, 0, argc))) {
+            rg_desk_throw("dock is not available");
+        }
+        rg_set_void(dest);
+        return 1;
+    }
+    if (strcmp(name, "mac_dock_menu") == 0) {
+        if (!rg_desk_dock_menu(rg_ui_str(args, 0, argc))) {
+            rg_desk_throw("dock is not available");
+        }
+        rg_set_void(dest);
+        return 1;
+    }
+    if (strcmp(name, "mac_on_dock") == 0) {
+        if (!rg_desk_supports("dock") || argc < 1 || args[0].kind != RG_FN) {
+            rg_desk_throw("dock is not available");
+        }
+        rg_copy(&g_desk_dock_fn, &args[0]);
+        g_desk_dock_set = 1;
+        rg_set_void(dest);
+        return 1;
+    }
+    if (strcmp(name, "mac_titlebar") == 0) {
+        if (!rg_desk_titlebar(rg_ui_bool(args, 0, argc))) {
+            rg_desk_throw("window styles are not available");
+        }
+        rg_set_void(dest);
+        return 1;
+    }
+    if (strcmp(name, "mac_vibrancy") == 0) {
+        if (!rg_desk_vibrancy(rg_ui_bool(args, 0, argc))) {
+            rg_desk_throw("vibrancy is not available");
+        }
+        rg_set_void(dest);
+        return 1;
+    }
+    if (strcmp(name, "web_path") == 0 || strcmp(name, "web_go") == 0 || strcmp(name, "web_on_route") == 0) {
+        rg_desk_throw("web routing is not available");
+        return 1;
+    }
+    if (strcmp(name, "web_storage_get") == 0 || strcmp(name, "web_storage_set") == 0
+            || strcmp(name, "web_storage_remove") == 0) {
+        rg_desk_throw("web storage is not available");
+        return 1;
+    }
+    if (strcmp(name, "web_dom_create") == 0 || strcmp(name, "web_dom_text") == 0
+            || strcmp(name, "web_dom_attr") == 0 || strcmp(name, "web_dom_remove") == 0) {
+        rg_desk_throw("DOM escape is not available");
+        return 1;
+    }
+    return 0;
+}
 
 static int32_t g_ui_in_frame;
 
@@ -2098,6 +2328,7 @@ static void rg_ui_run_frames(void) {
         free(base);
     }
     rg_plat_poll_appearance();
+    rg_desk_deliver();
     g_ui_in_frame = 0;
 }
 
@@ -2250,6 +2481,9 @@ static void rg_ui_call(RGValue *dest, const char *name, RGValue *args, int32_t a
         }
         rg_set_string(&err, message);
         rg_throw(&err);
+        return;
+    }
+    if (rg_desk_ui_call(dest, name, args, argc)) {
         return;
     }
     if (strcmp(name, "clipboard_set") == 0) {

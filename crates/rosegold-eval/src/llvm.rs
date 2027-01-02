@@ -1915,6 +1915,40 @@ fn is_host_call(module: &str, name: &str) -> bool {
                 | "mobile_request_permission"
                 | "mobile_on_lifecycle"
                 | "mobile_on_back"
+                | "win_tray"
+                | "win_tray_menu"
+                | "win_tray_clear"
+                | "win_on_tray"
+                | "win_taskbar_progress"
+                | "win_taskbar_state"
+                | "win_taskbar_badge"
+                | "win_toast"
+                | "win_on_toast"
+                | "win_jump_list"
+                | "linux_tray"
+                | "linux_tray_menu"
+                | "linux_tray_clear"
+                | "linux_on_tray"
+                | "linux_notify"
+                | "mac_menu_bar"
+                | "mac_menu_item"
+                | "mac_menu_clear"
+                | "mac_on_menu"
+                | "mac_dock_badge"
+                | "mac_dock_menu"
+                | "mac_on_dock"
+                | "mac_titlebar"
+                | "mac_vibrancy"
+                | "web_path"
+                | "web_go"
+                | "web_on_route"
+                | "web_storage_get"
+                | "web_storage_set"
+                | "web_storage_remove"
+                | "web_dom_create"
+                | "web_dom_text"
+                | "web_dom_attr"
+                | "web_dom_remove"
                 | "poll"
                 | "next_frame"
                 | "count"
@@ -3583,6 +3617,7 @@ fn link_and_run_stdio(
                     "-lgdi32",
                     "-lole32",
                     "-luuid",
+                    "-lshell32",
                     "-lwindowscodecs",
                 ]);
             }
@@ -3811,6 +3846,7 @@ pub fn link_godot(checker: &Checker, output: Option<&Path>, cwd: &Path) -> Nativ
                 "-lgdi32",
                 "-lole32",
                 "-luuid",
+                "-lshell32",
                 "-lwindowscodecs",
             ]);
         } else {
@@ -4331,6 +4367,8 @@ fn godot_stamp(ir: &str, native: &Path, clang: &Path, ffi: bool) -> String {
     for name in [
         "runtime.c",
         "host_ui.c",
+        "host_desktop.c",
+        "host_desktop.h",
         "host_audio.c",
         "host_audio.h",
         "host_cocoa.m",
@@ -4976,6 +5014,8 @@ fn link_stamp(
     for name in [
         "runtime.c",
         "host_ui.c",
+        "host_desktop.c",
+        "host_desktop.h",
         "host_audio.c",
         "host_audio.h",
         "host_cocoa.m",
@@ -5120,6 +5160,8 @@ fn resolve_native_dir(cwd: &Path) -> PathBuf {
 fn is_native_dir(dir: &Path) -> bool {
     dir.join("runtime.c").is_file()
         && dir.join("host_ui.c").is_file()
+        && dir.join("host_desktop.c").is_file()
+        && dir.join("host_desktop.h").is_file()
         && dir.join("host_cocoa.m").is_file()
         && dir.join("host_cocoa.h").is_file()
         && dir.join("host_img.c").is_file()

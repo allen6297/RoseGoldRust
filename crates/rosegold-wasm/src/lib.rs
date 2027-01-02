@@ -241,6 +241,9 @@ mod tests {
         assert!(STDLIB.iter().any(|(p, _)| *p == "/builtin/std/time/lib.rg"));
         assert!(STDLIB
             .iter()
+            .any(|(p, _)| *p == "/builtin/std/ui/web/lib.rg"));
+        assert!(STDLIB
+            .iter()
             .any(|(p, _)| *p == "/builtin/TerraLite/helpers/lib.rg"));
         assert!(STDLIB
             .iter()

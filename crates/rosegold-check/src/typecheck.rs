@@ -2521,29 +2521,63 @@ impl<'a> TypeChecker<'a> {
             "set_title" | "clear" | "set_frame" | "feed_down" | "cursor" => {
                 self.check_arity(label, 2, n, line, col)
             }
-            "save_file" | "notify" => {
+            "save_file" | "notify" | "linux_notify" | "web_go" | "web_storage_set"
+            | "web_dom_create" | "web_dom_text" => {
                 self.check_arity(label, 2, n, line, col);
                 self.require_try(true, name, line, col);
             }
-            "open_file" | "on_appearance" | "mobile_haptic" | "mobile_share" | "mobile_safe"
-            | "mobile_permission" | "mobile_request_permission" | "mobile_on_lifecycle"
-            | "mobile_on_back" => {
+            "win_toast" | "web_dom_attr" => {
+                self.check_arity(label, 3, n, line, col);
+                self.require_try(true, name, line, col);
+            }
+            "open_file"
+            | "on_appearance"
+            | "mobile_haptic"
+            | "mobile_share"
+            | "mobile_safe"
+            | "mobile_permission"
+            | "mobile_request_permission"
+            | "mobile_on_lifecycle"
+            | "mobile_on_back"
+            | "win_tray"
+            | "win_tray_menu"
+            | "win_on_tray"
+            | "win_taskbar_progress"
+            | "win_taskbar_state"
+            | "win_taskbar_badge"
+            | "win_on_toast"
+            | "win_jump_list"
+            | "linux_tray"
+            | "linux_tray_menu"
+            | "linux_on_tray"
+            | "mac_menu_bar"
+            | "mac_menu_item"
+            | "mac_on_menu"
+            | "mac_dock_badge"
+            | "mac_dock_menu"
+            | "mac_on_dock"
+            | "mac_titlebar"
+            | "mac_vibrancy"
+            | "web_on_route"
+            | "web_storage_get"
+            | "web_storage_remove"
+            | "web_dom_remove" => {
                 self.check_arity(label, 1, n, line, col);
-                if name == "open_file"
-                    || name == "mobile_haptic"
-                    || name == "mobile_share"
-                    || name == "mobile_safe"
-                    || name == "mobile_permission"
-                    || name == "mobile_request_permission"
-                    || name == "mobile_on_lifecycle"
-                    || name == "mobile_on_back"
-                {
+                if name != "on_appearance" {
                     self.require_try(true, name, line, col);
                 }
             }
             "run" | "count" | "backend" | "platform" | "wait" | "font_height" | "clipboard_get"
-            | "appearance" | "poll_appearance" => {
-                self.check_arity(label, 0, n, line, col)
+            | "appearance" | "poll_appearance" | "win_tray_clear" | "linux_tray_clear"
+            | "mac_menu_clear" | "web_path" => {
+                self.check_arity(label, 0, n, line, col);
+                if name == "win_tray_clear"
+                    || name == "linux_tray_clear"
+                    || name == "mac_menu_clear"
+                    || name == "web_path"
+                {
+                    self.require_try(true, name, line, col);
+                }
             }
             _ => self.fail(line, col, &format!("unknown function __ui.{name}")),
         }
@@ -5191,18 +5225,24 @@ fn host_return(module: &str, name: &str) -> String {
         },
         "__ui" => match name {
             "open" => "Int".into(),
-            "title" | "backend" | "platform" | "key_text" | "clipboard_get" | "appearance"
-            | "open_file" | "save_file" | "mobile_permission" | "mobile_request_permission" => {
-                "String".into()
-            }
+            "title"
+            | "backend"
+            | "platform"
+            | "key_text"
+            | "clipboard_get"
+            | "appearance"
+            | "open_file"
+            | "save_file"
+            | "mobile_permission"
+            | "mobile_request_permission"
+            | "web_path"
+            | "web_storage_get" => "String".into(),
             "alive" | "mapped" | "poll" | "mouse_down" | "take_click" | "take_right_click"
             | "take_key" | "take_scroll" | "supports" => "Bool".into(),
             "next_frame" => "Future[Bool]".into(),
             "width" | "height" | "count" | "mouse_x" | "mouse_y" | "key_code" | "scroll_dx"
             | "scroll_dy" | "text_width" | "font_height" | "image_width" | "image_height"
-            | "mobile_safe" => {
-                "Int".into()
-            }
+            | "mobile_safe" => "Int".into(),
             _ => "Void".into(),
         },
         "__audio" => match name {

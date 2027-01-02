@@ -8,6 +8,8 @@ Phase 1 ships `Node`, `Text`, `view.vstack`, `view.hstack`, `view.zstack`, `view
 
 `view.on_back` registers the Android back handler. `Node.safe_area` and `view.safe_area` add the largest safe-area inset as padding. Both are no-ops, or throw, on hosts without those mobile features. Haptics, share, and permission prompts stay on `ui.mobile`.
 
+`view.bind_route(stack)` hooks a `NavigationStack` to browser history when `ui.supports("web_routing")` is true. Push and pop write `#/depth`. The browser back button pops the stack. Desktop tray, Dock, and storage APIs stay on `ui.windows`, `ui.macos`, `ui.linux`, and `ui.web`.
+
 Existing `std.ui` programs stay valid. `std.view` builds those widgets. It does not replace `ui.open`, `Window`, `Label`, `Button`, or the current signals.
 
 RoseGold has structs, classes, traits, signals, and `fn` lambdas. Phase 5 adds trailing closures, `@State`, `@Binding`, `$name`, and result-builder blocks. The method-and-`add` spelling still works. Struct literals and return types use the imported name: `Text { text: "Hi" }`, not `view.Text { text: "Hi" }`. A qualified name such as `view.Node` is not valid in a return type. Module functions such as `view.run` stay qualified after `import view`.

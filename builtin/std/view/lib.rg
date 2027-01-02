@@ -5,6 +5,8 @@
 /// Platform: same hosts as `std.ui`.
 import ui;
 import ui.mobile;
+import ui.web;
+import str;
 from ui import Label;
 from ui import Button;
 from ui import VStack;
@@ -190,12 +192,14 @@ class NavigationStack {
     fn push[T](self, page: T) {
         __view.nav_push(self, page);
         titles.push("");
+        sync_route(__view.nav_len(self));
         changed.emit();
     }
 
     fn push_titled[T](self, title: String, page: T) {
         __view.nav_push(self, page);
         titles.push(title);
+        sync_route(__view.nav_len(self));
         changed.emit();
     }
 
@@ -205,6 +209,7 @@ class NavigationStack {
             if (len(titles) > 0) {
                 titles.pop();
             }
+            sync_route(__view.nav_len(self));
             changed.emit();
         }
     }
@@ -848,6 +853,84 @@ fn clipboard_set(text: String) {
 /// Throws `back button is not available` when the host has no back button.
 fn on_back(handler: fn(): Bool) throws {
     try mobile.on_back(handler);
+}
+
+fn route_depth(path: String): Int {
+    var rest = path;
+    if (str.starts_with(rest, "#/")) {
+        rest = str.slice(rest, 2, str.length(rest));
+    }
+    var n = 0;
+    var i = 0;
+    while (i < str.length(rest)) {
+        var ch = str.slice(rest, i, i + 1);
+        var digit = -1;
+        if (ch == "0") {
+            digit = 0;
+        }
+        if (ch == "1") {
+            digit = 1;
+        }
+        if (ch == "2") {
+            digit = 2;
+        }
+        if (ch == "3") {
+            digit = 3;
+        }
+        if (ch == "4") {
+            digit = 4;
+        }
+        if (ch == "5") {
+            digit = 5;
+        }
+        if (ch == "6") {
+            digit = 6;
+        }
+        if (ch == "7") {
+            digit = 7;
+        }
+        if (ch == "8") {
+            digit = 8;
+        }
+        if (ch == "9") {
+            digit = 9;
+        }
+        if (digit < 0) {
+            break;
+        }
+        n = n * 10 + digit;
+        i = i + 1;
+    }
+    return n;
+}
+
+fn sync_route(depth: Int) {
+    if (!ui.supports("web_routing")) {
+        return;
+    }
+    do {
+        try web.replace(f"#/{depth}");
+    } catch err {
+    }
+}
+
+/// Keep `stack` in step with the browser path. Push and pop write `#/depth`.
+/// A back navigation pops until the stack matches that depth.
+/// No-op when web routing is unavailable.
+/// Parameters:
+/// - `stack`: navigation stack held by the view.
+/// Returns: nothing
+/// Throws: `web routing is not available` only if the handler cannot be registered after routing was reported
+fn bind_route(stack: NavigationStack) throws {
+    if (!ui.supports("web_routing")) {
+        return;
+    }
+    try web.on_route(fn (path: String) {
+        var want = route_depth(path);
+        while (__view.nav_len(stack) > want) {
+            stack.pop();
+        }
+    });
 }
 
 /// Pad `node` by the host safe-area inset.

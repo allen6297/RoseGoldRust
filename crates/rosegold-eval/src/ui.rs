@@ -75,6 +75,11 @@ pub(super) struct HostUi {
     appearance_last: String,
     lifecycle_handlers: Vec<Value>,
     back_handler: Option<Value>,
+    tray_handlers: Vec<Value>,
+    toast_handlers: Vec<Value>,
+    menu_handlers: Vec<Value>,
+    dock_handlers: Vec<Value>,
+    route_handlers: Vec<Value>,
 }
 
 impl HostUi {
@@ -91,6 +96,11 @@ impl HostUi {
             appearance_last: String::new(),
             lifecycle_handlers: Vec::new(),
             back_handler: None,
+            tray_handlers: Vec::new(),
+            toast_handlers: Vec::new(),
+            menu_handlers: Vec::new(),
+            dock_handlers: Vec::new(),
+            route_handlers: Vec::new(),
         }
     }
 
@@ -732,13 +742,15 @@ impl Interp {
             "mobile_haptic" => {
                 self.ui_arity(name, args, 1, line, col)?;
                 let kind = self.ui_str(name, args, 0, line, col)?;
-                crate::mobile_ui::haptic(&kind).map_err(|message| self.ui_throw(&message, line, col))?;
+                crate::mobile_ui::haptic(&kind)
+                    .map_err(|message| self.ui_throw(&message, line, col))?;
                 Ok(Value::Void)
             }
             "mobile_share" => {
                 self.ui_arity(name, args, 1, line, col)?;
                 let text = self.ui_str(name, args, 0, line, col)?;
-                crate::mobile_ui::share(&text).map_err(|message| self.ui_throw(&message, line, col))?;
+                crate::mobile_ui::share(&text)
+                    .map_err(|message| self.ui_throw(&message, line, col))?;
                 Ok(Value::Void)
             }
             "mobile_safe" => {
@@ -765,7 +777,11 @@ impl Interp {
             "mobile_on_lifecycle" => {
                 self.ui_arity(name, args, 1, line, col)?;
                 if !matches!(args[0], Value::FnRef { .. }) {
-                    return Err(self.runtime("__ui.mobile_on_lifecycle expects a function", line, col));
+                    return Err(self.runtime(
+                        "__ui.mobile_on_lifecycle expects a function",
+                        line,
+                        col,
+                    ));
                 }
                 if !crate::mobile_ui::mobile_supports("lifecycle") {
                     return Err(self.ui_throw("lifecycle events are not available", line, col));
@@ -782,6 +798,221 @@ impl Interp {
                     return Err(self.ui_throw("back button is not available", line, col));
                 }
                 self.ui.back_handler = Some(args[0].clone());
+                Ok(Value::Void)
+            }
+            "win_tray" | "linux_tray" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                let tip = self.ui_str(name, args, 0, line, col)?;
+                crate::desktop_ui::tray(&tip)
+                    .map_err(|message| self.ui_throw(&message, line, col))?;
+                Ok(Value::Void)
+            }
+            "win_tray_menu" | "linux_tray_menu" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                let items = self.ui_str(name, args, 0, line, col)?;
+                crate::desktop_ui::tray_menu(&items)
+                    .map_err(|message| self.ui_throw(&message, line, col))?;
+                Ok(Value::Void)
+            }
+            "win_tray_clear" | "linux_tray_clear" => {
+                self.ui_arity(name, args, 0, line, col)?;
+                crate::desktop_ui::tray_clear()
+                    .map_err(|message| self.ui_throw(&message, line, col))?;
+                Ok(Value::Void)
+            }
+            "win_on_tray" | "linux_on_tray" => {
+                self.ui_desk_handler(name, args, line, col, "tray", "tray is not available")?;
+                Ok(Value::Void)
+            }
+            "win_taskbar_progress" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                let percent = self.ui_int(name, args, 0, line, col)?;
+                crate::desktop_ui::taskbar_progress(percent)
+                    .map_err(|message| self.ui_throw(&message, line, col))?;
+                Ok(Value::Void)
+            }
+            "win_taskbar_state" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                let state = self.ui_str(name, args, 0, line, col)?;
+                crate::desktop_ui::taskbar_state(&state)
+                    .map_err(|message| self.ui_throw(&message, line, col))?;
+                Ok(Value::Void)
+            }
+            "win_taskbar_badge" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                let text = self.ui_str(name, args, 0, line, col)?;
+                crate::desktop_ui::taskbar_badge(&text)
+                    .map_err(|message| self.ui_throw(&message, line, col))?;
+                Ok(Value::Void)
+            }
+            "win_toast" => {
+                self.ui_arity(name, args, 3, line, col)?;
+                let title = self.ui_str(name, args, 0, line, col)?;
+                let body = self.ui_str(name, args, 1, line, col)?;
+                let actions = self.ui_str(name, args, 2, line, col)?;
+                crate::desktop_ui::toast(&title, &body, &actions)
+                    .map_err(|message| self.ui_throw(&message, line, col))?;
+                Ok(Value::Void)
+            }
+            "win_on_toast" => {
+                self.ui_desk_handler(
+                    name,
+                    args,
+                    line,
+                    col,
+                    "toast_action",
+                    "toast actions are not available",
+                )?;
+                Ok(Value::Void)
+            }
+            "win_jump_list" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                let items = self.ui_str(name, args, 0, line, col)?;
+                crate::desktop_ui::jump_list(&items)
+                    .map_err(|message| self.ui_throw(&message, line, col))?;
+                Ok(Value::Void)
+            }
+            "linux_notify" => {
+                self.ui_arity(name, args, 2, line, col)?;
+                let title = self.ui_str(name, args, 0, line, col)?;
+                let body = self.ui_str(name, args, 1, line, col)?;
+                crate::desktop_ui::linux_notify(&title, &body)
+                    .map_err(|message| self.ui_throw(&message, line, col))?;
+                Ok(Value::Void)
+            }
+            "mac_menu_bar" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                let title = self.ui_str(name, args, 0, line, col)?;
+                crate::desktop_ui::menu_bar(&title)
+                    .map_err(|message| self.ui_throw(&message, line, col))?;
+                Ok(Value::Void)
+            }
+            "mac_menu_item" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                let label = self.ui_str(name, args, 0, line, col)?;
+                crate::desktop_ui::menu_item(&label)
+                    .map_err(|message| self.ui_throw(&message, line, col))?;
+                Ok(Value::Void)
+            }
+            "mac_menu_clear" => {
+                self.ui_arity(name, args, 0, line, col)?;
+                crate::desktop_ui::menu_clear()
+                    .map_err(|message| self.ui_throw(&message, line, col))?;
+                Ok(Value::Void)
+            }
+            "mac_on_menu" => {
+                self.ui_desk_handler(
+                    name,
+                    args,
+                    line,
+                    col,
+                    "menu_bar",
+                    "menu bar is not available",
+                )?;
+                Ok(Value::Void)
+            }
+            "mac_dock_badge" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                let text = self.ui_str(name, args, 0, line, col)?;
+                crate::desktop_ui::dock_badge(&text)
+                    .map_err(|message| self.ui_throw(&message, line, col))?;
+                Ok(Value::Void)
+            }
+            "mac_dock_menu" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                let items = self.ui_str(name, args, 0, line, col)?;
+                crate::desktop_ui::dock_menu(&items)
+                    .map_err(|message| self.ui_throw(&message, line, col))?;
+                Ok(Value::Void)
+            }
+            "mac_on_dock" => {
+                self.ui_desk_handler(name, args, line, col, "dock", "dock is not available")?;
+                Ok(Value::Void)
+            }
+            "mac_titlebar" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                let on = self.ui_bool(name, args, 0, line, col)?;
+                crate::desktop_ui::titlebar(on)
+                    .map_err(|message| self.ui_throw(&message, line, col))?;
+                Ok(Value::Void)
+            }
+            "mac_vibrancy" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                let on = self.ui_bool(name, args, 0, line, col)?;
+                crate::desktop_ui::vibrancy(on)
+                    .map_err(|message| self.ui_throw(&message, line, col))?;
+                Ok(Value::Void)
+            }
+            "web_path" => {
+                self.ui_arity(name, args, 0, line, col)?;
+                let path = crate::desktop_ui::web_path()
+                    .map_err(|message| self.ui_throw(&message, line, col))?;
+                Ok(Value::String(path))
+            }
+            "web_go" => {
+                self.ui_arity(name, args, 2, line, col)?;
+                let path = self.ui_str(name, args, 0, line, col)?;
+                let replace = self.ui_bool(name, args, 1, line, col)?;
+                crate::desktop_ui::web_go(&path, replace)
+                    .map_err(|message| self.ui_throw(&message, line, col))?;
+                Ok(Value::Void)
+            }
+            "web_on_route" => {
+                self.ui_desk_handler(
+                    name,
+                    args,
+                    line,
+                    col,
+                    "web_routing",
+                    "web routing is not available",
+                )?;
+                Ok(Value::Void)
+            }
+            "web_storage_get" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                let key = self.ui_str(name, args, 0, line, col)?;
+                let value = crate::desktop_ui::web_storage_get(&key)
+                    .map_err(|message| self.ui_throw(&message, line, col))?;
+                Ok(Value::String(value))
+            }
+            "web_storage_set" => {
+                self.ui_arity(name, args, 2, line, col)?;
+                let key = self.ui_str(name, args, 0, line, col)?;
+                let value = self.ui_str(name, args, 1, line, col)?;
+                crate::desktop_ui::web_storage_set(&key, &value)
+                    .map_err(|message| self.ui_throw(&message, line, col))?;
+                Ok(Value::Void)
+            }
+            "web_storage_remove" | "web_dom_remove" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                let key = self.ui_str(name, args, 0, line, col)?;
+                let result = if name == "web_storage_remove" {
+                    crate::desktop_ui::web_storage_remove(&key)
+                } else {
+                    crate::desktop_ui::web_dom_remove(&key)
+                };
+                result.map_err(|message| self.ui_throw(&message, line, col))?;
+                Ok(Value::Void)
+            }
+            "web_dom_create" | "web_dom_text" => {
+                self.ui_arity(name, args, 2, line, col)?;
+                let a = self.ui_str(name, args, 0, line, col)?;
+                let b = self.ui_str(name, args, 1, line, col)?;
+                let result = if name == "web_dom_create" {
+                    crate::desktop_ui::web_dom_create(&a, &b)
+                } else {
+                    crate::desktop_ui::web_dom_text(&a, &b)
+                };
+                result.map_err(|message| self.ui_throw(&message, line, col))?;
+                Ok(Value::Void)
+            }
+            "web_dom_attr" => {
+                self.ui_arity(name, args, 3, line, col)?;
+                let id = self.ui_str(name, args, 0, line, col)?;
+                let attr = self.ui_str(name, args, 1, line, col)?;
+                let value = self.ui_str(name, args, 2, line, col)?;
+                crate::desktop_ui::web_dom_attr(&id, &attr, &value)
+                    .map_err(|message| self.ui_throw(&message, line, col))?;
                 Ok(Value::Void)
             }
             "notify" => {
@@ -1195,6 +1426,50 @@ impl Interp {
         }
         self.ui_poll_appearance();
         self.ui_deliver_mobile();
+        self.ui_deliver_desktop();
+    }
+
+    fn ui_desk_handler(
+        &mut self,
+        name: &str,
+        args: &[Value],
+        line: u32,
+        col: u32,
+        feature: &str,
+        message: &str,
+    ) -> Result<(), Halt> {
+        self.ui_arity(name, args, 1, line, col)?;
+        if !matches!(args[0], Value::FnRef { .. }) {
+            return Err(self.runtime(&format!("__ui.{name} expects a function"), line, col));
+        }
+        if !crate::desktop_ui::supports(feature) {
+            return Err(self.ui_throw(message, line, col));
+        }
+        match feature {
+            "tray" => self.ui.tray_handlers.push(args[0].clone()),
+            "toast_action" => self.ui.toast_handlers.push(args[0].clone()),
+            "menu_bar" => self.ui.menu_handlers.push(args[0].clone()),
+            "dock" => self.ui.dock_handlers.push(args[0].clone()),
+            _ => self.ui.route_handlers.push(args[0].clone()),
+        }
+        Ok(())
+    }
+
+    fn ui_deliver_desktop(&mut self) {
+        let events = crate::desktop_ui::take_events();
+        for (kind, text) in events {
+            let handlers = match kind.as_str() {
+                "tray" => self.ui.tray_handlers.clone(),
+                "toast" => self.ui.toast_handlers.clone(),
+                "menu" => self.ui.menu_handlers.clone(),
+                "dock" => self.ui.dock_handlers.clone(),
+                "route" => self.ui.route_handlers.clone(),
+                _ => Vec::new(),
+            };
+            for handler in handlers {
+                let _ = self.call_fn_value(handler, vec![Value::String(text.clone())], 1, 1);
+            }
+        }
     }
 
     pub fn ui_deliver_mobile(&mut self) {
@@ -1202,7 +1477,8 @@ impl Interp {
         let handlers = self.ui.lifecycle_handlers.clone();
         for event in events {
             for handler in &handlers {
-                let _ = self.call_fn_value(handler.clone(), vec![Value::String(event.clone())], 1, 1);
+                let _ =
+                    self.call_fn_value(handler.clone(), vec![Value::String(event.clone())], 1, 1);
             }
         }
     }

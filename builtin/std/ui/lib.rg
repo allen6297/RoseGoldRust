@@ -3100,7 +3100,7 @@ fn backend(): String {
 }
 
 /// True when the active backend can do `feature`.
-/// Features: `hidden`, `visible`, `windows`, `widgets`, `canvas`, `images`, `layout`, `clipboard`, `cursor`, `web`, `appearance`, `file_dialog`, `notify`.
+/// Features: `hidden`, `visible`, `windows`, `widgets`, `canvas`, `images`, `layout`, `clipboard`, `cursor`, `web`, `appearance`, `file_dialog`, `notify`, `tray`, `taskbar`, `jump_list`, `toast_action`, `menu_bar`, `dock`, `vibrancy`, `window_style`, `web_storage`, `web_routing`, `dom_escape`.
 /// Parameters:
 /// - `feature`: capability name.
 /// Returns: Bool

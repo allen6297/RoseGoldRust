@@ -707,6 +707,7 @@ fn main(): Int {
 | `notify` | System notification |
 | `appearance` / `dark` / `on_appearance` | Light or dark appearance, and a change handler delivered from `Window.poll` |
 | `ui.mobile` | Optional mobile module: haptics, share, safe area, permissions, lifecycle, and the Android back button |
+| `ui.windows` / `ui.macos` / `ui.linux` / `ui.web` | Optional platform modules for tray, taskbar, Dock, menu bar, D-Bus notifications, web storage, routing, and a safe DOM escape hatch |
 | `font_height()` / `text_width(s)` | Text metrics |
 | `cursor_arrow` / `cursor_hand` / `cursor_ibeam` | Pointer shape |
 | `hit_test` / `pointer_over` | Hit testing with 2px slop |
