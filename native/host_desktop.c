@@ -455,7 +455,7 @@ int32_t rg_desk_jump_list(const char *items) {
             continue;
         }
         link->lpVtbl->SetPath(link, exe);
-        link->lpVtbl->SetArguments(link, labels[i]);
+        link->lpVtbl->SetArguments(link, L"");
         link->lpVtbl->SetDescription(link, labels[i]);
         tasks->lpVtbl->AddObject(tasks, (IUnknown *) link);
         link->lpVtbl->Release(link);

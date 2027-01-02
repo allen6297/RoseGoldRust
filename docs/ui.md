@@ -67,7 +67,7 @@ Optional modules follow the same pattern as `ui.mobile`. Import the module for t
 | `ui.linux` | `tray`, `tray_menu`, `on_tray`, `tray_clear`, `notify` | Linux session bus. Tray needs `org.kde.StatusNotifierWatcher`. Notifications use `org.freedesktop.Notifications` |
 | `ui.web` | `path`, `go`, `replace`, `on_route`, `storage_get`, `storage_set`, `storage_remove`, `dom_create`, `dom_text`, `dom_attr`, `dom_remove` | Browser wasm host |
 
-Menu and jump-list labels are newline-separated strings. Windows toast actions are shown on the toast. A click is delivered only if the host can observe it. The DOM escape hatch creates elements under `#rg-ui-escape`, sets text with `textContent`, and accepts only a fixed tag list plus `class`, `title`, `role`, `hidden`, `aria-*`, and `data-*`. It rejects event-handler attributes and `javascript:` values.
+Menu and jump-list labels are newline-separated strings. A jump-list item relaunches the program with no extra arguments, so a label is display text and is not passed on the command line. Windows toast actions are shown on the toast. A click is delivered only if the host can observe it. The DOM escape hatch creates elements under `#rg-ui-escape`, sets text with `textContent`, and accepts only a fixed tag list plus `class`, `title`, `role`, `hidden`, `aria-*`, and `data-*`. It rejects event-handler attributes and `javascript:` values.
 
 `view.bind_route(stack)` writes `#/depth` when a `NavigationStack` pushes or pops, and pops the stack when the browser goes back. It does nothing when `ui.supports("web_routing")` is false.
 

@@ -98,6 +98,7 @@ fn on_toast(handler: fn(String): Void) throws {
 }
 
 /// Replace the taskbar jump list. `items` is a newline-separated list of labels.
+/// Each item relaunches this program with no extra arguments. The label is display text only.
 /// Parameters:
 /// - `items`: jump-list labels, one per line.
 /// Returns: nothing
