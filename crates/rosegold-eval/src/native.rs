@@ -180,6 +180,9 @@ impl UiBackend for MobileBackend {
         if feature == "notify" {
             return crate::platform_api::notify_supported();
         }
+        if crate::mobile_ui::mobile_supports(feature) {
+            return true;
+        }
         self.available() && matches!(feature, "visible" | "windows" | "cursor")
     }
     fn open(&self, id: i64, title: &str, w: i32, h: i32, visible: bool) -> Option<isize> {

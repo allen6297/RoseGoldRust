@@ -35,6 +35,22 @@ pub type ClipGetFn = unsafe extern "C" fn(*mut c_void) -> *const c_char;
 pub type ClipSetFn = unsafe extern "C" fn(*const c_char, *mut c_void);
 pub type NotifyFn = unsafe extern "C" fn(*const c_char, *const c_char, *mut c_void);
 pub type AppearFn = unsafe extern "C" fn(*mut c_void) -> i32;
+pub type MobileTextFn = unsafe extern "C" fn(*const c_char, *mut c_void);
+pub type MobileStrFn = unsafe extern "C" fn(*const c_char, *mut c_void) -> *const c_char;
+pub type MobileIntFn = unsafe extern "C" fn(*const c_char, *mut c_void) -> i32;
+
+#[derive(Clone, Copy)]
+struct MobileHost {
+    haptic: Option<MobileTextFn>,
+    share: Option<MobileTextFn>,
+    safe_area: Option<MobileIntFn>,
+    permission: Option<MobileStrFn>,
+    request_permission: Option<MobileStrFn>,
+    user: usize,
+}
+
+static MOBILE: Mutex<Option<MobileHost>> = Mutex::new(None);
+static MOBILE_EVENTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 #[derive(Clone, Copy)]
 struct PlatformHost {
@@ -117,6 +133,149 @@ pub fn notify(title: &str, body: &str) {
             unsafe { notify(title.as_ptr(), body.as_ptr(), host.user as *mut c_void) };
         }
     });
+}
+
+pub fn set_mobile(
+    haptic: Option<MobileTextFn>,
+    share: Option<MobileTextFn>,
+    safe_area: Option<MobileIntFn>,
+    permission: Option<MobileStrFn>,
+    request_permission: Option<MobileStrFn>,
+    user: *mut c_void,
+) {
+    let host = if haptic.is_none()
+        && share.is_none()
+        && safe_area.is_none()
+        && permission.is_none()
+        && request_permission.is_none()
+    {
+        None
+    } else {
+        Some(MobileHost {
+            haptic,
+            share,
+            safe_area,
+            permission,
+            request_permission,
+            user: user as usize,
+        })
+    };
+    if let Ok(mut slot) = MOBILE.lock() {
+        *slot = host;
+    }
+}
+
+fn with_mobile(f: impl FnOnce(MobileHost)) {
+    let host = MOBILE.lock().ok().and_then(|slot| *slot);
+    if let Some(host) = host {
+        f(host);
+    }
+}
+
+pub fn mobile_supports(feature: &str) -> bool {
+    let Some(host) = MOBILE.lock().ok().and_then(|slot| *slot) else {
+        return false;
+    };
+    match feature {
+        "haptic" => host.haptic.is_some(),
+        "share" => host.share.is_some(),
+        "safe_area" => host.safe_area.is_some(),
+        "permission" => host.permission.is_some() || host.request_permission.is_some(),
+        "lifecycle" => true,
+        "back" => cfg!(target_os = "android"),
+        _ => false,
+    }
+}
+
+pub fn haptic(kind: &str) -> Result<(), String> {
+    if !mobile_supports("haptic") {
+        return Err("haptics are not available".to_string());
+    }
+    with_mobile(|host| {
+        if let Some(haptic) = host.haptic {
+            let kind = cstr(kind);
+            unsafe { haptic(kind.as_ptr(), host.user as *mut c_void) };
+        }
+    });
+    Ok(())
+}
+
+pub fn share(text: &str) -> Result<(), String> {
+    if !mobile_supports("share") {
+        return Err("share is not available".to_string());
+    }
+    with_mobile(|host| {
+        if let Some(share) = host.share {
+            let text = cstr(text);
+            unsafe { share(text.as_ptr(), host.user as *mut c_void) };
+        }
+    });
+    Ok(())
+}
+
+pub fn safe_area(edge: &str) -> Result<i32, String> {
+    if !mobile_supports("safe_area") {
+        return Err("safe area is not available".to_string());
+    }
+    let mut value = 0;
+    with_mobile(|host| {
+        if let Some(safe) = host.safe_area {
+            let edge = cstr(edge);
+            value = unsafe { safe(edge.as_ptr(), host.user as *mut c_void) };
+        }
+    });
+    Ok(value)
+}
+
+fn mobile_string(callback: Option<MobileStrFn>, user: usize, name: &str) -> String {
+    let Some(callback) = callback else {
+        return "unknown".to_string();
+    };
+    let name = cstr(name);
+    let ptr = unsafe { callback(name.as_ptr(), user as *mut c_void) };
+    if ptr.is_null() {
+        return "unknown".to_string();
+    }
+    unsafe { CStr::from_ptr(ptr) }
+        .to_str()
+        .unwrap_or("unknown")
+        .to_string()
+}
+
+pub fn permission(name: &str) -> Result<String, String> {
+    if !mobile_supports("permission") {
+        return Err("permissions are not available".to_string());
+    }
+    let mut status = "unknown".to_string();
+    with_mobile(|host| {
+        status = mobile_string(host.permission, host.user, name);
+    });
+    Ok(status)
+}
+
+pub fn request_permission(name: &str) -> Result<String, String> {
+    if !mobile_supports("permission") {
+        return Err("permissions are not available".to_string());
+    }
+    let mut status = "unknown".to_string();
+    with_mobile(|host| {
+        let callback = host.request_permission.or(host.permission);
+        status = mobile_string(callback, host.user, name);
+    });
+    Ok(status)
+}
+
+pub fn push_mobile_event(text: &str) {
+    if let Ok(mut events) = MOBILE_EVENTS.lock() {
+        events.push(text.to_string());
+    }
+}
+
+pub fn take_mobile_events() -> Vec<String> {
+    MOBILE_EVENTS
+        .lock()
+        .map(|mut events| events.drain(..).collect())
+        .unwrap_or_default()
 }
 
 pub fn appearance() -> String {

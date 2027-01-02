@@ -38,7 +38,23 @@ fn main(): Int {
 | `ui.use(name)` | Select a backend. Throws when the name is unknown, the backend is not on this host, or a window is still open |
 | `ui.backends()` | Names this host can select |
 
-`ui.supports` accepts `hidden`, `visible`, `windows`, `widgets`, `canvas`, `images`, `layout`, `clipboard`, `cursor`, `web`, `events`, `keys`, `mouse`, `resize`, `close`, `list`, `appearance`, `file_dialog`, and `notify`.
+`ui.supports` accepts `hidden`, `visible`, `windows`, `widgets`, `canvas`, `images`, `layout`, `clipboard`, `cursor`, `web`, `events`, `keys`, `mouse`, `resize`, `close`, `list`, `appearance`, `file_dialog`, `notify`, `haptic`, `share`, `safe_area`, `permission`, `lifecycle`, and `back`.
+
+## Mobile extras
+
+`import ui.mobile` loads the optional mobile module. Each call throws a clear error when `ui.supports` is false for that feature.
+
+| Call | Role |
+| --- | --- |
+| `mobile.haptic(kind)` | Haptic. `kind` is `light`, `medium`, `heavy`, `success`, `warning`, or `error` |
+| `mobile.share(text)` | System share sheet |
+| `mobile.safe_area(edge)` / `safe_top` / `safe_bottom` / `safe_left` / `safe_right` | Safe-area inset in pixels |
+| `mobile.permission(name)` | `granted`, `denied`, or `unknown`. `name` is `notifications`, `camera`, or `photos` |
+| `mobile.request_permission(name)` | Shows the system prompt when the status is unknown. The prompt is asynchronous |
+| `mobile.on_lifecycle(handler)` | Calls `handler` with `background` or `foreground` |
+| `mobile.on_back(handler)` | Android back button. The handler returns true to consume the press |
+
+Unavailable calls throw `haptics are not available`, `share is not available`, `safe area is not available`, `permissions are not available`, `lifecycle events are not available`, or `back button is not available`.
 
 ## Clipboard, dialogs, notifications, and appearance
 
@@ -89,6 +105,8 @@ The wasm build uses the `web` backend. A visible `ui.open` creates a panel in th
 ## Mobile
 
 On iOS the window backend is `uikit`. On Android it is `android`. The `rg mobile new` host registers native callbacks, and a visible window is drawn with `UILabel`, `UIButton`, `UITextField`, `UISwitch`, and `UISlider`, or the matching Android views. `ui.supports("visible")` is true after that host is registered. `view.run` mounts the tree and returns so the host can deliver taps through `rosegold_ui_tick`. A process that never registers the host keeps `ui.backend()` as `none`, and a visible `ui.open` throws `std.ui mobile backend is not available`.
+
+After the host registers `rosegold_ui_set_mobile`, `ui.supports` reports `haptic`, `share`, `safe_area`, `permission`, and `lifecycle`. Android also reports `back`. iOS uses `UIImpactFeedbackGenerator`, `UIActivityViewController`, safe-area insets, and the notification, camera, and photo permission prompts. Android uses a vibration, `ACTION_SEND`, window insets, runtime permissions, a notification channel, and the back button. `ui.notify` posts a system notification on Android when notification permission is granted.
 
 ## Internals
 

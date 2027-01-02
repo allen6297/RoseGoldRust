@@ -2525,9 +2525,19 @@ impl<'a> TypeChecker<'a> {
                 self.check_arity(label, 2, n, line, col);
                 self.require_try(true, name, line, col);
             }
-            "open_file" | "on_appearance" => {
+            "open_file" | "on_appearance" | "mobile_haptic" | "mobile_share" | "mobile_safe"
+            | "mobile_permission" | "mobile_request_permission" | "mobile_on_lifecycle"
+            | "mobile_on_back" => {
                 self.check_arity(label, 1, n, line, col);
-                if name == "open_file" {
+                if name == "open_file"
+                    || name == "mobile_haptic"
+                    || name == "mobile_share"
+                    || name == "mobile_safe"
+                    || name == "mobile_permission"
+                    || name == "mobile_request_permission"
+                    || name == "mobile_on_lifecycle"
+                    || name == "mobile_on_back"
+                {
                     self.require_try(true, name, line, col);
                 }
             }
@@ -5182,12 +5192,15 @@ fn host_return(module: &str, name: &str) -> String {
         "__ui" => match name {
             "open" => "Int".into(),
             "title" | "backend" | "platform" | "key_text" | "clipboard_get" | "appearance"
-            | "open_file" | "save_file" => "String".into(),
+            | "open_file" | "save_file" | "mobile_permission" | "mobile_request_permission" => {
+                "String".into()
+            }
             "alive" | "mapped" | "poll" | "mouse_down" | "take_click" | "take_right_click"
             | "take_key" | "take_scroll" | "supports" => "Bool".into(),
             "next_frame" => "Future[Bool]".into(),
             "width" | "height" | "count" | "mouse_x" | "mouse_y" | "key_code" | "scroll_dx"
-            | "scroll_dy" | "text_width" | "font_height" | "image_width" | "image_height" => {
+            | "scroll_dy" | "text_width" | "font_height" | "image_width" | "image_height"
+            | "mobile_safe" => {
                 "Int".into()
             }
             _ => "Void".into(),

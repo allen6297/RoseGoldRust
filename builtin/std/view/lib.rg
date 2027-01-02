@@ -4,6 +4,7 @@
 /// Throws: none
 /// Platform: same hosts as `std.ui`.
 import ui;
+import ui.mobile;
 from ui import Label;
 from ui import Button;
 from ui import VStack;
@@ -105,6 +106,37 @@ class Node {
 
     fn padding(self, n: Int): Node {
         pad = n;
+        return self;
+    }
+
+    /// Add the host safe-area inset as padding. No-op when safe area is unavailable.
+    fn safe_area(self): Node {
+        if (!ui.supports("safe_area")) {
+            return self;
+        }
+        var top = 0;
+        var bottom = 0;
+        var left = 0;
+        var right = 0;
+        do {
+            top = try mobile.safe_top();
+            bottom = try mobile.safe_bottom();
+            left = try mobile.safe_left();
+            right = try mobile.safe_right();
+        } catch err {
+            return self;
+        }
+        var extra = top;
+        if (bottom > extra) {
+            extra = bottom;
+        }
+        if (left > extra) {
+            extra = left;
+        }
+        if (right > extra) {
+            extra = right;
+        }
+        pad = pad + extra;
         return self;
     }
 
@@ -810,6 +842,17 @@ fn clipboard_get(): String {
 /// Set clipboard text.
 fn clipboard_set(text: String) {
     ui.clipboard_set(text);
+}
+
+/// Handle the Android back button. The handler returns true to consume the press.
+/// Throws `back button is not available` when the host has no back button.
+fn on_back(handler: fn(): Bool) throws {
+    try mobile.on_back(handler);
+}
+
+/// Pad `node` by the host safe-area inset.
+fn safe_area(node: Node): Node {
+    return node.safe_area();
 }
 
 /// Mount `root` in a hidden window. Used by tests and headless examples.

@@ -337,8 +337,9 @@ pub fn crate_dir(name: &str, from_file: &str) -> Option<PathBuf> {
     let head = stdlib_head(child);
     // `ui` ships with this compiler. Prefer the bundled copy over a sibling tree.
     if head == "ui" {
-        if let Some(dir) = bundled_ui_dir() {
-            return Some(dir);
+        let dir = bundled_ui_dir().or_else(|| catalog_arc(from_file).modules.get("ui").cloned());
+        if let Some(dir) = dir {
+            return nested_module_dir(&dir, child, "ui");
         }
     }
     if head == "TerraLite" || child.starts_with("TerraLite.") {
@@ -346,7 +347,29 @@ pub fn crate_dir(name: &str, from_file: &str) -> Option<PathBuf> {
     }
     let cat = catalog_arc(from_file);
     if let Some(path) = cat.modules.get(head) {
+        if crate::vfs::is_dir(path) {
+            return nested_module_dir(path, child, head);
+        }
         return Some(path.clone());
+    }
+    None
+}
+
+fn nested_module_dir(dir: &Path, child: &str, head: &str) -> Option<PathBuf> {
+    let prefix = format!("{head}.");
+    let Some(rest) = child.strip_prefix(&prefix) else {
+        return Some(dir.to_path_buf());
+    };
+    if rest.is_empty() {
+        return Some(dir.to_path_buf());
+    }
+    let nested = stdlib_child_dir(dir, rest);
+    if crate::vfs::is_file(nested.join("lib.rg")) || crate::vfs::is_dir(&nested) {
+        return Some(nested);
+    }
+    let file = nested.with_extension("rg");
+    if crate::vfs::is_file(&file) {
+        return Some(file);
     }
     None
 }
@@ -1191,6 +1214,30 @@ mod tests {
         assert!(helpers.join("lib.rg").is_file());
         assert!(crate_name_of_file("/__rg_no_stdlib__/mods/probe.rg").is_empty());
         assert!(root.join("lib.rg").is_file());
+    }
+
+    #[test]
+    fn ui_mobile_resolves_under_vfs() {
+        crate::vfs::mount(
+            "/app",
+            vec![
+                (
+                    "/builtin/std/ui/lib.rg".into(),
+                    "fn backend(): String { return \"web\"; }\n".into(),
+                ),
+                (
+                    "/builtin/std/ui/mobile/lib.rg".into(),
+                    "fn haptic(kind: String) {}\n".into(),
+                ),
+            ],
+        );
+        let ui = crate_dir("ui", "/app/main.rg").expect("ui");
+        let mobile = crate_dir("ui.mobile", "/app/main.rg").expect("ui.mobile");
+        let std_mobile = crate_dir("std.ui.mobile", "/app/main.rg").expect("std.ui.mobile");
+        crate::vfs::unmount();
+        assert!(ui.ends_with("ui"), "{}", ui.display());
+        assert!(mobile.ends_with("mobile"), "{}", mobile.display());
+        assert_eq!(mobile, std_mobile);
     }
 
     #[test]

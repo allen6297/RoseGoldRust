@@ -2227,6 +2227,31 @@ static void rg_ui_call(RGValue *dest, const char *name, RGValue *args, int32_t a
         rg_set_void(dest);
         return;
     }
+    if (strcmp(name, "mobile_haptic") == 0 || strcmp(name, "mobile_share") == 0
+            || strcmp(name, "mobile_safe") == 0 || strcmp(name, "mobile_permission") == 0
+            || strcmp(name, "mobile_request_permission") == 0
+            || strcmp(name, "mobile_on_lifecycle") == 0 || strcmp(name, "mobile_on_back") == 0) {
+        RGValue err;
+        const char *message = "mobile extras are not available";
+        memset(&err, 0, sizeof(err));
+        if (strcmp(name, "mobile_haptic") == 0) {
+            message = "haptics are not available";
+        } else if (strcmp(name, "mobile_share") == 0) {
+            message = "share is not available";
+        } else if (strcmp(name, "mobile_safe") == 0) {
+            message = "safe area is not available";
+        } else if (strcmp(name, "mobile_permission") == 0
+                || strcmp(name, "mobile_request_permission") == 0) {
+            message = "permissions are not available";
+        } else if (strcmp(name, "mobile_on_lifecycle") == 0) {
+            message = "lifecycle events are not available";
+        } else if (strcmp(name, "mobile_on_back") == 0) {
+            message = "back button is not available";
+        }
+        rg_set_string(&err, message);
+        rg_throw(&err);
+        return;
+    }
     if (strcmp(name, "clipboard_set") == 0) {
         const char *s = rg_ui_str(args, 0, argc);
         g_clip = rg_strdup(s);

@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const MAIN_RG: &str = "\
+import ui;
+import ui.mobile;
 import view;
 from view import Node;
 from view import Text;
@@ -23,12 +25,26 @@ struct CounterView {
             view.button(\"Add\") fn () {
                 count = count + 1;
             };
-        }.padding(16);
+        }.padding(16).safe_area();
     }
 }
 
 fn main(): Int {
     print(\"hello from RoseGold\");
+    if (ui.supports(\"safe_area\")) {
+        print(f\"safe {try mobile.safe_top()}\");
+    }
+    if (ui.supports(\"lifecycle\")) {
+        try mobile.on_lifecycle(fn (state: String) {
+            print(state);
+        });
+    }
+    if (ui.supports(\"back\")) {
+        try view.on_back(fn (): Bool {
+            return false;
+        });
+    }
+    print(\"mobile ready\");
     try view.run(\"Counter\", CounterView {});
     return 0;
 }
@@ -579,6 +595,8 @@ const IOS_INFO: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSRequiresIPhoneOS</key><true/>
   <key>UILaunchScreen</key><dict/>
+  <key>NSCameraUsageDescription</key><string>RoseGold uses the camera when an app asks for camera permission.</string>
+  <key>NSPhotoLibraryUsageDescription</key><string>RoseGold uses the photo library when an app asks for photo permission.</string>
   <key>UISupportedInterfaceOrientations</key>
   <array>
     <string>UIInterfaceOrientationPortrait</string>
@@ -623,6 +641,8 @@ struct RoseGoldCanvas: UIViewRepresentable {
 const IOS_HOST: &str = r#"import Foundation
 import UIKit
 import UserNotifications
+import Photos
+import AVFoundation
 
 final class RoseGoldHostView: UIView {
     private var windowId: Int64 = 0
@@ -765,7 +785,110 @@ final class RoseGoldHostView: UIView {
 
 enum RoseGoldHost {
     static var clip = ""
+    static var permissionText = "unknown"
     static weak var canvas: RoseGoldHostView?
+    static var watchingLifecycle = false
+
+    static func watchLifecycle() {
+        if watchingLifecycle {
+            return
+        }
+        watchingLifecycle = true
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            "background".withCString { rosegold_ui_lifecycle($0) }
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
+            "foreground".withCString { rosegold_ui_lifecycle($0) }
+        }
+    }
+
+    static func haptic(_ kind: String) {
+        switch kind {
+        case "success":
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        case "warning":
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        case "error":
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+        case "heavy":
+            UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+        case "light":
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        default:
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        }
+    }
+
+    static func share(_ text: String) {
+        guard let canvas = canvas, let root = canvas.window?.rootViewController else {
+            return
+        }
+        let sheet = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+        root.present(sheet, animated: true)
+    }
+
+    static func safeArea(_ edge: String) -> Int32 {
+        let insets = canvas?.safeAreaInsets ?? .zero
+        let value: CGFloat
+        switch edge {
+        case "bottom":
+            value = insets.bottom
+        case "left":
+            value = insets.left
+        case "right":
+            value = insets.right
+        default:
+            value = insets.top
+        }
+        return Int32(value.rounded())
+    }
+
+    static func permission(_ name: String, request: Bool) -> UnsafePointer<CChar>? {
+        permissionText = permissionStatus(name)
+        if request && permissionText == "unknown" {
+            requestPermission(name)
+            permissionText = permissionStatus(name)
+        }
+        return (permissionText as NSString).utf8String
+    }
+
+    static func permissionStatus(_ name: String) -> String {
+        switch name {
+        case "camera":
+            switch AVCaptureDevice.authorizationStatus(for: .video) {
+            case .authorized:
+                return "granted"
+            case .denied, .restricted:
+                return "denied"
+            default:
+                return "unknown"
+            }
+        case "photos":
+            switch PHPhotoLibrary.authorizationStatus() {
+            case .authorized, .limited:
+                return "granted"
+            case .denied, .restricted:
+                return "denied"
+            default:
+                return "unknown"
+            }
+        default:
+            return permissionText == "granted" || permissionText == "denied" ? permissionText : "unknown"
+        }
+    }
+
+    static func requestPermission(_ name: String) {
+        switch name {
+        case "camera":
+            AVCaptureDevice.requestAccess(for: .video) { _ in }
+        case "photos":
+            PHPhotoLibrary.requestAuthorization { _ in }
+        default:
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
+                permissionText = granted ? "granted" : "denied"
+            }
+        }
+    }
 
     static func install() {
         rosegold_ui_set_platform({ _ in
@@ -782,6 +905,18 @@ enum RoseGoldHost {
         }, { _ in
             RoseGoldHost.canvas?.traitCollection.userInterfaceStyle == .dark ? 1 : 0
         }, nil)
+        rosegold_ui_set_mobile({ kind, _ in
+            RoseGoldHost.haptic(kind.map { String(cString: $0) } ?? "medium")
+        }, { text, _ in
+            RoseGoldHost.share(text.map { String(cString: $0) } ?? "")
+        }, { edge, _ in
+            RoseGoldHost.safeArea(edge.map { String(cString: $0) } ?? "")
+        }, { name, _ in
+            RoseGoldHost.permission(name.map { String(cString: $0) } ?? "", request: false)
+        }, { name, _ in
+            RoseGoldHost.permission(name.map { String(cString: $0) } ?? "", request: true)
+        }, nil)
+        RoseGoldHost.watchLifecycle()
         rosegold_ui_set_host({ id, _, _, _, _ in
             RoseGoldHost.canvas?.openWindow(id: id)
         }, { _, _ in
@@ -904,8 +1039,8 @@ const IOS_PBXPROJ: &str = r#"// !$*UTF8*$!
 		A10000000000000000000050 /* Project object */ = {isa = PBXProject; attributes = { LastUpgradeCheck = 1500; }; buildConfigurationList = A10000000000000000000021; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = A10000000000000000000041; productRefGroup = A10000000000000000000042; projectDirPath = ""; projectRoot = ""; targets = (A10000000000000000000001); };
 		A10000000000000000000022 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = { ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; IPHONEOS_DEPLOYMENT_TARGET = 15.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; }; name = Debug; };
 		A10000000000000000000023 /* Release */ = {isa = XCBuildConfiguration; buildSettings = { ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; IPHONEOS_DEPLOYMENT_TARGET = 15.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; }; name = Release; };
-		A10000000000000000000024 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = { CODE_SIGNING_ALLOWED = NO; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = {{NAME}}/Info.plist; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; LIBRARY_SEARCH_PATHS = "$(PROJECT_DIR)/libs"; OTHER_LDFLAGS = ("$(inherited)", "-lc++", "-liconv", "-framework", "Foundation"); "OTHER_LDFLAGS[sdk=iphonesimulator*]" = ("$(inherited)", "-lrosegold-sim", "-lc++", "-liconv", "-framework", "Foundation", "-framework", "UIKit", "-framework", "UserNotifications"); "OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-lrosegold-device", "-lc++", "-liconv", "-framework", "Foundation", "-framework", "UIKit", "-framework", "UserNotifications"); PRODUCT_BUNDLE_IDENTIFIER = com.rosegold.{{NAME_LOWER}}; PRODUCT_NAME = "{{NAME}}"; SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; SWIFT_OBJC_BRIDGING_HEADER = "{{NAME}}/{{NAME}}-Bridging-Header.h"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/libs"; }; name = Debug; };
-		A10000000000000000000025 /* Release */ = {isa = XCBuildConfiguration; buildSettings = { CODE_SIGNING_ALLOWED = NO; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = {{NAME}}/Info.plist; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; LIBRARY_SEARCH_PATHS = "$(PROJECT_DIR)/libs"; OTHER_LDFLAGS = ("$(inherited)", "-lc++", "-liconv", "-framework", "Foundation"); "OTHER_LDFLAGS[sdk=iphonesimulator*]" = ("$(inherited)", "-lrosegold-sim", "-lc++", "-liconv", "-framework", "Foundation", "-framework", "UIKit", "-framework", "UserNotifications"); "OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-lrosegold-device", "-lc++", "-liconv", "-framework", "Foundation", "-framework", "UIKit", "-framework", "UserNotifications"); PRODUCT_BUNDLE_IDENTIFIER = com.rosegold.{{NAME_LOWER}}; PRODUCT_NAME = "{{NAME}}"; SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; SWIFT_OBJC_BRIDGING_HEADER = "{{NAME}}/{{NAME}}-Bridging-Header.h"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/libs"; }; name = Release; };
+		A10000000000000000000024 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = { CODE_SIGNING_ALLOWED = NO; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = {{NAME}}/Info.plist; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; LIBRARY_SEARCH_PATHS = "$(PROJECT_DIR)/libs"; OTHER_LDFLAGS = ("$(inherited)", "-lc++", "-liconv", "-framework", "Foundation"); "OTHER_LDFLAGS[sdk=iphonesimulator*]" = ("$(inherited)", "-lrosegold-sim", "-lc++", "-liconv", "-framework", "Foundation", "-framework", "UIKit", "-framework", "UserNotifications", "-framework", "Photos", "-framework", "AVFoundation"); "OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-lrosegold-device", "-lc++", "-liconv", "-framework", "Foundation", "-framework", "UIKit", "-framework", "UserNotifications", "-framework", "Photos", "-framework", "AVFoundation"); PRODUCT_BUNDLE_IDENTIFIER = com.rosegold.{{NAME_LOWER}}; PRODUCT_NAME = "{{NAME}}"; SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; SWIFT_OBJC_BRIDGING_HEADER = "{{NAME}}/{{NAME}}-Bridging-Header.h"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/libs"; }; name = Debug; };
+		A10000000000000000000025 /* Release */ = {isa = XCBuildConfiguration; buildSettings = { CODE_SIGNING_ALLOWED = NO; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = {{NAME}}/Info.plist; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; LIBRARY_SEARCH_PATHS = "$(PROJECT_DIR)/libs"; OTHER_LDFLAGS = ("$(inherited)", "-lc++", "-liconv", "-framework", "Foundation"); "OTHER_LDFLAGS[sdk=iphonesimulator*]" = ("$(inherited)", "-lrosegold-sim", "-lc++", "-liconv", "-framework", "Foundation", "-framework", "UIKit", "-framework", "UserNotifications", "-framework", "Photos", "-framework", "AVFoundation"); "OTHER_LDFLAGS[sdk=iphoneos*]" = ("$(inherited)", "-lrosegold-device", "-lc++", "-liconv", "-framework", "Foundation", "-framework", "UIKit", "-framework", "UserNotifications", "-framework", "Photos", "-framework", "AVFoundation"); PRODUCT_BUNDLE_IDENTIFIER = com.rosegold.{{NAME_LOWER}}; PRODUCT_NAME = "{{NAME}}"; SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SUPPORTS_MACCATALYST = NO; SWIFT_OBJC_BRIDGING_HEADER = "{{NAME}}/{{NAME}}-Bridging-Header.h"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/libs"; }; name = Release; };
 		A10000000000000000000020 /* {{NAME}} */ = {isa = XCConfigurationList; buildConfigurations = (A10000000000000000000024, A10000000000000000000025); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 		A10000000000000000000021 /* Project */ = {isa = XCConfigurationList; buildConfigurations = (A10000000000000000000022, A10000000000000000000023); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 	};
@@ -992,6 +1127,11 @@ dependencies {
 
 const ANDROID_MANIFEST: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.CAMERA" />
+  <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+  <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+  <uses-permission android:name="android.permission.VIBRATE" />
   <application
       android:label="{{NAME}}"
       android:theme="@android:style/Theme.Material.Light.NoActionBar">
@@ -1092,7 +1232,108 @@ class MainActivity : Activity() {
     }
 
     fun platformNotify(title: String, body: String) {
-        android.widget.Toast.makeText(this, title + ": " + body, android.widget.Toast.LENGTH_SHORT).show()
+        val manager = getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            val channel = android.app.NotificationChannel("rosegold", "RoseGold", android.app.NotificationManager.IMPORTANCE_DEFAULT)
+            manager.createNotificationChannel(channel)
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 41)
+            android.widget.Toast.makeText(this, title + ": " + body, android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val builder = if (android.os.Build.VERSION.SDK_INT >= 26) {
+            android.app.Notification.Builder(this, "rosegold")
+        } else {
+            android.app.Notification.Builder(this)
+        }
+        builder.setContentTitle(title).setContentText(body).setSmallIcon(android.R.drawable.ic_dialog_info)
+        manager.notify(1, builder.build())
+    }
+
+    fun platformHaptic(kind: String) {
+        val vibrator = if (android.os.Build.VERSION.SDK_INT >= 31) {
+            val manager = getSystemService(VIBRATOR_MANAGER_SERVICE) as android.os.VibratorManager
+            manager.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            getSystemService(VIBRATOR_SERVICE) as android.os.Vibrator
+        }
+        val ms = when (kind) {
+            "light" -> 20L
+            "heavy" -> 60L
+            else -> 40L
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            vibrator.vibrate(android.os.VibrationEffect.createOneShot(ms, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+        } else {
+            @Suppress("DEPRECATION")
+            vibrator.vibrate(ms)
+        }
+    }
+
+    fun platformShare(text: String) {
+        val intent = android.content.Intent(android.content.Intent.ACTION_SEND)
+        intent.type = "text/plain"
+        intent.putExtra(android.content.Intent.EXTRA_TEXT, text)
+        startActivity(android.content.Intent.createChooser(intent, "Share"))
+    }
+
+    fun platformSafe(edge: String): Int {
+        val insets = root.rootWindowInsets ?: return 0
+        return when (edge) {
+            "bottom" -> insets.systemWindowInsetBottom
+            "left" -> insets.systemWindowInsetLeft
+            "right" -> insets.systemWindowInsetRight
+            else -> insets.systemWindowInsetTop
+        }
+    }
+
+    fun platformPermission(name: String): String {
+        return permissionStatus(name)
+    }
+
+    fun platformRequestPermission(name: String): String {
+        val status = permissionStatus(name)
+        if (status == "unknown") {
+            val permission = permissionName(name)
+            if (permission != null) {
+                requestPermissions(arrayOf(permission), 42)
+            }
+        }
+        return permissionStatus(name)
+    }
+
+    private fun permissionName(name: String): String? {
+        return when (name) {
+            "camera" -> android.Manifest.permission.CAMERA
+            "photos" -> if (android.os.Build.VERSION.SDK_INT >= 33) android.Manifest.permission.READ_MEDIA_IMAGES else android.Manifest.permission.READ_EXTERNAL_STORAGE
+            "notifications" -> if (android.os.Build.VERSION.SDK_INT >= 33) android.Manifest.permission.POST_NOTIFICATIONS else null
+            else -> null
+        }
+    }
+
+    private fun permissionStatus(name: String): String {
+        val permission = permissionName(name) ?: return "granted"
+        return if (checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED) "granted" else "unknown"
+    }
+
+    override fun onPause() {
+        super.onPause()
+        nativeLifecycle("background")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        nativeLifecycle("foreground")
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (nativeBack() != 0) {
+            return
+        }
+        super.onBackPressed()
     }
 
     fun platformDark(): Boolean {
@@ -1222,6 +1463,8 @@ class MainActivity : Activity() {
     private external fun nativeAlive(): Int
     private external fun nativeOutput(): String
     private external fun nativeEvent(kind: Int, id: Long, a: Int, b: Int)
+    private external fun nativeLifecycle(state: String)
+    private external fun nativeBack(): Int
 
     companion object {
         @JvmStatic
@@ -1357,6 +1600,118 @@ static void ui_notify(const char *title, const char *body, void *user) {
     (*env)->CallVoidMethod(env, g_activity, method, title_s, body_s);
     (*env)->DeleteLocalRef(env, title_s);
     (*env)->DeleteLocalRef(env, body_s);
+}
+
+static void ui_haptic(const char *kind, void *user) {
+    JNIEnv *env = jni_env();
+    jclass cls;
+    jmethodID method;
+    jstring text;
+    (void) user;
+    if (env == NULL || g_activity == NULL) {
+        return;
+    }
+    cls = (*env)->GetObjectClass(env, g_activity);
+    method = (*env)->GetMethodID(env, cls, "platformHaptic", "(Ljava/lang/String;)V");
+    if (method == NULL) {
+        (*env)->ExceptionClear(env);
+        return;
+    }
+    text = (*env)->NewStringUTF(env, kind == NULL ? "" : kind);
+    (*env)->CallVoidMethod(env, g_activity, method, text);
+    (*env)->DeleteLocalRef(env, text);
+}
+
+static void ui_share(const char *text, void *user) {
+    JNIEnv *env = jni_env();
+    jclass cls;
+    jmethodID method;
+    jstring value;
+    (void) user;
+    if (env == NULL || g_activity == NULL) {
+        return;
+    }
+    cls = (*env)->GetObjectClass(env, g_activity);
+    method = (*env)->GetMethodID(env, cls, "platformShare", "(Ljava/lang/String;)V");
+    if (method == NULL) {
+        (*env)->ExceptionClear(env);
+        return;
+    }
+    value = (*env)->NewStringUTF(env, text == NULL ? "" : text);
+    (*env)->CallVoidMethod(env, g_activity, method, value);
+    (*env)->DeleteLocalRef(env, value);
+}
+
+static int32_t ui_safe(const char *edge, void *user) {
+    JNIEnv *env = jni_env();
+    jclass cls;
+    jmethodID method;
+    jstring value;
+    jint inset;
+    (void) user;
+    if (env == NULL || g_activity == NULL) {
+        return 0;
+    }
+    cls = (*env)->GetObjectClass(env, g_activity);
+    method = (*env)->GetMethodID(env, cls, "platformSafe", "(Ljava/lang/String;)I");
+    if (method == NULL) {
+        (*env)->ExceptionClear(env);
+        return 0;
+    }
+    value = (*env)->NewStringUTF(env, edge == NULL ? "" : edge);
+    inset = (*env)->CallIntMethod(env, g_activity, method, value);
+    (*env)->DeleteLocalRef(env, value);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        return 0;
+    }
+    return inset;
+}
+
+static char g_perm[32];
+
+static const char *ui_permission_call(const char *method_name, const char *name) {
+    JNIEnv *env = jni_env();
+    jclass cls;
+    jmethodID method;
+    jstring arg;
+    jstring text;
+    const char *chars;
+    strncpy(g_perm, "unknown", sizeof(g_perm) - 1);
+    g_perm[sizeof(g_perm) - 1] = '\0';
+    if (env == NULL || g_activity == NULL) {
+        return g_perm;
+    }
+    cls = (*env)->GetObjectClass(env, g_activity);
+    method = (*env)->GetMethodID(env, cls, method_name, "(Ljava/lang/String;)Ljava/lang/String;");
+    if (method == NULL) {
+        (*env)->ExceptionClear(env);
+        return g_perm;
+    }
+    arg = (*env)->NewStringUTF(env, name == NULL ? "" : name);
+    text = (jstring) (*env)->CallObjectMethod(env, g_activity, method, arg);
+    (*env)->DeleteLocalRef(env, arg);
+    if (text == NULL) {
+        return g_perm;
+    }
+    chars = (*env)->GetStringUTFChars(env, text, NULL);
+    if (chars != NULL) {
+        strncpy(g_perm, chars, sizeof(g_perm) - 1);
+        g_perm[sizeof(g_perm) - 1] = '\0';
+        (*env)->ReleaseStringUTFChars(env, text, chars);
+    }
+    (*env)->DeleteLocalRef(env, text);
+    return g_perm;
+}
+
+static const char *ui_permission(const char *name, void *user) {
+    (void) user;
+    return ui_permission_call("platformPermission", name);
+}
+
+static const char *ui_request_permission(const char *name, void *user) {
+    (void) user;
+    return ui_permission_call("platformRequestPermission", name);
 }
 
 static int32_t ui_appearance(void *user) {
@@ -1497,6 +1852,26 @@ Java_{{JNI}}_MainActivity_nativeSetHost(JNIEnv *env, jobject thiz) {
     g_activity = (*env)->NewGlobalRef(env, thiz);
     rosegold_ui_set_host(ui_open, ui_close, ui_begin, ui_widget, ui_end, NULL);
     rosegold_ui_set_platform(ui_clip_get, ui_clip_set, ui_notify, ui_appearance, NULL);
+    rosegold_ui_set_mobile(ui_haptic, ui_share, ui_safe, ui_permission, ui_request_permission, NULL);
+}
+
+JNIEXPORT void JNICALL
+Java_{{JNI}}_MainActivity_nativeLifecycle(JNIEnv *env, jobject thiz, jstring state) {
+    const char *text;
+    (void) thiz;
+    if (state == NULL) {
+        return;
+    }
+    text = (*env)->GetStringUTFChars(env, state, NULL);
+    rosegold_ui_lifecycle(text);
+    (*env)->ReleaseStringUTFChars(env, state, text);
+}
+
+JNIEXPORT jint JNICALL
+Java_{{JNI}}_MainActivity_nativeBack(JNIEnv *env, jobject thiz) {
+    (void) env;
+    (void) thiz;
+    return rosegold_ui_back();
 }
 
 JNIEXPORT jint JNICALL
