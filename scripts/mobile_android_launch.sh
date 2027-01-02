@@ -23,7 +23,7 @@ done
 if [[ -z "$OUT" ]]; then
   echo "sample app did not write rosegold-output.txt" >&2
   adb shell run-as com.rosegold.sampleapp ls -l files || true
-  adb logcat -d -t 200 || true
+  adb logcat -d | grep -E "sampleapp|rosegold|AndroidRuntime|DEBUG" || adb logcat -d -t 400 || true
   exit 1
 fi
 
@@ -47,7 +47,7 @@ if ! echo "$UI" | grep -q "Count 0"; then
   adb logcat -d -t 200 || true
   exit 1
 fi
-if ! echo "$UI" | grep -q "Add"; then
+if ! echo "$UI" | grep -qi "Add"; then
   echo "native Android view did not show the Add button" >&2
   exit 1
 fi

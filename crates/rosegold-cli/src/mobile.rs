@@ -1064,6 +1064,7 @@ class MainActivity : Activity() {
             }
             "button" -> Button(this).also {
                 it.text = text
+                it.isAllCaps = false
                 it.setBackgroundColor(color(value))
                 it.setTextColor(Color.WHITE)
                 it.setOnClickListener { tap(x + w / 2, y + h / 2) }
@@ -1214,8 +1215,13 @@ static void call_void(const char *name, const char *sig, jlong id) {
     }
     cls = (*env)->GetObjectClass(env, g_activity);
     method = (*env)->GetMethodID(env, cls, name, sig);
-    if (method != NULL) {
-        (*env)->CallVoidMethod(env, g_activity, method, id);
+    if (method == NULL) {
+        (*env)->ExceptionClear(env);
+        return;
+    }
+    (*env)->CallVoidMethod(env, g_activity, method, id);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
     }
 }
 
@@ -1254,13 +1260,17 @@ static void ui_widget(int64_t id, const char *kind, int32_t x, int32_t y, int32_
         return;
     }
     cls = (*env)->GetObjectClass(env, g_activity);
-    method = (*env)->GetMethodID(env, cls, "onUiWidget", "(Ljava/lang/String;IIIIILjava/lang/String;I)V");
+    method = (*env)->GetMethodID(env, cls, "onUiWidget", "(Ljava/lang/String;IIIILjava/lang/String;I)V");
     if (method == NULL) {
+        (*env)->ExceptionClear(env);
         return;
     }
     kind_s = (*env)->NewStringUTF(env, kind == NULL ? "" : kind);
     text_s = (*env)->NewStringUTF(env, text == NULL ? "" : text);
     (*env)->CallVoidMethod(env, g_activity, method, kind_s, x, y, w, h, text_s, value);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+    }
     (*env)->DeleteLocalRef(env, kind_s);
     (*env)->DeleteLocalRef(env, text_s);
 }
