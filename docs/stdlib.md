@@ -703,6 +703,9 @@ fn main(): Int {
 | `use(name)` / `use_backend(name)` | Select a backend before opening windows |
 | `backends()` | Backend names this host can select |
 | `clipboard_get` / `clipboard_set` | Clipboard. Ctrl+letter keys are delivered as key codes `65`..`90` with text `ctrl` or `ctrl+shift` |
+| `open_file` / `save_file` | File dialog. Returns the chosen host path, or `""` if cancelled. The sandbox still applies when the program reads or writes that path |
+| `notify` | System notification |
+| `appearance` / `dark` / `on_appearance` | Light or dark appearance, and a change handler delivered from `Window.poll` |
 | `font_height()` / `text_width(s)` | Text metrics |
 | `cursor_arrow` / `cursor_hand` / `cursor_ibeam` | Pointer shape |
 | `hit_test` / `pointer_over` | Hit testing with 2px slop |

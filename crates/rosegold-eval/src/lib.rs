@@ -10,6 +10,7 @@ mod http;
 pub(crate) mod interp;
 mod json;
 pub mod mobile_ui;
+pub(crate) mod platform_api;
 mod os;
 mod process;
 mod repl;

@@ -5,6 +5,8 @@ const uiHost = {
   events: [],
   current: null,
   pending: {},
+  clipboard: "",
+  clipboardBytes: null,
 };
 
 function uiRoot() {
@@ -338,6 +340,44 @@ export function uiImports() {
       win.layer.appendChild(el);
     },
     rg_ui_web_dom_end: () => {},
+    rg_ui_web_appearance_dark: () => {
+      if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+        return 0;
+      }
+      return window.matchMedia("(prefers-color-scheme: dark)").matches ? 1 : 0;
+    },
+    rg_ui_web_notify_supported: () => (typeof Notification === "undefined" ? 0 : 1),
+    rg_ui_web_notify: (titlePtr, titleLen, bodyPtr, bodyLen) => {
+      if (typeof Notification === "undefined") {
+        return 0;
+      }
+      const title = readUiUtf8(titlePtr, titleLen);
+      const body = readUiUtf8(bodyPtr, bodyLen);
+      try {
+        new Notification(title, { body });
+        return 1;
+      } catch (err) {
+        return 0;
+      }
+    },
+    rg_ui_web_clipboard_set: (ptr, len) => {
+      const text = readUiUtf8(ptr, len);
+      uiHost.clipboard = text;
+      if (typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).catch(() => {});
+      }
+      return 1;
+    },
+    rg_ui_web_clipboard_len: () => {
+      uiHost.clipboardBytes = new TextEncoder().encode(uiHost.clipboard || "");
+      return uiHost.clipboardBytes.length;
+    },
+    rg_ui_web_clipboard_copy: (ptr) => {
+      if (!uiHost.memory || !uiHost.clipboardBytes) {
+        return;
+      }
+      new Uint8Array(uiHost.memory.buffer, ptr, uiHost.clipboardBytes.length).set(uiHost.clipboardBytes);
+    },
   };
 }
 
@@ -360,6 +400,12 @@ export function uiStubImports() {
     rg_ui_web_dom_begin: () => {},
     rg_ui_web_dom_widget: () => {},
     rg_ui_web_dom_end: () => {},
+    rg_ui_web_appearance_dark: () => 0,
+    rg_ui_web_notify_supported: () => 0,
+    rg_ui_web_notify: () => 0,
+    rg_ui_web_clipboard_set: () => 1,
+    rg_ui_web_clipboard_len: () => 0,
+    rg_ui_web_clipboard_copy: () => {},
   };
 }
 

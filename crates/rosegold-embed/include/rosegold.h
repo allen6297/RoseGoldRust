@@ -72,6 +72,19 @@ void rosegold_ui_event(int32_t kind, int64_t id, int32_t a, int32_t b, const cha
 int32_t rosegold_ui_tick(void);
 int32_t rosegold_ui_alive(void);
 
+typedef const char *(*rosegold_ui_clip_get_fn)(void *user);
+typedef void (*rosegold_ui_clip_set_fn)(const char *text, void *user);
+typedef void (*rosegold_ui_notify_fn)(const char *title, const char *body, void *user);
+/* Returns 1 when the host appearance is dark. */
+typedef int32_t (*rosegold_ui_appearance_fn)(void *user);
+
+void rosegold_ui_set_platform(
+    rosegold_ui_clip_get_fn clip_get,
+    rosegold_ui_clip_set_fn clip_set,
+    rosegold_ui_notify_fn notify,
+    rosegold_ui_appearance_fn appearance,
+    void *user);
+
 #ifdef __cplusplus
 }
 #endif

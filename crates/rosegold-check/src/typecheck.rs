@@ -2521,7 +2521,18 @@ impl<'a> TypeChecker<'a> {
             "set_title" | "clear" | "set_frame" | "feed_down" | "cursor" => {
                 self.check_arity(label, 2, n, line, col)
             }
-            "run" | "count" | "backend" | "platform" | "wait" | "font_height" | "clipboard_get" => {
+            "save_file" | "notify" => {
+                self.check_arity(label, 2, n, line, col);
+                self.require_try(true, name, line, col);
+            }
+            "open_file" | "on_appearance" => {
+                self.check_arity(label, 1, n, line, col);
+                if name == "open_file" {
+                    self.require_try(true, name, line, col);
+                }
+            }
+            "run" | "count" | "backend" | "platform" | "wait" | "font_height" | "clipboard_get"
+            | "appearance" | "poll_appearance" => {
                 self.check_arity(label, 0, n, line, col)
             }
             _ => self.fail(line, col, &format!("unknown function __ui.{name}")),
@@ -5170,7 +5181,8 @@ fn host_return(module: &str, name: &str) -> String {
         },
         "__ui" => match name {
             "open" => "Int".into(),
-            "title" | "backend" | "platform" | "key_text" | "clipboard_get" => "String".into(),
+            "title" | "backend" | "platform" | "key_text" | "clipboard_get" | "appearance"
+            | "open_file" | "save_file" => "String".into(),
             "alive" | "mapped" | "poll" | "mouse_down" | "take_click" | "take_right_click"
             | "take_key" | "take_scroll" | "supports" => "Bool".into(),
             "next_frame" => "Future[Bool]".into(),

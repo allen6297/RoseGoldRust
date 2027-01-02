@@ -787,6 +787,31 @@ fn run[T](title: String, root: T) throws {
     }
 }
 
+/// Current appearance from `std.ui`. `light` or `dark`.
+fn appearance(): String {
+    return ui.appearance();
+}
+
+/// True when the host appearance is dark.
+fn dark(): Bool {
+    return ui.dark();
+}
+
+/// Call `handler` when the appearance changes. The host window poll delivers the change.
+fn on_appearance(handler: fn(String): Void) {
+    ui.on_appearance(handler);
+}
+
+/// Clipboard text.
+fn clipboard_get(): String {
+    return ui.clipboard_get();
+}
+
+/// Set clipboard text.
+fn clipboard_set(text: String) {
+    ui.clipboard_set(text);
+}
+
 /// Mount `root` in a hidden window. Used by tests and headless examples.
 fn mount_hidden[T](title: String, root: T) throws: Window {
     var win = try ui.open_hidden(title, 360, 420);

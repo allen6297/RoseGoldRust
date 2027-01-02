@@ -10,6 +10,7 @@ mod font;
 mod native;
 #[path = "svg.rs"]
 mod svg;
+use crate::platform_api;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -70,6 +71,8 @@ pub(super) struct HostUi {
     next_id: i64,
     clipboard: String,
     in_frame: bool,
+    appearance_handlers: Vec<Value>,
+    appearance_last: String,
 }
 
 impl HostUi {
@@ -82,6 +85,8 @@ impl HostUi {
             next_id: 1,
             clipboard: String::new(),
             in_frame: false,
+            appearance_handlers: Vec::new(),
+            appearance_last: String::new(),
         }
     }
 
@@ -666,12 +671,71 @@ impl Interp {
             }
             "clipboard_get" => {
                 self.ui_arity(name, args, 0, line, col)?;
-                Ok(Value::String(self.ui.clipboard.clone()))
+                let text = platform_api::clipboard_get();
+                self.ui.clipboard = text.clone();
+                Ok(Value::String(text))
             }
             "clipboard_set" => {
                 self.ui_arity(name, args, 1, line, col)?;
-                self.ui.clipboard = self.ui_str(name, args, 0, line, col)?;
+                let text = self.ui_str(name, args, 0, line, col)?;
+                platform_api::clipboard_set(&text);
+                self.ui.clipboard = text;
                 Ok(Value::Void)
+            }
+            "appearance" => {
+                self.ui_arity(name, args, 0, line, col)?;
+                Ok(Value::String(platform_api::appearance()))
+            }
+            "open_file" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                let title = self.ui_str(name, args, 0, line, col)?;
+                if !native::supports("file_dialog") {
+                    return Err(self.ui_throw("file dialogs are not available", line, col));
+                }
+                match platform_api::open_file(&title) {
+                    Ok(path) => Ok(Value::String(path)),
+                    Err(message) => Err(self.ui_throw(&message, line, col)),
+                }
+            }
+            "save_file" => {
+                self.ui_arity(name, args, 2, line, col)?;
+                let title = self.ui_str(name, args, 0, line, col)?;
+                let suggested = self.ui_str(name, args, 1, line, col)?;
+                if !native::supports("file_dialog") {
+                    return Err(self.ui_throw("file dialogs are not available", line, col));
+                }
+                match platform_api::save_file(&title, &suggested) {
+                    Ok(path) => Ok(Value::String(path)),
+                    Err(message) => Err(self.ui_throw(&message, line, col)),
+                }
+            }
+            "on_appearance" => {
+                self.ui_arity(name, args, 1, line, col)?;
+                if !matches!(args[0], Value::FnRef { .. }) {
+                    return Err(self.runtime("__ui.on_appearance expects a function", line, col));
+                }
+                if self.ui.appearance_last.is_empty() {
+                    self.ui.appearance_last = platform_api::appearance();
+                }
+                self.ui.appearance_handlers.push(args[0].clone());
+                Ok(Value::Void)
+            }
+            "poll_appearance" => {
+                self.ui_arity(name, args, 0, line, col)?;
+                self.ui_poll_appearance();
+                Ok(Value::Void)
+            }
+            "notify" => {
+                self.ui_arity(name, args, 2, line, col)?;
+                let title = self.ui_str(name, args, 0, line, col)?;
+                let body = self.ui_str(name, args, 1, line, col)?;
+                if !native::supports("notify") {
+                    return Err(self.ui_throw("notifications are not available", line, col));
+                }
+                match platform_api::notify(&title, &body) {
+                    Ok(()) => Ok(Value::Void),
+                    Err(message) => Err(self.ui_throw(&message, line, col)),
+                }
             }
             "poll" => {
                 self.ui_arity(name, args, 1, line, col)?;
@@ -1069,6 +1133,23 @@ impl Interp {
             .collect();
         for id in due {
             self.ui_run_frame(id);
+        }
+        self.ui_poll_appearance();
+    }
+
+    fn ui_poll_appearance(&mut self) {
+        let next = platform_api::appearance();
+        if self.ui.appearance_last.is_empty() {
+            self.ui.appearance_last = next;
+            return;
+        }
+        if next == self.ui.appearance_last {
+            return;
+        }
+        self.ui.appearance_last = next.clone();
+        let handlers = self.ui.appearance_handlers.clone();
+        for handler in handlers {
+            let _ = self.call_fn_value(handler, vec![Value::String(next.clone())], 1, 1);
         }
     }
 

@@ -2276,6 +2276,7 @@ class Window {
         /// `Window` field `ok`.
         /// Platform: same as this crate.
         var ok = __ui.poll(id);
+        poll_appearance();
         width = __ui.width(id);
         height = __ui.height(id);
         tick();
@@ -3013,6 +3014,67 @@ fn clipboard_set(s: String) {
     __ui.clipboard_set(s);
 }
 
+/// Current appearance. `light` or `dark`.
+/// Returns: String
+/// Throws: none
+fn appearance(): String {
+    return __ui.appearance();
+}
+
+/// True when `appearance()` is `dark`.
+/// Returns: Bool
+/// Throws: none
+fn dark(): Bool {
+    return appearance() == "dark";
+}
+
+/// Call `handler` when the appearance changes. `Window.poll` checks for a change.
+/// Parameters:
+/// - `handler`: called with `light` or `dark`.
+/// Returns: nothing
+/// Throws: none
+fn on_appearance(handler: fn(String): Void) {
+    __ui.on_appearance(handler);
+}
+
+/// Deliver appearance changes to handlers registered with `on_appearance`.
+/// Returns: nothing
+/// Throws: none
+fn poll_appearance() {
+    __ui.poll_appearance();
+}
+
+/// Ask the user to pick a file. Returns the chosen host path, or `""` if cancelled.
+/// The path is not copied into the sandbox. `io.read_text` still rejects a path outside the sandbox.
+/// Parameters:
+/// - `title`: dialog title.
+/// Returns: String
+/// Throws: `file dialogs are not available`
+fn open_file(title: String) throws: String {
+    return try __ui.open_file(title);
+}
+
+/// Ask the user where to save a file. Returns the chosen host path, or `""` if cancelled.
+/// The path is not copied into the sandbox. `io.write_text` still rejects a path outside the sandbox.
+/// Parameters:
+/// - `title`: dialog title.
+/// - `suggested`: suggested file name.
+/// Returns: String
+/// Throws: `file dialogs are not available`
+fn save_file(title: String, suggested: String) throws: String {
+    return try __ui.save_file(title, suggested);
+}
+
+/// Post a system notification.
+/// Parameters:
+/// - `title`: title.
+/// - `body`: body.
+/// Returns: nothing
+/// Throws: `notifications are not available`
+fn notify(title: String, body: String) throws {
+    try __ui.notify(title, body);
+}
+
 /// Host event loop.
 /// Returns: nothing
 /// Throws: none
@@ -3038,7 +3100,7 @@ fn backend(): String {
 }
 
 /// True when the active backend can do `feature`.
-/// Features: `hidden`, `visible`, `windows`, `widgets`, `canvas`, `images`, `layout`, `clipboard`, `cursor`, `web`.
+/// Features: `hidden`, `visible`, `windows`, `widgets`, `canvas`, `images`, `layout`, `clipboard`, `cursor`, `web`, `appearance`, `file_dialog`, `notify`.
 /// Parameters:
 /// - `feature`: capability name.
 /// Returns: Bool

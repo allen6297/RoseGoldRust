@@ -31,14 +31,28 @@ fn main(): Int {
 
 | Call | Role |
 | --- | --- |
-| `ui.backend()` | Window backend: `win32`, `x11`, `cocoa`, `web`, `gpui`, or `none`. This is not `sys.backend()` |
+| `ui.backend()` | Window backend: `win32`, `x11`, `cocoa`, `web`, `gpui`, `uikit`, `android`, or `none`. This is not `sys.backend()` |
 | `ui.platform()` | `windows`, `linux`, `macos`, `ios`, `android`, or `web`. Same OS as `os.platform()`, except the browser reports `web` while `os.platform()` reports `wasm` |
 | `ui.kind()` | `desktop`, `mobile`, or `web` |
 | `ui.supports(feature)` | Capability query for the active window backend |
 | `ui.use(name)` | Select a backend. Throws when the name is unknown, the backend is not on this host, or a window is still open |
 | `ui.backends()` | Names this host can select |
 
-`ui.supports` accepts `hidden`, `visible`, `windows`, `widgets`, `canvas`, `images`, `layout`, `clipboard`, `cursor`, `web`, `events`, `keys`, `mouse`, `resize`, `close`, and `list`.
+`ui.supports` accepts `hidden`, `visible`, `windows`, `widgets`, `canvas`, `images`, `layout`, `clipboard`, `cursor`, `web`, `events`, `keys`, `mouse`, `resize`, `close`, `list`, `appearance`, `file_dialog`, and `notify`.
+
+## Clipboard, dialogs, notifications, and appearance
+
+| Call | Role |
+| --- | --- |
+| `ui.clipboard_get()` / `ui.clipboard_set(text)` | Clipboard text. A desktop backend also reads and writes the system clipboard when that clipboard is available. Headless sessions keep the text in memory |
+| `ui.open_file(title)` / `ui.save_file(title, suggested)` | Native file dialog. Returns the chosen host path, or `""` if the user cancels. Throws `file dialogs are not available` when `ui.supports("file_dialog")` is false |
+| `ui.notify(title, body)` | System notification. Throws `notifications are not available` when `ui.supports("notify")` is false |
+| `ui.appearance()` / `ui.dark()` | `light` or `dark`, and whether the appearance is dark |
+| `ui.on_appearance(handler)` | Calls `handler` with the new appearance. `Window.poll` checks for a change |
+
+A file dialog returns the path the user chose. It does not copy the file into the sandbox. `io.read_text` and `io.write_text` still reject a path outside the sandbox. `RG_UI_DIALOG_PATH` makes both dialogs return that path, which tests use instead of opening a window. `RG_UI_APPEARANCE=dark` or `light` overrides detection.
+
+Win32 uses the Windows clipboard, a file dialog, a toast, and the AppsUseLightTheme setting. AppKit uses `pbcopy` / `pbpaste`, an `osascript` file dialog and notification, and `AppleInterfaceStyle`. X11 uses `xclip` or `wl-clipboard` when those tools are installed, `zenity` or `kdialog` for file dialogs, `notify-send` for notifications, and the GNOME color-scheme setting. The web backend reads `prefers-color-scheme`, keeps a clipboard cache and also calls `navigator.clipboard`, and posts a `Notification` when the page allows it. Web file dialogs are not available. UIKit and Android use the host pasteboard, appearance, and a notification or toast after the template registers the platform callbacks. Mobile file dialogs are not in this step. GPUI uses the same OS services as the desktop host.
 
 `sys.backend()` reports the language runtime: `vm`, `interpreter`, `llvm`, or `wasm`. `os.platform()` reports the operating system: `windows`, `linux`, `macos`, or `wasm`. `ui.backend()` and `ui.supports` describe the window host. A program can print all three without mixing those names.
 
