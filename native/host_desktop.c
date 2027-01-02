@@ -861,39 +861,69 @@ void rg_desk_pump(void) {
     }
 }
 
-static int32_t rg_desk_exec(char **args) {
+static int32_t rg_desk_exec_out(char **args, char *out, size_t cap) {
     pid_t pid;
     int status = 0;
+    int pipefd[2];
+    ssize_t n;
     if (args == NULL || args[0] == NULL) {
+        return 0;
+    }
+    if (out != NULL && cap > 0) {
+        out[0] = '\0';
+    }
+    if (pipe(pipefd) != 0) {
         return 0;
     }
     pid = fork();
     if (pid < 0) {
+        close(pipefd[0]);
+        close(pipefd[1]);
         return 0;
     }
     if (pid == 0) {
         int nullfd = open("/dev/null", O_RDWR);
+        close(pipefd[0]);
+        dup2(pipefd[1], 1);
         if (nullfd >= 0) {
-            dup2(nullfd, 1);
             dup2(nullfd, 2);
             close(nullfd);
         }
+        close(pipefd[1]);
         execvp(args[0], args);
         _exit(127);
     }
+    close(pipefd[1]);
+    if (out != NULL && cap > 1) {
+        size_t used = 0;
+        while (used + 1 < cap) {
+            n = read(pipefd[0], out + used, cap - 1 - used);
+            if (n <= 0) {
+                break;
+            }
+            used += (size_t) n;
+        }
+        out[used] = '\0';
+    }
+    close(pipefd[0]);
     if (waitpid(pid, &status, 0) < 0) {
         return 0;
     }
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
+static int32_t rg_desk_exec(char **args) {
+    return rg_desk_exec_out(args, NULL, 0);
+}
+
 static int32_t rg_desk_owner_tool(const char *name) {
+    char out[128];
     char *gdbus[] = {"gdbus", "call", "--session", "--dest", "org.freedesktop.DBus", "--object-path",
             "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.NameHasOwner", (char *) name, NULL};
-    char *send[] = {"dbus-send", "--session", "--dest=org.freedesktop.DBus", "--type=method_call", "--print-reply",
-            "/org/freedesktop/DBus", "org.freedesktop.DBus.NameHasOwner", NULL};
-    (void) send;
-    return rg_desk_exec(gdbus);
+    if (!rg_desk_exec_out(gdbus, out, sizeof(out))) {
+        return 0;
+    }
+    return strstr(out, "true") != NULL;
 }
 
 int32_t rg_desk_supports(const char *feature) {
